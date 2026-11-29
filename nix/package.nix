@@ -3,8 +3,21 @@
   buildGoModule,
   installShellFiles,
   stdenv,
+  # VibeNotch on Linux: a Python + GTK 3 panel, wrapped with its dependencies.
+  python3,
+  gtk3,
+  gtk-layer-shell,
+  gobject-introspection,
+  librsvg,
+  wrapGAppsHook3,
 }:
 
+let
+  vibenotchPython = python3.withPackages (ps: [
+    ps.pygobject3
+    ps.pycairo
+  ]);
+in
 buildGoModule (finalAttrs: {
   pname = "vibe-rpc";
   # Keep in step with the release tag; the release workflow refuses to
@@ -18,6 +31,7 @@ buildGoModule (finalAttrs: {
       ../go.sum
       ../cmd
       ../internal
+      ../linux # the Linux VibeNotch, embedded in the binary
     ];
   };
 
@@ -35,13 +49,40 @@ buildGoModule (finalAttrs: {
     "-X github.com/chauveaul/vibe-rpc/internal/paths.Version=${finalAttrs.version}"
   ];
 
-  nativeBuildInputs = [ installShellFiles ];
+  nativeBuildInputs = [
+    installShellFiles
+  ]
+  ++ lib.optionals stdenv.hostPlatform.isLinux [
+    gobject-introspection
+    wrapGAppsHook3
+  ];
 
-  postInstall = lib.optionalString (stdenv.buildPlatform.canExecute stdenv.hostPlatform) ''
-    installShellCompletion --cmd vibe-rpc \
-      --bash <($out/bin/vibe-rpc completion bash) \
-      --fish <($out/bin/vibe-rpc completion fish) \
-      --zsh <($out/bin/vibe-rpc completion zsh)
+  buildInputs = lib.optionals stdenv.hostPlatform.isLinux [
+    gtk3
+    gtk-layer-shell
+    librsvg
+  ];
+
+  # Only the VibeNotch launcher gets the GTK environment; wrapping the Go
+  # binary itself would change the path hooks and autostart point at.
+  dontWrapGApps = true;
+
+  postInstall =
+    lib.optionalString (stdenv.buildPlatform.canExecute stdenv.hostPlatform) ''
+      installShellCompletion --cmd vibe-rpc \
+        --bash <($out/bin/vibe-rpc completion bash) \
+        --fish <($out/bin/vibe-rpc completion fish) \
+        --zsh <($out/bin/vibe-rpc completion zsh)
+    ''
+    + lib.optionalString stdenv.hostPlatform.isLinux ''
+      install -Dm644 linux/vibenotch/vibenotch.py $out/share/vibe-rpc/vibenotch.py
+    '';
+
+  # vibe-rpc finds <prefix>/libexec/vibe-rpc/vibenotch next to its binary.
+  postFixup = lib.optionalString stdenv.hostPlatform.isLinux ''
+    makeWrapper ${vibenotchPython.interpreter} $out/libexec/vibe-rpc/vibenotch \
+      "''${gappsWrapperArgs[@]}" \
+      --add-flags $out/share/vibe-rpc/vibenotch.py
   '';
 
   meta = {

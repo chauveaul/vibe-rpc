@@ -12,3 +12,4 @@ config.json
 !assets/screenshots/*.png
 /.playwright-mcp/
 /dist/
+__pycache__/

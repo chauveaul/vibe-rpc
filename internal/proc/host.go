@@ -2,6 +2,7 @@ package proc
 
 import (
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/shirou/gopsutil/v4/process"
@@ -9,8 +10,9 @@ import (
 
 // HostApp walks up the process tree from pid to the GUI app hosting it: the
 // terminal (Terminal, iTerm, Ghostty, Warp…) or editor (VS Code, Cursor,
-// Antigravity…) an agent runs in. It returns the .app bundle path and that
-// app's pid, or ("", 0) when there's none (e.g. inside tmux or over SSH).
+// Antigravity…) an agent runs in. It returns the .app bundle path (on Linux,
+// the executable) and that app's pid, or ("", 0) when there's none (e.g.
+// inside tmux or over SSH).
 //
 // Helper processes live in nested bundles such as
 // "Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/…";
@@ -38,6 +40,9 @@ func parentOf(pid int32) int32 {
 }
 
 func hostApp(pid int32, exe func(int32) string, parent func(int32) int32) (string, int32) {
+	if runtime.GOOS == "linux" {
+		return linuxHostApp(pid, exe, parent)
+	}
 	for i := 0; i < 24 && pid > 1; i++ {
 		if b := topLevelBundle(exe(pid)); b != "" {
 			return b, pid
@@ -62,4 +67,40 @@ func topLevelBundle(exe string) string {
 func Alive(pid int32) bool {
 	ok, err := process.PidExists(pid)
 	return err == nil && ok
+}
+
+// linuxGUIHosts are the executable names of Linux terminals and editors that
+// own the windows agents run in.
+var linuxGUIHosts = map[string]bool{
+	"alacritty": true, "kitty": true, "foot": true, "footclient": true, "wezterm-gui": true,
+	"ghostty": true, "gnome-terminal-server": true, "kgx": true, "ptyxis": true, "konsole": true,
+	"yakuake": true, "xfce4-terminal": true, "mate-terminal": true, "lxterminal": true,
+	"qterminal": true, "tilix": true, "terminology": true, "xterm": true, "uxterm": true,
+	"urxvt": true, "rxvt": true, "st": true, "sakura": true, "blackbox": true, "contour": true,
+	"rio": true, "warp": true, "warp-terminal": true, "tabby": true, "hyper": true, "wave": true,
+	"code": true, "code-oss": true, "codium": true, "vscodium": true, "cursor": true,
+	"antigravity": true, "windsurf": true, "zed": true, "zed-editor": true, "zeditor": true,
+	"kate": true, "neovide": true, "emacs": true, "gvim": true, "sublime_text": true,
+	"idea": true, "pycharm": true, "goland": true, "webstorm": true, "clion": true, "rustrover": true,
+}
+
+// linuxHostApp finds the nearest known terminal or editor above pid, then
+// climbs past its helper processes (Electron editors run several processes
+// of the same executable) to the one that owns the window.
+func linuxHostApp(pid int32, exe func(int32) string, parent func(int32) int32) (string, int32) {
+	for i := 0; i < 24 && pid > 1; i++ {
+		path := exe(pid)
+		if linuxGUIHosts[filepath.Base(path)] {
+			for j := 0; j < 8; j++ {
+				pp := parent(pid)
+				if pp <= 1 || exe(pp) != path {
+					break
+				}
+				pid = pp
+			}
+			return path, pid
+		}
+		pid = parent(pid)
+	}
+	return "", 0
 }

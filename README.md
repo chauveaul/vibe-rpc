@@ -29,7 +29,7 @@ It is a single binary for macOS, Linux and Windows.
 - **Local dashboard** at `http://127.0.0.1:47475` with time ranges, a 12-month heatmap, an agent-by-agent comparison, model cost split, languages and leaderboards.
 - **Settings editor** in the browser for card text, GIFs, goals, a monthly budget, a webhook and command triggers. Changes apply without restarting.
 - **Terminal UI** (`vibe-rpc`) with seven tabs: Now, Today, Week, Streak, Lifetime, Cost and Code.
-- **VibeNotch** (macOS), a status panel in the MacBook notch with usage-limit bars, reset notifications and permission prompts.
+- **VibeNotch**, a status panel with usage-limit bars, reset notifications and permission prompts. It sits in the MacBook notch on macOS. On Linux it docks to any screen edge you drag it to, and runs vertically on the left and right edges.
 
 <p align="center"><img src="./assets/screenshots/dashboard-agents.png" width="880" alt="Usage quotas for Claude Code and Antigravity, and a side-by-side comparison of Antigravity, Claude Code, OpenCode and Codex"></p>
 
@@ -37,7 +37,7 @@ It is a single binary for macOS, Linux and Windows.
 
 - The Discord desktop app, or Vesktop / arRPC, running on the same machine.
 - At least one supported agent: [Antigravity](https://antigravity.google), [Claude Code](https://claude.com/claude-code), [OpenCode](https://opencode.ai), [Codex CLI](https://developers.openai.com/codex) or [GitHub Copilot CLI](https://github.com/features/copilot/cli).
-- VibeNotch only: macOS 14 or later.
+- VibeNotch only: macOS 14 or later, or on Linux, Python 3 with PyGObject and GTK 3 ([details](#vibenotch-on-linux)).
 
 ## Install
 
@@ -122,7 +122,7 @@ Start a session in one of your agents and it appears on your Discord profile. Ru
 | `vibe-rpc private [on\|off\|name-only\|status]`            | Set Discord visibility for the current repository                       |
 | `vibe-rpc statusline`                                      | Print a one-line status for tmux, shell prompts or agent status bars    |
 | `vibe-rpc mcp [install\|uninstall]`                        | Run the MCP server, or register it with Antigravity                     |
-| `vibe-rpc notch [on\|off\|install]`                        | Install or toggle VibeNotch (macOS)                                     |
+| `vibe-rpc notch [on\|off\|install\|move]`                  | Install, toggle or move VibeNotch                                       |
 | `vibe-rpc doctor [--fix]`                                  | Check hooks, config, daemon and Discord connection, and repair them     |
 | `vibe-rpc upgrade [--check]`                               | Update to the latest release                                            |
 | `vibe-rpc uninstall`                                       | Stop the daemon and remove hooks, status lines, MCP entry and autostart |
@@ -196,6 +196,36 @@ With Homebrew, VibeNotch is installed with vibe-rpc and `brew upgrade` updates b
 
 The daemon keeps it running across logins. It needs no Accessibility or Screen Recording permission, and on Macs without a notch it sits at the top centre of the screen. To build it yourself (requires Xcode): `macos/VibeNotch/build-app.sh --install`.
 
+## VibeNotch on Linux
+
+On Linux, VibeNotch docks to a screen edge instead of the notch and does everything the macOS app does: the status GIF and timer while an agent works, the full panel on hover, permission prompts, usage-limit warnings, and the limit-reset and "finished" banners.
+
+It starts at the top centre of the screen. Drag it along an edge, or onto another edge, to move it. On the left and right edges it turns vertical: the timer runs along the edge and the panel opens sideways. You can also right-click it, choose an edge in **Settings → VibeNotch**, or set it from the terminal:
+
+```bash
+vibe-rpc notch                  # turn it on
+vibe-rpc notch move left 0.3    # left edge, 30 % of the way down (0 is the top, 1 the bottom)
+vibe-rpc notch off              # turn it off
+```
+
+VibeNotch comes inside the vibe-rpc binary, so it updates with it. It runs with your system's Python and GTK:
+
+| Distro          | Install                                                                                 |
+| --------------- | --------------------------------------------------------------------------------------- |
+| Arch            | `sudo pacman -S python-gobject gtk3 gtk-layer-shell`                                    |
+| Debian / Ubuntu | `sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-gtklayershell-0.1` |
+| Fedora          | `sudo dnf install python3-gobject gtk3 gtk-layer-shell`                                 |
+| Nix             | Nothing to install: the package brings them                                             |
+
+`vibe-rpc notch install` checks that they're there.
+
+- **Wayland compositors with layer-shell** (Hyprland, Sway, KDE Plasma, niri, river, Wayfire) get a native overlay through gtk-layer-shell.
+- **GNOME and X11** get an X11 overlay window. On GNOME it runs through XWayland.
+- **Clicking an alert** switches to the agent's terminal or editor on Hyprland, Sway, niri, KDE (with `kdotool`) and X11 (with `xdotool` or `wmctrl`). Elsewhere a click dismisses the alert, and VibeNotch can't tell which window is in front, so alerts stay up while you're in the agent's terminal.
+- **Multiple monitors:** it uses the primary monitor. Set `VIBENOTCH_MONITOR` to a monitor's number or model to pick another.
+
+If it doesn't appear, check `vibenotch.log` in the state directory (`$VIBE_RPC_STATE_DIR`, by default `/tmp/vibe-rpc`).
+
 ## Privacy
 
 Your stats stay on your machine, in `~/.vibe-rpc`. vibe-rpc talks to Discord through the desktop app's local IPC socket. It only makes network requests when you run `upgrade` or `notch install` (both call the GitHub API) or when you set a webhook in Settings.
@@ -236,6 +266,7 @@ Where things live:
 | `internal/tui`                                             | Terminal UI                                                       |
 | `internal/card`                                            | PNG card rendering                                                |
 | `macos/VibeNotch`                                          | SwiftUI notch app                                                 |
+| `linux/vibenotch`                                          | Linux VibeNotch (Python + GTK 3), embedded in the binary          |
 | `nix/package.nix`, `flake.nix`                             | Nix package                                                       |
 | `scripts/`                                                 | Homebrew formula and AUR package generators                       |
 

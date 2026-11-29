@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"regexp"
 	"strings"
@@ -161,6 +162,41 @@ type NotchConfig struct {
 	// LimitResetAlerts shows a short banner when a 5-hour or weekly usage
 	// limit resets after non-zero usage. Unset means on.
 	LimitResetAlerts *bool `json:"limitResetAlerts,omitempty"`
+	// Edge is the screen edge VibeNotch docks to on Linux: "top" (the
+	// default), "bottom", "left" or "right". macOS always uses the notch.
+	Edge string `json:"edge,omitempty"`
+	// Offset is where along that edge it sits, from 0 (left or top) to 1
+	// (right or bottom). Unset means centred.
+	Offset *float64 `json:"offset,omitempty"`
+}
+
+// NotchEdges are the screen edges VibeNotch can dock to on Linux.
+var NotchEdges = []string{"top", "bottom", "left", "right"}
+
+// ValidNotchEdge reports whether e is one of NotchEdges.
+func ValidNotchEdge(e string) bool {
+	for _, x := range NotchEdges {
+		if e == x {
+			return true
+		}
+	}
+	return false
+}
+
+// DockEdge is the edge VibeNotch docks to on Linux ("top" unless set).
+func (n NotchConfig) DockEdge() string {
+	if ValidNotchEdge(n.Edge) {
+		return n.Edge
+	}
+	return "top"
+}
+
+// DockOffset is the position along DockEdge, 0–1 (0.5 unless set).
+func (n NotchConfig) DockOffset() float64 {
+	if n.Offset == nil || math.IsNaN(*n.Offset) {
+		return 0.5
+	}
+	return math.Max(0, math.Min(1, *n.Offset))
 }
 
 // WantsFinishAlerts reports whether the "finished" banner is on (default on).
@@ -606,6 +642,12 @@ func Validate(cfg Config) error {
 	}
 	if cfg.TriggerFrameSec < 0 {
 		return errors.New("Trigger duration must be 0 or greater")
+	}
+	if cfg.Notch.Edge != "" && !ValidNotchEdge(cfg.Notch.Edge) {
+		return errors.New("VibeNotch edge must be top, bottom, left or right")
+	}
+	if o := cfg.Notch.Offset; o != nil && (math.IsNaN(*o) || *o < 0 || *o > 1) {
+		return errors.New("VibeNotch position must be between 0 and 1")
 	}
 	for i, t := range cfg.Triggers {
 		if strings.TrimSpace(t.Match) == "" {

@@ -557,15 +557,15 @@
       </section>
 
       {{if .NotchSupported}}
-      <!-- VibeNotch (macOS) -->
+      <!-- VibeNotch (macOS notch, Linux screen edge) -->
       <section class="set-card">
         <div class="set-head">
           <h2>VibeNotch</h2>
-          <span class="set-hint">Live status and usage in your MacBook's notch</span>
+          <span class="set-hint">{{if .NotchLinux}}Live status and usage on the edge of your screen{{else}}Live status and usage in your MacBook's notch{{end}}</span>
         </div>
         <input type="hidden" name="notch_section" value="1">
         <div class="notch-row">
-          <label class="check big"><input type="checkbox" name="notchEnabled" {{if .Cfg.Notch.Enabled}}checked{{end}}> Show VibeNotch in the notch</label>
+          <label class="check big"><input type="checkbox" name="notchEnabled" {{if .Cfg.Notch.Enabled}}checked{{end}}> {{if .NotchLinux}}Show VibeNotch{{else}}Show VibeNotch in the notch{{end}}</label>
           <span class="notch-state">
             {{if .NotchRunning}}<span class="dot up"></span>Running
             {{else if .Cfg.Notch.Enabled}}<span class="dot wait"></span>Starting…
@@ -576,9 +576,25 @@
           <label class="check"><input type="checkbox" name="notchFinishAlerts" {{if .Cfg.Notch.WantsFinishAlerts}}checked{{end}}> Show a short banner when an agent finishes a turn</label>
           <label class="check"><input type="checkbox" name="notchLimitResetAlerts" {{if .Cfg.Notch.WantsLimitResetAlerts}}checked{{end}}> Show a banner when a usage limit resets</label>
         </div>
+        {{if .NotchLinux}}
+        <label class="field">
+          Screen edge
+          <select name="notchEdge">
+            <option value="top" {{if eq .Cfg.Notch.DockEdge "top"}}selected{{end}}>Top</option>
+            <option value="bottom" {{if eq .Cfg.Notch.DockEdge "bottom"}}selected{{end}}>Bottom</option>
+            <option value="left" {{if eq .Cfg.Notch.DockEdge "left"}}selected{{end}}>Left (vertical)</option>
+            <option value="right" {{if eq .Cfg.Notch.DockEdge "right"}}selected{{end}}>Right (vertical)</option>
+          </select>
+        </label>
+        <p class="set-note">While an agent works, a timer and status GIF appear in the notch. Hover it for your Discord card, today's stats, usage bars and quick actions. Drag it along an edge or onto another one to move it, or right-click it. The daemon keeps it running, so it comes back at login.</p>
+        {{if .NotchProblem}}
+        <p class="set-note warn">{{.NotchProblem}}</p>
+        {{end}}
+        {{else}}
         <p class="set-note">While an agent works, a timer and status GIF appear beside the notch. Hover under the notch for your Discord card, today's stats, usage bars and quick actions. The daemon keeps it running, so it comes back at login.</p>
-        {{if not .NotchInstalled}}
+        {{if .NotchProblem}}
         <p class="set-note warn">VibeNotch.app isn't installed yet. Install it from GitHub Releases with <code class="code-chip">vibe-rpc notch install</code> (or build from source with <code class="code-chip">macos/VibeNotch/build-app.sh --install</code>).</p>
+        {{end}}
         {{end}}
 
         <div class="sub-head">

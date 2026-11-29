@@ -1,5 +1,6 @@
-// Package notch finds, launches and quits VibeNotch.app, the macOS notch
-// companion app (source in macos/VibeNotch).
+// Package notch finds, launches and quits VibeNotch: VibeNotch.app in the
+// MacBook notch on macOS (source in macos/VibeNotch), and a panel docked to a
+// screen edge on Linux (source in linux/vibenotch, embedded in this binary).
 package notch
 
 import (
@@ -10,16 +11,22 @@ import (
 	"runtime"
 )
 
-// ErrNotInstalled means VibeNotch.app couldn't be found.
+// ErrNotInstalled means VibeNotch couldn't be found (macOS), or its Python
+// and GTK dependencies are missing (Linux).
 var ErrNotInstalled = errors.New("VibeNotch.app not found in ~/Applications or /Applications; install it with: vibe-rpc notch install")
 
 // Supported reports whether VibeNotch can run on this OS.
-func Supported() bool { return runtime.GOOS == "darwin" }
+func Supported() bool { return runtime.GOOS == "darwin" || runtime.GOOS == "linux" }
 
-// Find locates VibeNotch.app: the copy a package manager installed with this
-// vibe-rpc (it matches the binary's version), the usual install locations,
-// then a dev build next to the repo checkout the vibe-rpc binary lives in.
+// Find locates VibeNotch. On macOS that's VibeNotch.app: the copy a package
+// manager installed with this vibe-rpc (it matches the binary's version), the
+// usual install locations, then a dev build next to the repo checkout the
+// vibe-rpc binary lives in. On Linux it's the packaged launcher, a dev
+// checkout's script, or the copy of the script embedded in this binary.
 func Find(exe string) string {
+	if runtime.GOOS == "linux" {
+		return findLinux(exe)
+	}
 	if app := Bundled(exe); app != "" {
 		return app
 	}
@@ -39,19 +46,43 @@ func Find(exe string) string {
 	return ""
 }
 
+// Problem explains why VibeNotch can't start on this machine, or returns ""
+// when it can. On Linux it checks for Python, PyGObject and GTK 3.
+func Problem(exe string) string {
+	switch runtime.GOOS {
+	case "darwin":
+		if Find(exe) == "" {
+			return "VibeNotch.app isn't installed yet."
+		}
+		return ""
+	case "linux":
+		return linuxProblem(exe)
+	default:
+		return "VibeNotch runs on macOS and Linux only."
+	}
+}
+
+// processName is the VibeNotch process name on both platforms (the Linux
+// app, which runs under Python, renames its process to it).
+const processName = "VibeNotch"
+
 // Running reports whether a VibeNotch process exists.
 func Running() bool {
 	if !Supported() {
 		return false
 	}
-	return exec.Command("pgrep", "-x", "VibeNotch").Run() == nil
+	return exec.Command("pgrep", "-x", processName).Run() == nil
 }
 
 // Launch starts VibeNotch, telling it which vibe-rpc binary to stream from.
 // It returns the app path it launched.
 func Launch(exe string) (string, error) {
-	if !Supported() {
-		return "", errors.New("VibeNotch is macOS-only")
+	switch runtime.GOOS {
+	case "darwin":
+	case "linux":
+		return launchLinux(exe)
+	default:
+		return "", errors.New("VibeNotch runs on macOS and Linux only")
 	}
 	app := Find(exe)
 	if app == "" {
@@ -60,13 +91,13 @@ func Launch(exe string) (string, error) {
 	if err := exec.Command("open", "-a", app, "--args", "--vibe-rpc", exe).Run(); err != nil {
 		return app, err
 	}
-	recordLaunch(app)
+	recordLaunch(app, AppVersion(app))
 	return app, nil
 }
 
 // Quit stops any running VibeNotch.
 func Quit() {
 	if Supported() {
-		_ = exec.Command("pkill", "-x", "VibeNotch").Run()
+		_ = exec.Command("pkill", "-x", processName).Run()
 	}
 }

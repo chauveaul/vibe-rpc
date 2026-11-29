@@ -23,15 +23,19 @@ import (
 	"github.com/chauveaul/vibe-rpc/internal/state"
 )
 
-// NotchFeed is the snapshot streamed to the macOS notch app (VibeNotch) by
-// `vibe-rpc notch-feed`, one JSON object per line. Keep field names stable:
-// the Swift side decodes them.
+// NotchFeed is the snapshot streamed to VibeNotch (the macOS app in
+// macos/VibeNotch and the Linux one in linux/vibenotch) by `vibe-rpc
+// notch-feed`, one JSON object per line. Keep field names stable: both apps
+// decode them.
 type NotchFeed struct {
 	Version     string `json:"version"`
 	Enabled     bool   `json:"enabled"` // notch.enabled; the app quits itself when false
 	DaemonUp    bool   `json:"daemonUp"`
 	Paused      bool   `json:"paused"`
 	PausedUntil int64  `json:"pausedUntil,omitempty"` // unix ms
+	// Where VibeNotch docks on Linux (macOS always uses the notch).
+	Edge   string  `json:"edge"`   // top|bottom|left|right
+	Offset float64 `json:"offset"` // 0–1 along the edge
 
 	// The live Discord card.
 	Status       string `json:"status"` // working|thinking|compacting|notification|shipped|idle|dual|stale|trigger
@@ -216,6 +220,7 @@ func BuildNotchFeed() NotchFeed {
 
 	now := time.Now()
 	f.Enabled = cfg.Notch.Enabled
+	f.Edge, f.Offset = cfg.Notch.DockEdge(), cfg.Notch.DockOffset()
 	f.Today = notchTodayFrom(agg, cfg.Goals.DailyHours, format.BuildVars(st, cfg, agg))
 	f.Attention = listAttention(cfg, now)
 	f.Finished = []notchFinished{}

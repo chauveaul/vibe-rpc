@@ -3,6 +3,7 @@ package notch
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -75,6 +76,9 @@ func TestBundledUsesHomebrewOptPath(t *testing.T) {
 }
 
 func TestStaleAfterUpgrade(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("VibeNotch.app versions are macOS-only")
+	}
 	t.Setenv("VIBE_RPC_STATE_DIR", t.TempDir())
 	root := tempRoot(t)
 	exe := brewLayout(t, root, "2.4.2")
@@ -83,7 +87,7 @@ func TestStaleAfterUpgrade(t *testing.T) {
 	if !Stale(exe) {
 		t.Fatal("unrecorded launch should be stale")
 	}
-	recordLaunch(Find(exe))
+	recordLaunch(Find(exe), AppVersion(Find(exe)))
 	if Stale(exe) {
 		t.Fatal("just-recorded launch should not be stale")
 	}
@@ -93,7 +97,7 @@ func TestStaleAfterUpgrade(t *testing.T) {
 	if !Stale(exe) {
 		t.Fatal("running 2.4.2 after upgrading to 2.4.3 should be stale")
 	}
-	recordLaunch(Find(exe))
+	recordLaunch(Find(exe), AppVersion(Find(exe)))
 	if Stale(exe) {
 		t.Fatal("relaunched app should match")
 	}

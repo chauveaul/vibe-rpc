@@ -39,7 +39,7 @@ var helpArgs = map[string]string{
 	"pause":     "[30m|off]",
 	"statcards": "[kind]",
 	"assets":    "export [dir]",
-	"notch":     "[on|off|install]",
+	"notch":     "[on|off|install|move]",
 	"mcp":       "[install]",
 	"backfill":  "<dir>",
 }
@@ -132,8 +132,8 @@ func renderRootHelp(out io.Writer, root *cobra.Command) {
 	_, _ = io.WriteString(out, b.String())
 }
 
-// liveLines summarize the local setup: whether the daemon runs, VibeNotch on
-// macOS, and which agents are tracked. They only read local files.
+// liveLines summarize the local setup: whether the daemon runs, VibeNotch,
+// and which agents are tracked. They only read local files.
 func liveLines(good, mute lipgloss.Style) []string {
 	cfg := config.Load()
 	var agents []string

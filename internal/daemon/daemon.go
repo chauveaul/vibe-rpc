@@ -72,6 +72,7 @@ type Runner struct {
 	prevStatus      string
 	client          *discord.Client
 	connected       bool
+	notchErr        string // last VibeNotch launch error, logged once
 	usingBridge     bool
 	reconnectDelay  int64
 	lastSentHash    string
@@ -843,7 +844,12 @@ func (r *Runner) ensureNotch() {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	if app, err := notch.Launch(exe); err == nil {
+	app, err := notch.Launch(exe)
+	if err == nil {
+		r.notchErr = ""
 		r.log.Log("launched VibeNotch (%s)", app)
+	} else if err.Error() != r.notchErr {
+		r.notchErr = err.Error()
+		r.log.Log("couldn't launch VibeNotch: %v", err)
 	}
 }

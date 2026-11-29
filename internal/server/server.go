@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -1213,7 +1214,8 @@ func handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 		"Notice":              r.URL.Query().Get("notice"),
 		"Agents":              agentRows(cfg),
 		"NotchSupported":      notch.Supported(),
-		"NotchInstalled":      notch.Find(exeOrEmpty()) != "",
+		"NotchProblem":        notch.Problem(exeOrEmpty()),
+		"NotchLinux":          runtime.GOOS == "linux",
 		"NotchRunning":        notch.Running(),
 		"ClaudeStatusLine":    install.ClaudeStatusLineState(""),
 		"AgyStatusLine":       install.AgyStatusLineState(""),
@@ -1368,6 +1370,9 @@ func parseSettingsForm(r *http.Request, base config.Config) (config.Config, stri
 		edited.Notch.FinishAlerts = &finish
 		limitReset := r.FormValue("notchLimitResetAlerts") == "on"
 		edited.Notch.LimitResetAlerts = &limitReset
+		if e := r.FormValue("notchEdge"); config.ValidNotchEdge(e) && e != edited.Notch.DockEdge() {
+			edited.Notch.Edge = e
+		}
 	}
 
 	return edited, selStatus
@@ -1474,6 +1479,9 @@ var applyNotchToggle = func(on bool) error {
 	_, err := notch.Launch(exeOrEmpty())
 	if errors.Is(err, notch.ErrNotInstalled) {
 		return fmt.Errorf("Saved, but VibeNotch.app isn't installed yet. Install it with: vibe-rpc notch install")
+	}
+	if errors.Is(err, notch.ErrMissingDeps) || errors.Is(err, notch.ErrNoDisplay) {
+		return fmt.Errorf("Saved, but VibeNotch couldn't start: %v", err)
 	}
 	return err
 }

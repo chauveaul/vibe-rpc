@@ -43,6 +43,12 @@ url="${url}"
 license=('MIT')
 provides=('vibe-rpc')
 conflicts=('vibe-rpc')
+# VibeNotch, the status panel on a screen edge, is built into the binary and
+# runs with the system's Python and GTK.
+optdepends=('python-gobject: VibeNotch status panel (vibe-rpc notch)'
+            'python-cairo: VibeNotch status panel (vibe-rpc notch)'
+            'gtk3: VibeNotch status panel (vibe-rpc notch)'
+            'gtk-layer-shell: VibeNotch on Wayland compositors (Hyprland, Sway, KDE, niri...)')
 options=('!strip' '!debug')
 source_x86_64=("${src_amd}")
 source_aarch64=("${src_arm}")
@@ -74,6 +80,10 @@ pkgbase = vibe-rpc-bin
 	arch = x86_64
 	arch = aarch64
 	license = MIT
+	optdepends = python-gobject: VibeNotch status panel (vibe-rpc notch)
+	optdepends = python-cairo: VibeNotch status panel (vibe-rpc notch)
+	optdepends = gtk3: VibeNotch status panel (vibe-rpc notch)
+	optdepends = gtk-layer-shell: VibeNotch on Wayland compositors (Hyprland, Sway, KDE, niri...)
 	provides = vibe-rpc
 	conflicts = vibe-rpc
 	options = !strip

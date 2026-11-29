@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/chauveaul/vibe-rpc/internal/paths"
@@ -65,8 +66,8 @@ type launchRecord struct {
 
 func recordPath() string { return filepath.Join(paths.StateDir(), "notch.json") }
 
-func recordLaunch(app string) {
-	b, err := json.Marshal(launchRecord{Version: AppVersion(app), App: app})
+func recordLaunch(app, version string) {
+	b, err := json.Marshal(launchRecord{Version: version, App: app})
 	if err != nil {
 		return
 	}
@@ -92,7 +93,12 @@ func launchedVersion() string {
 // it should be relaunched. A VibeNotch started before launches were recorded
 // counts as stale once, then the record matches.
 func Stale(exe string) bool {
-	want := AppVersion(Find(exe))
+	want := ""
+	if runtime.GOOS == "linux" {
+		want = linuxAppVersion(Find(exe))
+	} else {
+		want = AppVersion(Find(exe))
+	}
 	return want != "" && launchedVersion() != want
 }
 

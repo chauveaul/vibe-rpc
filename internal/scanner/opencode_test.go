@@ -52,7 +52,7 @@ func TestScanOpenCodeBuildsAndCaches(t *testing.T) {
 	if s.InputTokens != 100 || s.OutputTokens != 25 || s.CacheReadTokens != 900 || s.CacheWriteTokens != 10 || s.Cost != 0.25 {
 		t.Fatalf("tokens/cost: in=%d out=%d cr=%d cw=%d cost=%v", s.InputTokens, s.OutputTokens, s.CacheReadTokens, s.CacheWriteTokens, s.Cost)
 	}
-	if s.UserMessages != 1 || s.ToolCalls != 2 || s.ToolBreakdown["bash"] != 1 || s.FileEdits["/w/api/main.go"] != 1 || s.Ships != 1 {
+	if s.UserMessages != 1 || s.ToolCalls != 2 || s.ToolBreakdown["bash"] != 1 || s.FileEdits["main.go"] != 1 || s.Ships != 1 {
 		t.Fatalf("activity: %+v", s)
 	}
 	if s.ByModel["glm-5.3-flash-free"] == nil || s.LinesAdded != 12 || s.ActiveMs != 3_000 || len(s.Spans) != 1 {

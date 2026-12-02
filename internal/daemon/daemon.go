@@ -1,11 +1,14 @@
 package daemon
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -48,16 +51,21 @@ func (l *logger) Log(formatStr string, args ...any) {
 	line := fmt.Sprintf("[%s] %s\n", time.Now().UTC().Format(time.RFC3339), fmt.Sprintf(formatStr, args...))
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	_ = os.MkdirAll(filepath.Dir(l.path), 0o755)
+	_ = paths.EnsurePrivateDir(filepath.Dir(l.path))
 	if info, err := os.Stat(l.path); err == nil && info.Size() > logRotateBytes {
 		_ = os.Rename(l.path, l.path+".1")
 	}
-	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err == nil {
 		_, _ = f.WriteString(line)
 		_ = f.Close()
 	}
 }
+
+// MobileHandlerFn builds the read-only HTTP handler for the Android companion
+// server. Wired by cmd/vibe-rpc so internal/daemon stays decoupled from
+// internal/server.
+var MobileHandlerFn func(token string) http.Handler
 
 type Runner struct {
 	log *logger
@@ -87,6 +95,11 @@ type Runner struct {
 	stopCh          chan struct{}
 	wakePushCh      chan struct{}
 	reconnectCh     chan bool // true if absent
+
+	mobileMu    sync.Mutex
+	mobileSrv   *http.Server
+	mobilePort  int
+	mobileToken string
 }
 
 func Run() error {
@@ -185,6 +198,7 @@ func Run() error {
 	pollTicker := time.NewTicker(pollDur)
 	defer pollTicker.Stop()
 	r.ensureNotch()
+	r.ensureMobileServer()
 
 	// Restart into a new version when the binary on disk is upgraded (brew
 	// upgrade, install.sh) instead of running stale code until next login.
@@ -210,6 +224,7 @@ func Run() error {
 			r.reloadConfigAndAgg()
 			r.pushNow()
 			r.ensureNotch()
+			r.ensureMobileServer()
 		case <-scanTicker.C:
 			go func() {
 				res := scanner.Scan(scanner.ScanOptions{})
@@ -268,7 +283,7 @@ func (r *Runner) startWatcher() *fsnotify.Watcher {
 		}
 	}
 	for _, d := range dirs {
-		_ = os.MkdirAll(d, 0o755)
+		_ = os.MkdirAll(d, 0o700)
 		_ = w.Add(d)
 	}
 	go func() {
@@ -315,6 +330,7 @@ func (r *Runner) reloadConfigAndAgg() {
 		c.Close()
 		r.scheduleReconnect(false)
 	}
+	r.ensureMobileServer()
 }
 
 func (r *Runner) refreshLiveAndAgents() {
@@ -408,12 +424,8 @@ func (r *Runner) discordLoop() {
 		r.lastSentAt = 0
 		r.mu.Unlock()
 
-		if user != nil {
-			if bridge {
-				r.log.Log("connected to Discord IPC via arRPC bridge (%s)", user.Username)
-			} else {
-				r.log.Log("connected to Discord IPC as %s", user.Username)
-			}
+		if bridge {
+			r.log.Log("connected to Discord IPC via arRPC bridge")
 		} else {
 			r.log.Log("connected to Discord IPC")
 		}
@@ -811,6 +823,7 @@ func (r *Runner) cleanup() {
 		_ = client.ClearActivity()
 		client.Close()
 	}
+	r.stopMobileServer()
 	if ReadPID("") == os.Getpid() {
 		_ = os.Remove(paths.PidPath())
 	}
@@ -851,5 +864,83 @@ func (r *Runner) ensureNotch() {
 	} else if err.Error() != r.notchErr {
 		r.notchErr = err.Error()
 		r.log.Log("couldn't launch VibeNotch: %v", err)
+	}
+}
+
+// ensureMobileServer keeps the opt-in read-only LAN HTTP/SSE server aligned
+// with cfg.Mobile (direct PC-to-Android communication, bearer-token protected).
+func (r *Runner) ensureMobileServer() {
+	if MobileHandlerFn == nil {
+		return
+	}
+	r.mu.Lock()
+	mcfg := r.cfg.Mobile
+	r.mu.Unlock()
+
+	wantOn := mcfg.Enabled && mcfg.Token != ""
+	wantPort := mcfg.ListenPort()
+
+	r.mobileMu.Lock()
+	defer r.mobileMu.Unlock()
+
+	if !wantOn {
+		if r.mobileSrv != nil {
+			srv := r.mobileSrv
+			r.mobileSrv = nil
+			r.mobilePort = 0
+			r.mobileToken = ""
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_ = srv.Shutdown(ctx)
+			}()
+			r.log.Log("mobile companion server stopped")
+		}
+		return
+	}
+
+	if r.mobileSrv != nil && r.mobilePort == wantPort && r.mobileToken == mcfg.Token {
+		return
+	}
+	if r.mobileSrv != nil {
+		old := r.mobileSrv
+		r.mobileSrv = nil
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = old.Shutdown(ctx)
+		cancel()
+	}
+
+	addr := fmt.Sprintf("0.0.0.0:%d", wantPort)
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		r.log.Log("mobile companion listen %s failed: %v", addr, err)
+		return
+	}
+	srv := &http.Server{
+		Handler:           MobileHandlerFn(mcfg.Token),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	r.mobileSrv = srv
+	r.mobilePort = wantPort
+	r.mobileToken = mcfg.Token
+	r.log.Log("mobile companion server listening on %s", addr)
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			r.log.Log("mobile companion server error: %v", err)
+		}
+	}()
+}
+
+func (r *Runner) stopMobileServer() {
+	r.mobileMu.Lock()
+	srv := r.mobileSrv
+	r.mobileSrv = nil
+	r.mobilePort = 0
+	r.mobileToken = ""
+	r.mobileMu.Unlock()
+	if srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
 	}
 }

@@ -597,13 +597,14 @@ class ArtLoader:
     def _fetch(self, url):
         path = None
         try:
-            os.makedirs(self.cache_dir, exist_ok=True)
+            os.makedirs(self.cache_dir, mode=0o700, exist_ok=True)
             path = os.path.join(self.cache_dir, "%x.img" % (hash(url) & 0xFFFFFFFF))
             req = urllib.request.Request(url, headers={"User-Agent": "VibeNotch"})
             with urllib.request.urlopen(req, timeout=15) as resp:
                 data = resp.read(16 << 20)
             with open(path, "wb") as f:
                 f.write(data)
+            os.chmod(path, 0o600)
         except Exception:
             path = None
 
@@ -769,10 +770,11 @@ class Store:
     def set(self, key, value):
         self.data[key] = value
         try:
-            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            os.makedirs(os.path.dirname(self.path), mode=0o700, exist_ok=True)
             tmp = self.path + ".tmp"
             with open(tmp, "w") as f:
                 json.dump(self.data, f)
+            os.chmod(tmp, 0o600)
             os.replace(tmp, self.path)
         except OSError:
             pass

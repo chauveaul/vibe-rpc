@@ -47,7 +47,7 @@ func Set(d time.Duration, file string) (time.Time, error) {
 	b, _ := json.Marshal(struct {
 		Until int64 `json:"until"`
 	}{Until: until.UnixMilli()})
-	return until, paths.WriteFileAtomic(file, b, 0o644)
+	return until, paths.WriteFileAtomic(file, b, 0o600)
 }
 
 func Clear(file string) bool {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,7 +23,7 @@ import (
 )
 
 const (
-	CacheVersion   = 2 // v2: per-session active spans (dual-wielding time)
+	CacheVersion   = 3 // v3: privacy-minimized cache (basenames only, hashed file tokens, no web domains or full paths)
 	ActiveGapCapMs = 5 * 60 * 1000
 )
 
@@ -136,7 +135,7 @@ type TranscriptSummary struct {
 	Source           string                  `json:"source"`
 	SessionID        string                  `json:"sessionId"`
 	Project          string                  `json:"project"`
-	Cwd              string                  `json:"cwd"`
+	Cwd              string                  `json:"-"` // in-memory only while parsing; never written to cache
 	Model            string                  `json:"model"`
 	InputTokens      int64                   `json:"inputTokens"`
 	OutputTokens     int64                   `json:"outputTokens"`
@@ -158,7 +157,6 @@ type TranscriptSummary struct {
 	LinesAdded       int                     `json:"linesAdded"`
 	LinesRemoved     int                     `json:"linesRemoved"`
 	BashCommands     map[string]int          `json:"bashCommands"`
-	WebDomains       map[string]int          `json:"webDomains"`
 	Subagents        map[string]int          `json:"subagents"`
 	Ships            int                     `json:"ships"`
 	ShipKinds        map[string]int          `json:"shipKinds"`
@@ -168,7 +166,6 @@ type TranscriptSummary struct {
 	ByModel          map[string]*ModelBucket `json:"byModel"`
 	Sig              string                  `json:"_sig,omitempty"`
 	IsSubagent       bool                    `json:"isSubagent,omitempty"`
-	Gone             bool                    `json:"_gone,omitempty"`
 }
 
 type ScanCache struct {
@@ -211,7 +208,6 @@ type Aggregate struct {
 	Ships            int                              `json:"ships"`
 	ShipKinds        map[string]int                   `json:"shipKinds"`
 	BashCommands     map[string]int                   `json:"bashCommands"`
-	WebDomains       map[string]int                   `json:"webDomains"`
 	Subagents        map[string]int                   `json:"subagents"`
 	Languages        map[string]*LangStats            `json:"languages"`
 	MCPToolCalls     int                              `json:"mcpToolCalls"`
@@ -312,17 +308,6 @@ func firstShellToken(cmd string) string {
 	return strings.ToLower(first)
 }
 
-func domainOf(raw string) string {
-	if raw == "" {
-		return ""
-	}
-	u, err := url.Parse(raw)
-	if err == nil && u.Hostname() != "" {
-		return strings.TrimPrefix(u.Hostname(), "www.")
-	}
-	return ""
-}
-
 func countLines(text string) int {
 	if text == "" {
 		return 0
@@ -412,7 +397,6 @@ func newSummary() *TranscriptSummary {
 		FileEdits:     map[string]int{},
 		FileEditTs:    map[string]int64{},
 		BashCommands:  map[string]int{},
-		WebDomains:    map[string]int{},
 		Subagents:     map[string]int{},
 		ShipKinds:     map[string]int{},
 		CostByModel:   map[string]float64{},
@@ -530,7 +514,7 @@ func recordToolUse(name string, args map[string]any, s *TranscriptSummary, files
 	}
 
 	if f := collectFilePath(args); f != "" {
-		files[f] = true
+		files[state.FileToken(f)] = true
 		if s.Cwd == "" {
 			if inferred := inferProjectRoot(f); inferred != "" {
 				s.Cwd = inferred
@@ -538,9 +522,10 @@ func recordToolUse(name string, args map[string]any, s *TranscriptSummary, files
 			}
 		}
 		if editingTools[name] {
-			s.FileEdits[f]++
-			if ts > s.FileEditTs[f] {
-				s.FileEditTs[f] = ts
+			base := filepath.Base(f)
+			s.FileEdits[base]++
+			if ts > s.FileEditTs[base] {
+				s.FileEditTs[base] = ts
 			}
 		}
 	}
@@ -593,14 +578,6 @@ func recordToolUse(name string, args map[string]any, s *TranscriptSummary, files
 				}
 				dayB.ShipKinds[sk]++
 			}
-		}
-	case "read_url_content", "browser_navigate", "WebFetch":
-		if host := domainOf(firstNonEmpty(UnquoteArg(args["Url"]), UnquoteArg(args["url"]))); host != "" {
-			s.WebDomains[host]++
-		}
-	case "search_web":
-		if host := strings.TrimPrefix(UnquoteArg(args["domain"]), "www."); host != "" {
-			s.WebDomains[host]++
 		}
 	case "invoke_subagent", "Agent", "Task":
 		kind := firstNonEmpty(UnquoteArg(args["TypeName"]), UnquoteArg(args["Role"]), UnquoteArg(args["subagent_type"]), "subagent")
@@ -1238,7 +1215,6 @@ func AggregateFrom(cache *ScanCache) *Aggregate {
 		FileEditTs:    map[string]int64{},
 		ShipKinds:     map[string]int{},
 		BashCommands:  map[string]int{},
-		WebDomains:    map[string]int{},
 		Subagents:     map[string]int{},
 		Languages:     map[string]*LangStats{},
 		CostByModel:   map[string]float64{},
@@ -1250,9 +1226,10 @@ func AggregateFrom(cache *ScanCache) *Aggregate {
 			"opencode":    {},
 			"codex":       {},
 			"copilot":     {},
+			"jcode":       {},
 		},
 		CompactionsByDay: map[string]int{},
-		SourceDays:       map[string]map[string]*SourceDay{"antigravity": {}, "claude": {}, "opencode": {}, "codex": {}, "copilot": {}},
+		SourceDays:       map[string]map[string]*SourceDay{"antigravity": {}, "claude": {}, "opencode": {}, "codex": {}, "copilot": {}, "jcode": {}},
 		DualByDay:        map[string]int64{},
 		GeneratedAt:      time.Now().UnixMilli(),
 		Version:          CacheVersion,
@@ -1319,9 +1296,6 @@ func AggregateFrom(cache *ScanCache) *Aggregate {
 		}
 		for c, n := range s.BashCommands {
 			agg.BashCommands[c] += n
-		}
-		for d, n := range s.WebDomains {
-			agg.WebDomains[d] += n
 		}
 		for k, n := range s.Subagents {
 			agg.Subagents[k] += n
@@ -1568,13 +1542,7 @@ func readCache() *ScanCache {
 		return &ScanCache{Version: CacheVersion, Files: map[string]*TranscriptSummary{}}
 	}
 	if c.Version != CacheVersion {
-		kept := map[string]*TranscriptSummary{}
-		for k, v := range c.Files {
-			if v != nil && v.Gone {
-				kept[k] = v
-			}
-		}
-		return &ScanCache{Version: CacheVersion, Files: kept}
+		return &ScanCache{Version: CacheVersion, Files: map[string]*TranscriptSummary{}}
 	}
 	return &c
 }
@@ -1582,13 +1550,15 @@ func readCache() *ScanCache {
 func writeCache(c *ScanCache) {
 	c.Version = CacheVersion
 	if b, err := json.Marshal(c); err == nil {
-		_ = paths.WriteFileAtomic(paths.ScanCachePath(), b, 0o644)
+		_ = paths.EnsurePrivateDir(filepath.Dir(paths.ScanCachePath()))
+		_ = paths.WriteFileAtomic(paths.ScanCachePath(), b, 0o600)
 	}
 }
 
 func writeAggregate(agg *Aggregate) {
 	if b, err := json.MarshalIndent(agg, "", "  "); err == nil {
-		_ = paths.WriteFileAtomic(paths.AggregatePath(), b, 0o644)
+		_ = paths.EnsurePrivateDir(filepath.Dir(paths.AggregatePath()))
+		_ = paths.WriteFileAtomic(paths.AggregatePath(), b, 0o600)
 	}
 }
 
@@ -1635,28 +1605,29 @@ func Scan(opts ScanOptions) ScanResult {
 	}
 	dirs = append(dirs, opts.ExtraDirs...)
 
-	seen := map[string]bool{}
+	seenPaths := map[string]bool{}
+	seenKeys := map[string]bool{}
 	var transcripts []string
 	for _, d := range dirs {
 		for _, fp := range listTranscripts(d) {
-			if !seen[fp] {
-				seen[fp] = true
+			if !seenPaths[fp] {
+				seenPaths[fp] = true
 				transcripts = append(transcripts, fp)
 			}
 		}
 	}
 	if cfg.Sources.WantCopilot() {
 		for _, fp := range listCopilotEvents() {
-			if !seen[fp] {
-				seen[fp] = true
+			if !seenPaths[fp] {
+				seenPaths[fp] = true
 				transcripts = append(transcripts, fp)
 			}
 		}
 	}
 	if cfg.Sources.WantJcode() {
 		for _, fp := range listJcodeSessions() {
-			if !seen[fp] {
-				seen[fp] = true
+			if !seenPaths[fp] {
+				seenPaths[fp] = true
 				transcripts = append(transcripts, fp)
 			}
 		}
@@ -1671,19 +1642,21 @@ func Scan(opts ScanOptions) ScanResult {
 		scanned += n
 		total += len(ocSeen)
 		for k := range ocSeen {
-			seen[k] = true
+			seenKeys[k] = true
 		}
 		if !ok {
 			// OpenCode missing or its query failed: keep its history as-is.
 			for k := range cache.Files {
 				if strings.HasPrefix(k, openCodeKeyPrefix) {
-					seen[k] = true
+					seenKeys[k] = true
 				}
 			}
 		}
 	}
 
 	for _, fp := range transcripts {
+		cacheKey := "file:" + state.FileToken(fp)
+		seenKeys[cacheKey] = true
 		st, err := os.Stat(fp)
 		if err != nil {
 			continue
@@ -1692,11 +1665,10 @@ func Scan(opts ScanOptions) ScanResult {
 		if isJcodeSession(fp) {
 			sig = jcodeSessionSig(fp, st)
 		}
-		if !opts.Force && cache.Files[fp] != nil && cache.Files[fp].Sig == sig && !cache.Files[fp].Gone {
-			sid := cache.Files[fp].SessionID
-			if cache.Files[fp].Cwd == "" && sid != "" && cwds[sid] != "" {
-				cache.Files[fp].Cwd = cwds[sid]
-				cache.Files[fp].Project = CleanProjectName(filepath.Base(cwds[sid]))
+		if !opts.Force && cache.Files[cacheKey] != nil && cache.Files[cacheKey].Sig == sig {
+			sid := cache.Files[cacheKey].SessionID
+			if cache.Files[cacheKey].Project == "" && sid != "" && cwds[sid] != "" {
+				cache.Files[cacheKey].Project = CleanProjectName(filepath.Base(cwds[sid]))
 				scanned++
 			} else {
 				skipped++
@@ -1718,17 +1690,34 @@ func Scan(opts ScanOptions) ScanResult {
 		}
 		sum.Sig = sig
 		sum.IsSubagent = sum.IsSubagent || strings.Contains(strings.ReplaceAll(fp, "\\", "/"), "/subagents/")
-		cache.Files[fp] = sum
+		cache.Files[cacheKey] = sum
 		scanned++
 	}
 
-	for key, entry := range cache.Files {
-		if seen[key] || entry == nil || entry.Gone {
+	for key := range cache.Files {
+		if seenKeys[key] {
 			continue
 		}
-		entry.Gone = true
+		delete(cache.Files, key)
 		removed++
 	}
+
+	// Prune session-cwds.json so deleted/old sessions do not accumulate forever.
+	keepCwds := map[string]bool{}
+	for _, entry := range cache.Files {
+		if entry != nil && entry.SessionID != "" {
+			keepCwds[entry.SessionID] = true
+		}
+	}
+	for _, s := range state.ListSessions(state.ListOptions{
+		IncludeAntigravity: true, IncludeClaude: true, IncludeOpenCode: true,
+		IncludeCodex: true, IncludeCopilot: true, IncludeJcode: true,
+	}) {
+		if s.SessionID != "" {
+			keepCwds[s.SessionID] = true
+		}
+	}
+	state.PruneSessionCwds(keepCwds, "")
 
 	if scanned > 0 || removed > 0 {
 		writeCache(cache)

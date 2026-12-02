@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chauveaul/vibe-rpc/internal/config"
 	"github.com/chauveaul/vibe-rpc/internal/paths"
 )
 
@@ -218,15 +219,15 @@ func SaveFromStatusLine(payload []byte, now time.Time) (bool, error) {
 			incoming.ThirdPartyFiveHour == nil && incoming.ThirdPartySevenDay == nil {
 			return false, nil
 		}
-		merged := mergeAntigravity(LoadAntigravity(), incoming, now)
+		merged := mergeAntigravity(loadSavedAntigravity(), incoming, now)
 		b, err := json.Marshal(merged)
 		if err != nil {
 			return false, err
 		}
-		if err := os.MkdirAll(filepath.Dir(AgyPath()), 0o755); err != nil {
+		if err := paths.EnsurePrivateDir(filepath.Dir(AgyPath())); err != nil {
 			return false, err
 		}
-		return true, paths.WriteFileAtomic(AgyPath(), b, 0o644)
+		return true, paths.WriteFileAtomic(AgyPath(), b, 0o600)
 	}
 	if in.RateLimits == nil {
 		return false, nil
@@ -247,10 +248,10 @@ func SaveFromStatusLine(payload []byte, now time.Time) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if err := os.MkdirAll(filepath.Dir(Path()), 0o755); err != nil {
+	if err := paths.EnsurePrivateDir(filepath.Dir(Path())); err != nil {
 		return false, err
 	}
-	return true, paths.WriteFileAtomic(Path(), b, 0o644)
+	return true, paths.WriteFileAtomic(Path(), b, 0o600)
 }
 
 // sameWindowSlackSec tolerates minor server-side timestamp rounding/sub-second
@@ -553,17 +554,29 @@ func parseClaudeConfigFile(path string, fallbackMs int64) *Claude {
 	}
 }
 
-// Load returns the freshest Claude Code limits from `vibe-rpc statusline`
-// (claude-limits.json), Claude Code's cachedUsageUtilization in ~/.claude.json,
-// or jcode's ~/.jcode/anthropic_usage_cache.json, or nil if none has recorded
-// limits.
+// Load returns the freshest Claude Code limits for tracked agents, or nil if
+// neither Claude Code nor jcode is tracked or no limits were recorded.
 func Load() *Claude {
+	return LoadFor(config.Load())
+}
+
+// LoadFor returns the freshest Claude Code limits allowed by cfg.Sources, only
+// reading ~/.claude.json when Claude Code is tracked and jcode's Anthropic
+// usage cache when jcode is tracked.
+func LoadFor(cfg config.Config) *Claude {
+	wantClaude := cfg.Sources.WantClaude()
+	wantJcode := cfg.Sources.WantJcode()
+	if !wantClaude && !wantJcode {
+		return nil
+	}
 	now := time.Now()
-	saved := loadSaved()
-	cached := loadClaudeConfigCache()
-	jcodeCached := loadJcodeAnthropicUsageCache()
-	merged, _ := mergeClaude(saved, cached, now)
-	merged, _ = mergeClaude(merged, jcodeCached, now)
+	var merged *Claude
+	if wantClaude {
+		merged, _ = mergeClaude(loadSaved(), loadClaudeConfigCache(), now)
+	}
+	if wantJcode {
+		merged, _ = mergeClaude(merged, loadJcodeAnthropicUsageCache(), now)
+	}
 	return merged
 }
 
@@ -673,8 +686,13 @@ func parseJcodeAnthropicUsageFile(path string, fallbackMs int64) *Claude {
 	return best
 }
 
-// LoadAntigravity returns the last saved Antigravity CLI limits, or nil if none were recorded.
+// LoadAntigravity returns the last saved Antigravity CLI limits when
+// Antigravity is tracked, or nil otherwise.
 func LoadAntigravity() *Antigravity {
+	return LoadAntigravityFor(config.Load())
+}
+
+func loadSavedAntigravity() *Antigravity {
 	b, err := os.ReadFile(AgyPath())
 	if err != nil {
 		return nil
@@ -684,4 +702,12 @@ func LoadAntigravity() *Antigravity {
 		return nil
 	}
 	return &a
+}
+
+// LoadAntigravityFor returns the last saved Antigravity CLI limits allowed by cfg.Sources.
+func LoadAntigravityFor(cfg config.Config) *Antigravity {
+	if !cfg.Sources.WantAntigravity() {
+		return nil
+	}
+	return loadSavedAntigravity()
 }

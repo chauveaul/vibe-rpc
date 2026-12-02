@@ -227,11 +227,63 @@ VibeNotch comes inside the vibe-rpc binary, so it updates with it. It runs with 
 
 If it doesn't appear, check `vibenotch.log` in the state directory (`$VIBE_RPC_STATE_DIR`, by default `/tmp/vibe-rpc`).
 
+## Android companion app
+
+The native Android companion app lives in `android/`. It shows the live dashboard, delivers the same real-time alerts as VibeNotch (**Permission & Question prompts**, **Turn Finished**, and **Usage Limit Resets**), and provides 4 home-screen widgets (**Live Status**, **Usage Quotas**, **Today & Streak**, and **Running Sessions**).
+
+All communication happens **directly between your Android device and your PC** over LAN Wi-Fi, Tailscale/WireGuard, or USB (`adb reverse`) using a read-only Bearer-token authenticated HTTP/SSE endpoint served by the daemon — zero cloud servers, zero Firebase/FCM, and zero third-party push relays.
+
+```bash
+# Enable the read-only companion listener on your PC and print pairing details
+vibe-rpc mobile pair
+
+# Check status, rotate the token, or disable LAN listening
+vibe-rpc mobile status
+vibe-rpc mobile rotate-token
+vibe-rpc mobile off
+```
+
+Build and install the Android APK from `android/`:
+
+```bash
+cd android
+./gradlew :app:assembleDebug
+adb install app/build/outputs/apk/debug/app-debug.apk
+```
+
+Then open **vibe-rpc** on your phone, paste the `viberpc://pair?...` URI (or enter your PC's IP, port `47476`, and token manually), and pin any of the 4 widgets to your home screen. Over USB without Wi-Fi, run `adb reverse tcp:47476 tcp:47476` and use host `127.0.0.1`.
+
 ## Privacy
 
-Your stats stay on your machine, in `~/.vibe-rpc`. vibe-rpc talks to Discord through the desktop app's local IPC socket. It only makes network requests when you run `upgrade` or `notch install` (both call the GitHub API) or when you set a webhook in Settings.
+**`vibe-rpc` itself collects no data.** There is no telemetry, no analytics, no crash reporting, and no backend server operated by `vibe-rpc`. All stats, caches, and configuration stay on your machine (stored with owner-only `0700`/`0600` permissions).
 
-Discord shows what your card templates contain. To keep a repository off your profile, run `vibe-rpc private on` inside it, or set it to Hidden or Name only under **Settings → Workspace privacy**. To keep an agent off Discord while still tracking it, turn off its **Show on Discord** switch under **Settings → Agents**.
+### Who collects what
+
+| Party | What they see / collect | When |
+| --- | --- | --- |
+| **vibe-rpc (this app)** | **Nothing.** Zero telemetry or remote data collection. | Never |
+| **Your AI coding tools & subscriptions** (Antigravity, Claude Code, OpenCode, Codex, Copilot CLI, jcode) | Governed by each provider's own privacy policy. `vibe-rpc` only reads the local transcripts and quota files already written by the agents you enable, and only to compute local stats on your machine. Disabling an agent under **Settings → Agents** stops `vibe-rpc` from reading its transcripts and quota caches. | Locally, while running |
+| **Discord** (desktop client / arRPC) | Only the Rich Presence card fields produced by your templates (e.g. status, model, elapsed time, and—for public repos—project/branch), sent over Discord's local IPC socket. By default, animated avatars are fetched through Discord's media proxy from `cdn.jsdelivr.net`; upload your own Discord Developer Portal assets and clear `gifBaseUrl` if you want no external image URLs. | While the daemon is running and an agent has **Show on Discord** enabled |
+| **GitHub API** | Standard HTTPS release requests for version checks and SHA-256-verified binary downloads, or `gh repo view` visibility lookups if you opt in. | Only when you run `vibe-rpc upgrade` or `vibe-rpc notch install`, or if you explicitly enable `privacy.autoDetectGithubPrivate` (off by default) |
+| **Custom webhook** | JSON payload `{event, source, project, model, ts}` POSTed to the URL you configure. | Off by default; only if you set a webhook URL in Settings |
+
+### What stays local — and what is never stored
+
+`vibe-rpc` writes only local files: aggregate stats and scan cache in `~/.vibe-rpc/`, your settings in the config directory above, and transient session state / daemon logs in the state directory (`$VIBE_RPC_STATE_DIR`, default `$TMPDIR/vibe-rpc`).
+
+`vibe-rpc` **never** stores or logs:
+- Prompt text, assistant responses, or source code
+- Raw shell commands or command arguments (triggers are matched in memory; only the first binary name is counted in local stats)
+- Fetched web URLs or domains
+- Full file paths in scan caches or session state (only one-way hashes for unique-file counts, and basenames for language detection)
+- Discord usernames, API keys, or OAuth tokens
+
+### Controlling what Discord shows
+
+Discord only receives what your card templates render, filtered by your privacy rules (which also apply to local previews, VibeNotch, TUI, and shareable session cards):
+- To keep a repository off your profile, run `vibe-rpc private on` inside it, or set it to **Hidden** or **Name only** under **Settings → Workspace privacy**.
+- To keep an agent off Discord while still tracking its local stats, turn off its **Show on Discord** switch under **Settings → Agents**.
+- To stop `vibe-rpc` from reading an agent's data altogether, turn off its tracking toggle under **Settings → Agents**.
 
 ## Uninstall
 
@@ -268,6 +320,7 @@ Where things live:
 | `internal/card`                                            | PNG card rendering                                                |
 | `macos/VibeNotch`                                          | SwiftUI notch app                                                 |
 | `linux/vibenotch`                                          | Linux VibeNotch (Python + GTK 3), embedded in the binary          |
+| `android/`                                                 | Native Android companion app (Jetpack Compose + home widgets)     |
 | `nix/package.nix`, `flake.nix`                             | Nix package                                                       |
 | `scripts/`                                                 | Homebrew formula and AUR package generators                       |
 

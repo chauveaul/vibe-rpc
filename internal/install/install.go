@@ -378,7 +378,7 @@ func SeedConfig(cfgPath string) (bool, error) {
 		"appName":  config.Default().AppName,
 	}
 	b, _ := json.MarshalIndent(seed, "", "  ")
-	return true, paths.WriteFileAtomic(cfgPath, append(b, '\n'), 0o644)
+	return true, paths.WriteFileAtomic(cfgPath, append(b, '\n'), 0o600)
 }
 
 func InstallAutostart(binPath string) (string, error) {

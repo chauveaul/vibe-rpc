@@ -14,6 +14,7 @@ import (
 	"github.com/chauveaul/vibe-rpc/internal/detect"
 	"github.com/chauveaul/vibe-rpc/internal/pricing"
 	"github.com/chauveaul/vibe-rpc/internal/ships"
+	"github.com/chauveaul/vibe-rpc/internal/state"
 )
 
 // jcode stores one JSON snapshot per session under $JCODE_HOME/sessions/<id>.json
@@ -238,10 +239,11 @@ func ParseJcodeSession(fp string) (*TranscriptSummary, error) {
 		if !filepath.IsAbs(path) && s.Cwd != "" {
 			path = filepath.Join(s.Cwd, path)
 		}
-		files[path] = true
-		s.FileEdits[path]++
-		if ts > s.FileEditTs[path] {
-			s.FileEditTs[path] = ts
+		files[state.FileToken(path)] = true
+		base := filepath.Base(path)
+		s.FileEdits[base]++
+		if ts > s.FileEditTs[base] {
+			s.FileEditTs[base] = ts
 		}
 	}
 
@@ -340,7 +342,7 @@ func ParseJcodeSession(fp string) (*TranscriptSummary, error) {
 						if !filepath.IsAbs(p) && s.Cwd != "" {
 							p = filepath.Join(s.Cwd, p)
 						}
-						files[p] = true
+						files[state.FileToken(p)] = true
 					}
 				case "write":
 					edited(firstNonEmpty(copilotStrArg(args, "file_path"), copilotStrArg(args, "path")), ts)
@@ -368,10 +370,6 @@ func ParseJcodeSession(fp string) (*TranscriptSummary, error) {
 				case "patch", "apply_patch":
 					patch := firstNonEmpty(copilotStrArg(args, "patch_text"), copilotStrArg(args, "patch"), copilotStrArg(args, "input"))
 					s.recordPatch(patch, ts, files)
-				case "webfetch":
-					if host := domainOf(copilotStrArg(args, "url")); host != "" {
-						s.WebDomains[host]++
-					}
 				case "subagent":
 					s.Subagents[firstNonEmpty(copilotStrArg(args, "subagent_type"), copilotStrArg(args, "role"), "subagent")]++
 				}

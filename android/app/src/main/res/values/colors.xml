@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="vibe_bg">#08090B</color>
+    <color name="vibe_card">#12141A</color>
+    <color name="vibe_card_border">#22FFFFFF</color>
+    <color name="vibe_text">#F5F5F7</color>
+    <color name="vibe_text_soft">#C7CAD1</color>
+    <color name="vibe_text_mute">#8C9099</color>
+    <color name="vibe_green">#4ADE80</color>
+    <color name="vibe_amber">#FACC15</color>
+    <color name="vibe_coral">#F87171</color>
+    <color name="vibe_silver">#D4D7DE</color>
+</resources>

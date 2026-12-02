@@ -1,12 +1,14 @@
 package hook
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"hash/fnv"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -77,17 +79,20 @@ var (
 // EnsureDaemonFn is wired by cmd/vibe-rpc so hook.go stays decoupled from daemon spawning.
 var EnsureDaemonFn func(autostart bool)
 
-func appendEvent(entry map[string]any) {
+func appendEvent(eventType string, ts int64) {
 	p := paths.EventsLogPath()
-	_ = os.MkdirAll(filepath.Dir(p), 0o755)
+	_ = paths.EnsurePrivateDir(filepath.Dir(p))
 	if info, err := os.Stat(p); err == nil && info.Size() > 5*1024*1024 {
 		_ = os.Rename(p, p+".1")
 	}
-	b, err := json.Marshal(entry)
+	b, err := json.Marshal(struct {
+		Type string `json:"type"`
+		Ts   int64  `json:"ts"`
+	}{Type: eventType, Ts: ts})
 	if err != nil {
 		return
 	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
 	}
@@ -99,9 +104,28 @@ func promptSig(text string) string {
 	if text == "" {
 		return ""
 	}
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(text))
-	return fmt.Sprintf("%d:%x", len(text), h.Sum32())
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:16])
+}
+
+func matchTrigger(shellCmd string, triggers []config.TriggerConfig) *state.TriggerFrame {
+	if shellCmd == "" || len(triggers) == 0 {
+		return nil
+	}
+	for _, t := range triggers {
+		if t.Match == "" {
+			continue
+		}
+		re, err := regexp.Compile("(?i)" + t.Match)
+		if err == nil && re.MatchString(shellCmd) {
+			return &state.TriggerFrame{
+				Details:        t.Details,
+				State:          t.State,
+				LargeImageText: t.LargeImageText,
+			}
+		}
+	}
+	return nil
 }
 
 func extractCwd(in Payload) string {
@@ -267,6 +291,15 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			}
 			s.Source = source
 			s.SessionID = sid
+			// Drop expired transient commit/trigger metadata so it does not linger on disk.
+			if s.JustShipped > 0 && nowMs-s.JustShipped > 5*60*1000 {
+				s.JustShippedSubject = ""
+				s.JustShippedBranch = ""
+			}
+			if s.MatchedTriggerAt > 0 && nowMs-s.MatchedTriggerAt > 5*60*1000 {
+				s.MatchedTrigger = nil
+				s.MatchedTriggerAt = 0
+			}
 			fn(s, stale)
 		})
 	}
@@ -320,6 +353,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			s.Status = "thinking"
 			s.CurrentTool = ""
 			s.ToolStartedAt = 0
+			s.AttentionKind, s.AttentionText = "", ""
 			s.AgentClosed = false
 			s.ClaudeClosed = false
 			if s.SessionStart == 0 {
@@ -344,6 +378,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			s.LastUserPrompt = nowMs
 			s.LastActivity = nowMs
 			s.Status = "thinking"
+			s.AttentionKind, s.AttentionText = "", ""
 			s.AgentClosed = false
 			s.ClaudeClosed = false
 			if s.SessionStart == 0 {
@@ -357,9 +392,13 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 		if file == "" && (toolName == "apply_patch" || toolName == "patch") { // Codex / jcode: files live in the patch text
 			file = firstPatchFile(strArg(toolArgs, "input", "patch", "patch_text", "command"))
 		}
-		shellCmd := ""
+		var matchedTrigger *state.TriggerFrame
 		if toolName == "run_command" || toolName == "Bash" || toolName == "bash" {
-			shellCmd = strArg(toolArgs, "CommandLine", "command")
+			if shellCmd := strArg(toolArgs, "CommandLine", "command"); shellCmd != "" {
+				// Match triggers in memory so raw shell commands (which may
+				// contain tokens or secrets) are never written to disk.
+				matchedTrigger = matchTrigger(shellCmd, config.Load().Triggers)
+			}
 		}
 		// Antigravity's ask_question, Claude Code's AskUserQuestion, OpenCode's question.
 		// Copilot CLI's ask_user.
@@ -368,6 +407,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 		if isAsk {
 			askText = questionText(toolArgs)
 		}
+		fileTok := state.FileToken(file)
 		update(func(s *state.SessionState, stale bool) {
 			s.Tools++
 			s.ToolBreakdown[toolName]++
@@ -394,27 +434,25 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 					s.CurrentFile = state.ShortFile(file)
 					s.ToolStartedAt = nowMs
 					s.Status = "working"
+					s.AttentionKind, s.AttentionText = "", ""
 				}
 				s.LastActivity = nowMs
 				s.AgentClosed = false
 				s.ClaudeClosed = false
-				if shellCmd != "" {
-					if len(shellCmd) > 500 {
-						shellCmd = shellCmd[:500]
-					}
-					s.LastBashCommand = shellCmd
-					s.LastBashAt = nowMs
+				if matchedTrigger != nil {
+					s.MatchedTrigger = matchedTrigger
+					s.MatchedTriggerAt = nowMs
 				}
 			}
-			if file != "" && readTools[toolName] {
-				s.FilesOpened = state.PushUnique(s.FilesOpened, file, 50)
+			if fileTok != "" && readTools[toolName] {
+				s.FilesOpened = state.PushUnique(s.FilesOpened, fileTok, 50)
 				if toolName == "read_file" || toolName == "view_file" || toolName == "Read" || toolName == "view" || toolName == "read" {
-					s.FilesRead = state.PushUnique(s.FilesRead, file, 50)
+					s.FilesRead = state.PushUnique(s.FilesRead, fileTok, 50)
 				}
 			}
 		})
 		if isAsk {
-			appendEvent(map[string]any{"type": "notification", "ts": nowMs, "cwd": cwd})
+			appendEvent("notification", nowMs)
 		}
 
 	case "PostToolUse", "PostToolUseFailure":
@@ -442,20 +480,22 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 				}
 			}
 		}
+		fileTok := state.FileToken(file)
 		update(func(s *state.SessionState, stale bool) {
 			if !stale {
 				s.CurrentTool = ""
 				s.ToolStartedAt = 0
 				s.LastActivity = nowMs
+				s.AttentionKind, s.AttentionText = "", ""
 				s.AgentClosed = false
 				s.ClaudeClosed = false
 			}
 			if s.SessionStart == 0 {
 				s.SessionStart = nowMs
 			}
-			if file != "" && editTools[toolName] {
-				s.FilesEdited = state.PushUnique(s.FilesEdited, file, 50)
-				s.FilesOpened = state.PushUnique(s.FilesOpened, file, 50)
+			if fileTok != "" && editTools[toolName] {
+				s.FilesEdited = state.PushUnique(s.FilesEdited, fileTok, 50)
+				s.FilesOpened = state.PushUnique(s.FilesOpened, fileTok, 50)
 			}
 			if shipKind != "" {
 				s.JustShipped = nowMs
@@ -495,7 +535,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 				s.SessionStart = nowMs
 			}
 		})
-		appendEvent(map[string]any{"type": "notification", "ts": nowMs, "cwd": cwd})
+		appendEvent("notification", nowMs)
 
 	case "PreCompact":
 		trig := in.Trigger
@@ -515,7 +555,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 				s.SessionStart = nowMs
 			}
 		})
-		appendEvent(map[string]any{"type": "precompact", "ts": nowMs, "trigger": trig, "cwd": cwd})
+		appendEvent("precompact", nowMs)
 
 	case "PostCompact":
 		update(func(s *state.SessionState, _ bool) {
@@ -561,7 +601,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			s.AgentClosed = false
 			s.ClaudeClosed = false
 		})
-		appendEvent(map[string]any{"type": "notification", "ts": nowMs, "cwd": cwd})
+		appendEvent("notification", nowMs)
 
 	case "PermissionReplied": // OpenCode: the user answered a permission prompt
 		update(func(s *state.SessionState, _ bool) {
@@ -577,8 +617,23 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			s.Status = "stale"
 			s.AgentClosed = true
 			s.ClaudeClosed = true
+			s.Cwd = ""
+			s.TranscriptPath = ""
 			s.CurrentTool = ""
 			s.CurrentFile = ""
+			s.AttentionKind, s.AttentionText = "", ""
+			s.JustShipped = 0
+			s.JustShippedKind = ""
+			s.JustShippedSubject = ""
+			s.JustShippedBranch = ""
+			s.MatchedTrigger = nil
+			s.MatchedTriggerAt = 0
+			s.FilesOpened = nil
+			s.FilesEdited = nil
+			s.FilesRead = nil
+			s.LastUserInputSig = ""
+			s.HostApp = ""
+			s.HostAppPID = 0
 			s.LastActivity = nowMs
 		})
 
@@ -600,6 +655,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			s.Status = "idle"
 			s.CurrentTool = ""
 			s.CurrentFile = ""
+			s.AttentionKind, s.AttentionText = "", ""
 			s.LastActivity = nowMs
 			s.AgentClosed = false
 			s.ClaudeClosed = false

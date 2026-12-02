@@ -156,12 +156,12 @@ func launchLinux(exe string) (string, error) {
 		cmd = exec.Command(app, "--vibe-rpc", exe)
 	}
 	cmd.Env = env
-	_ = os.MkdirAll(paths.StateDir(), 0o755)
+	_ = paths.EnsurePrivateDir(paths.StateDir())
 	logPath := filepath.Join(paths.StateDir(), "vibenotch.log")
 	if fi, err := os.Stat(logPath); err == nil && fi.Size() > 1<<20 {
 		_ = os.Remove(logPath)
 	}
-	if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+	if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
 		cmd.Stdout, cmd.Stderr = f, f
 		defer f.Close() // the child keeps its own copy
 	}

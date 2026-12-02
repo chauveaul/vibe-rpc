@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  vibe-rpc communicates directly with the user's PC on LAN / Tailscale / USB
+  (127.0.0.1 via adb reverse) over plain HTTP with Bearer token auth.
+  No cloud servers or third-party endpoints are ever contacted.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

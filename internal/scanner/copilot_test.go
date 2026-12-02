@@ -71,7 +71,7 @@ func TestParseCopilotEvents(t *testing.T) {
 		t.Fatalf("bash/ships/subagents: %v %d %v", s.BashCommands, s.Ships, s.Subagents)
 	}
 	// edit: +3 -2, patch: +1 -1, create: +2.
-	if s.LinesAdded != 6 || s.LinesRemoved != 3 || len(s.Files) != 3 || s.FileEdits["/w/web/src/server.ts"] != 1 {
+	if s.LinesAdded != 6 || s.LinesRemoved != 3 || len(s.Files) != 3 || s.FileEdits["server.ts"] != 1 {
 		t.Fatalf("edits: +%d -%d files=%v", s.LinesAdded, s.LinesRemoved, s.Files)
 	}
 	if s.ModelsUsed["claude-sonnet-4.5"] != 3 || len(s.ByModel) != 2 {

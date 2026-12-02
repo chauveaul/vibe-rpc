@@ -6,9 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/chauveaul/vibe-rpc/internal/config"
 )
 
 func TestSaveFromStatusLine(t *testing.T) {
+	t.Setenv("VIBE_RPC_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 	t.Setenv("VIBE_RPC_DATA_DIR", t.TempDir())
 	t.Setenv("VIBE_RPC_CLAUDE_CONFIG", filepath.Join(t.TempDir(), "none.json"))
 	t.Setenv("JCODE_HOME", t.TempDir())
@@ -37,6 +40,7 @@ func TestSaveFromStatusLine(t *testing.T) {
 }
 
 func TestSaveFromStatusLineMonotonicAndRollover(t *testing.T) {
+	t.Setenv("VIBE_RPC_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 	t.Setenv("VIBE_RPC_DATA_DIR", t.TempDir())
 	t.Setenv("VIBE_RPC_CLAUDE_CONFIG", filepath.Join(t.TempDir(), "none.json"))
 	t.Setenv("JCODE_HOME", t.TempDir())
@@ -83,6 +87,7 @@ func TestSaveFromStatusLineMonotonicAndRollover(t *testing.T) {
 }
 
 func TestLoadMergesClaudeConfigCachedUsage(t *testing.T) {
+	t.Setenv("VIBE_RPC_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 	t.Setenv("VIBE_RPC_DATA_DIR", t.TempDir())
 	cfgPath := filepath.Join(t.TempDir(), ".claude.json")
 	t.Setenv("VIBE_RPC_CLAUDE_CONFIG", cfgPath)
@@ -164,6 +169,7 @@ func itoa(n int64) string {
 }
 
 func TestSaveFromAntigravityStatusLine(t *testing.T) {
+	t.Setenv("VIBE_RPC_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 	t.Setenv("VIBE_RPC_DATA_DIR", t.TempDir())
 	t.Setenv("VIBE_RPC_CLAUDE_CONFIG", filepath.Join(t.TempDir(), "none.json"))
 	t.Setenv("JCODE_HOME", t.TempDir())
@@ -206,6 +212,7 @@ func TestSaveFromAntigravityStatusLine(t *testing.T) {
 }
 
 func TestWindowResetEventAndRollover(t *testing.T) {
+	t.Setenv("VIBE_RPC_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 	t.Setenv("VIBE_RPC_DATA_DIR", t.TempDir())
 	t.Setenv("VIBE_RPC_CLAUDE_CONFIG", filepath.Join(t.TempDir(), "none.json"))
 	t.Setenv("JCODE_HOME", t.TempDir())
@@ -295,6 +302,7 @@ func TestWindowResetEventAndRollover(t *testing.T) {
 }
 
 func TestLoadMergesJcodeAnthropicUsageCache(t *testing.T) {
+	t.Setenv("VIBE_RPC_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 	t.Setenv("VIBE_RPC_DATA_DIR", t.TempDir())
 	t.Setenv("VIBE_RPC_CLAUDE_CONFIG", filepath.Join(t.TempDir(), "none.json"))
 	jcodeHome := t.TempDir()
@@ -370,5 +378,38 @@ func TestLoadMergesJcodeAnthropicUsageCache(t *testing.T) {
 	got = Load()
 	if math.Abs(got.FiveHour.UsedPct-91) > 0.01 || math.Abs(got.SevenDay.UsedPct-68) > 0.01 {
 		t.Fatalf("expected refreshed 91%%/68%%, got 5h=%.2f%% 7d=%.2f%%", got.FiveHour.UsedPct, got.SevenDay.UsedPct)
+	}
+}
+
+func TestLimitsRespectTrackedAgents(t *testing.T) {
+	t.Setenv("VIBE_RPC_DATA_DIR", t.TempDir())
+	claudeCfg := filepath.Join(t.TempDir(), ".claude.json")
+	jcodeHome := t.TempDir()
+	t.Setenv("VIBE_RPC_CLAUDE_CONFIG", claudeCfg)
+	t.Setenv("JCODE_HOME", jcodeHome)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	reset5h := now.Add(2 * time.Hour)
+	_ = os.WriteFile(claudeCfg, []byte(`{"cachedUsageUtilization":{"fetchedAtMs":`+itoa(now.UnixMilli())+`,"utilization":{"five_hour":{"utilization":88,"resets_at":"`+reset5h.Format(time.RFC3339)+`"}}}}`), 0o600)
+	_ = os.WriteFile(filepath.Join(jcodeHome, "anthropic_usage_cache.json"), []byte(`{"label:default":{"last_good":{"fetched_unix_ms":`+itoa(now.UnixMilli())+`,"five_hour":0.77,"five_hour_resets_at":"`+reset5h.Format(time.RFC3339)+`"}}}`), 0o600)
+	_, _ = SaveFromStatusLine([]byte(`{"product":"antigravity","quota":{"gemini-5h":{"remaining_fraction":0.5,"reset_time":"`+reset5h.Format(time.RFC3339)+`"}}}`), now)
+
+	cfg := config.Default()
+	cfg.Sources.Claude = config.BoolPtr(false)
+	cfg.Sources.Jcode = config.BoolPtr(false)
+	cfg.Sources.Antigravity = config.BoolPtr(false)
+
+	if got := LoadFor(cfg); got != nil {
+		t.Fatalf("expected nil Claude/jcode limits when both agents disabled, got %+v", got)
+	}
+	if got := LoadAntigravityFor(cfg); got != nil {
+		t.Fatalf("expected nil Antigravity limits when agent disabled, got %+v", got)
+	}
+
+	// Enabling only jcode reads jcode's cache without touching ~/.claude.json.
+	cfg.Sources.Jcode = config.BoolPtr(true)
+	got := LoadFor(cfg)
+	if got == nil || got.FiveHour == nil || math.Abs(got.FiveHour.UsedPct-77) > 0.01 {
+		t.Fatalf("expected 77%% from jcode only, got %+v", got)
 	}
 }

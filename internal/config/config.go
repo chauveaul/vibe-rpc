@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -182,6 +184,36 @@ type NotchConfig struct {
 	Offset *float64 `json:"offset,omitempty"`
 }
 
+// DefaultMobilePort is the LAN port the daemon listens on when the Android
+// companion server is enabled. Separate from the localhost-only dashboard port.
+const DefaultMobilePort = 47476
+
+// MobileConfig controls the direct PC-to-Android companion HTTP/SSE server.
+// Off by default; when enabled, the background daemon serves read-only
+// dashboard and notch-feed endpoints authenticated by Token.
+type MobileConfig struct {
+	Enabled bool   `json:"enabled"`
+	Port    int    `json:"port,omitempty"`
+	Token   string `json:"token,omitempty"`
+}
+
+// ListenPort returns the configured mobile port, or DefaultMobilePort.
+func (m MobileConfig) ListenPort() int {
+	if m.Port > 0 && m.Port < 65536 {
+		return m.Port
+	}
+	return DefaultMobilePort
+}
+
+// GenerateMobileToken returns a fresh 256-bit random hex bearer token.
+func GenerateMobileToken() (string, error) {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
 // NotchEdges are the screen edges VibeNotch can dock to on Linux.
 var NotchEdges = []string{"top", "bottom", "left", "right"}
 
@@ -309,6 +341,7 @@ type Config struct {
 	TriggerFrameSec         int                  `json:"triggerFrameSec"`
 	Privacy                 PrivacyConfig        `json:"privacy"`
 	Notch                   NotchConfig          `json:"notch"`
+	Mobile                  MobileConfig         `json:"mobile"`
 	ShowElapsed             *bool                `json:"showElapsed,omitempty"`
 	ShowPartySize           *bool                `json:"showPartySize,omitempty"`
 	ActivityType            int                  `json:"activityType"`
@@ -389,7 +422,7 @@ func Default() Config {
 		Webhook:               WebhookConfig{On: []string{"shipped", "notification"}},
 		Notify:                NotifyConfig{Enabled: false, OnNotification: BoolPtr(true)},
 		TriggerFrameSec:       20,
-		Privacy:               PrivacyConfig{AutoDetectGithubPrivate: BoolPtr(true), GithubPrivateMode: "hidden", Mode: "hidden"},
+		Privacy:               PrivacyConfig{AutoDetectGithubPrivate: BoolPtr(false), GithubPrivateMode: "hidden", Mode: "hidden"},
 		ShowElapsed:           BoolPtr(true),
 		ShowPartySize:         BoolPtr(true),
 		ActivityType:          0,
@@ -703,7 +736,7 @@ func SaveDiff(path string, base, edited Config) (Config, error) {
 		return Config{}, err
 	}
 	out = append(out, '\n')
-	if err := paths.WriteFileAtomic(path, out, 0o644); err != nil {
+	if err := paths.WriteFileAtomic(path, out, 0o600); err != nil {
 		return Config{}, err
 	}
 	return LoadFrom(path, nil), nil

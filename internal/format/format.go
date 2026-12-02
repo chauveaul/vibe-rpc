@@ -1018,27 +1018,19 @@ func ApplyShipped(st state.SessionState, cfg config.Config) state.SessionState {
 }
 
 func ApplyTrigger(st state.SessionState, cfg config.Config) state.SessionState {
-	if st.Status == "stale" || st.Status == "shipped" || len(cfg.Triggers) == 0 || st.LastBashCommand == "" || st.LastBashAt == 0 {
+	if st.Status == "stale" || st.Status == "shipped" || len(cfg.Triggers) == 0 || st.MatchedTrigger == nil || st.MatchedTriggerAt == 0 {
 		return st
 	}
 	winSec := cfg.TriggerFrameSec
 	if winSec <= 0 {
 		winSec = 20
 	}
-	if time.Now().UnixMilli()-st.LastBashAt > int64(winSec)*1000 {
+	if time.Now().UnixMilli()-st.MatchedTriggerAt > int64(winSec)*1000 {
 		return st
 	}
-	for _, t := range cfg.Triggers {
-		if t.Match == "" {
-			continue
-		}
-		re, err := regexp.Compile("(?i)" + t.Match)
-		if err == nil && re.MatchString(st.LastBashCommand) {
-			st.Status = "trigger"
-			st.TriggerFrame = &state.TriggerFrame{Details: t.Details, State: t.State, LargeImageText: t.LargeImageText}
-			return st
-		}
-	}
+	st.Status = "trigger"
+	tf := *st.MatchedTrigger
+	st.TriggerFrame = &tf
 	return st
 }
 

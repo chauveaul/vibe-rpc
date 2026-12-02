@@ -272,6 +272,9 @@ func NewHandler() http.Handler {
 	mux.HandleFunc("GET /api/aggregate", guard(handleAPIAggregate))
 	mux.HandleFunc("GET /api/insights", guard(handleAPIInsights))
 	mux.HandleFunc("GET /api/quotas", guard(handleAPIQuotas))
+	mux.HandleFunc("GET /api/mobile/feed", guard(handleAPIMobileFeed))
+	mux.HandleFunc("GET /api/mobile/dashboard", guard(handleAPIMobileDashboard))
+	mux.HandleFunc("GET /api/mobile/stream", guard(handleAPIMobileStream))
 	mux.HandleFunc("GET /api/badge.svg", guard(handleAPIBadge))
 	mux.HandleFunc("GET /api/card.svg", guard(handleAPICard))
 	mux.HandleFunc("GET /api/card.png", guard(handleAPICardPNG))
@@ -507,9 +510,10 @@ func handleDashboard(w http.ResponseWriter, r *http.Request) {
 		rng = "30d"
 	}
 	sum := stats.SummarizeRange(agg, rng)
-	vars := format.BuildVars(st, cfg, agg)
+	discordSt := privacy.Apply(st, cfg)
+	vars := format.BuildVars(discordSt, cfg, agg)
 	cursor := &presence.RotationCursor{}
-	act, _ := daemon.BuildActivity(st, cfg, agg, cursor)
+	act, _ := daemon.BuildActivity(discordSt, cfg, agg, cursor)
 
 	ranges := []rangePill{
 		{Key: "7d", Label: "7D", Active: rng == "7d"},
@@ -686,8 +690,8 @@ func handleDashboard(w http.ResponseWriter, r *http.Request) {
 	cmp := buildCompare(agg, rng, trackedAgents(cfg))
 	quotas := buildDashboardQuotas(
 		cfg, agg,
-		limits.Load(), install.ClaudeStatusLineState(""),
-		limits.LoadAntigravity(), install.AgyStatusLineState(""),
+		limits.LoadFor(cfg), install.ClaudeStatusLineState(""),
+		limits.LoadAntigravityFor(cfg), install.AgyStatusLineState(""),
 		time.Now(),
 	)
 
@@ -740,7 +744,6 @@ func handleDashboard(w http.ResponseWriter, r *http.Request) {
 		"TopTools":         topMapRows(agg.ToolBreakdown, 8, format.HumanTool),
 		"TopFiles":         topFiles,
 		"TopShell":         topMapRows(agg.BashCommands, 8, nil),
-		"TopDomains":       topMapRows(agg.WebDomains, 8, nil),
 		"TopSubagents":     topMapRows(agg.Subagents, 8, nil),
 		"RotationFrames":   rotViews,
 		"SelectedDay":      selDay,
@@ -1937,13 +1940,15 @@ func handleAPIHeatmapPNG(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPISessionCard(w http.ResponseWriter, _ *http.Request) {
-	_, _, st := loadLive()
+	cfg, _, st := loadLive()
+	st = privacy.Apply(st, cfg)
 	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
 	_, _ = w.Write([]byte(stats.SessionCardSVG(st)))
 }
 
 func handleAPISessionCardPNG(w http.ResponseWriter, r *http.Request) {
-	_, _, st := loadLive()
+	cfg, _, st := loadLive()
+	st = privacy.Apply(st, cfg)
 	b, err := card.SessionPNG(card.SessionFromState(st, time.Now()), parsePNGScale(r))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

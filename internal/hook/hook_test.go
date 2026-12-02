@@ -130,7 +130,7 @@ func TestOpenCodeEvents(t *testing.T) {
 		t.Fatalf("tool event: %+v", st)
 	}
 	run("PreToolUse", `{"session_id":"ses_1","cwd":"/w/api","tool_name":"bash","tool_input":{"command":"go test ./..."}}`)
-	if st := state.Read("ses_1"); st.LastBashCommand != "go test ./..." {
+	if st := state.Read("ses_1"); st.CurrentTool != "bash" || st.Status != "working" {
 		t.Fatalf("bash not recorded: %+v", st)
 	}
 	run("Notification", `{"session_id":"ses_1","cwd":"/w/api","message":"OpenCode needs permission: Run go test","notification_type":"permission_prompt"}`)
@@ -162,7 +162,7 @@ func TestCodexEvents(t *testing.T) {
 		t.Fatalf("codex hook output = %q, want {}", out)
 	}
 	st := state.Read("cx1")
-	if st.Source != "codex" || st.Status != "working" || st.LastBashCommand != "go test ./..." || st.Model != "gpt-5.5-codex" {
+	if st.Source != "codex" || st.Status != "working" || st.CurrentTool != "Bash" || st.Model != "gpt-5.5-codex" {
 		t.Fatalf("bash event: %+v", st)
 	}
 	run("PreToolUse", `{"session_id":"cx1","cwd":"/w/api","tool_name":"apply_patch","tool_input":{"input":"*** Begin Patch\n*** Update File: internal/server.go\n+x\n*** End Patch"}}`)
@@ -259,7 +259,7 @@ func TestCopilotEvents(t *testing.T) {
 		t.Fatalf("copilot hook output = %q, want {}", out)
 	}
 	st := state.Read("cp1")
-	if st.Status != "working" || st.LastBashCommand != "npm test" || st.Messages != 1 {
+	if st.Status != "working" || st.CurrentTool != "bash" || st.Messages != 1 {
 		t.Fatalf("bash: %+v", st)
 	}
 	// Tool input may arrive JSON-encoded, or as apply_patch's bare patch text.
@@ -361,7 +361,7 @@ func TestJcodeEvents(t *testing.T) {
 		"JCODE_HOOK_TOUCHED_PATHS": "/w/rust-app/src/lib.rs\n/w/rust-app/src/other.rs",
 		"JCODE_HOOK_STATUS":        "ok",
 	})
-	if st := state.Read("jc1"); len(st.FilesEdited) != 1 || st.FilesEdited[0] != "/w/rust-app/src/lib.rs" {
+	if st := state.Read("jc1"); len(st.FilesEdited) != 1 || st.FilesEdited[0] != state.FileToken("/w/rust-app/src/lib.rs") {
 		t.Fatalf("edit: %+v", st)
 	}
 
@@ -394,5 +394,87 @@ func TestJcodeEvents(t *testing.T) {
 	})
 	if st := state.Read("jc1"); st.Status != "stale" || !st.AgentClosed {
 		t.Fatalf("session_end: %+v", st)
+	}
+}
+
+func TestHookPrivacyMinimization(t *testing.T) {
+	tmp := t.TempDir()
+	stateDir := filepath.Join(tmp, "state")
+	cfgPath := filepath.Join(tmp, "config.json")
+	t.Setenv("VIBE_RPC_STATE_DIR", stateDir)
+	t.Setenv("VIBE_RPC_DATA_DIR", filepath.Join(tmp, "data"))
+	t.Setenv("VIBE_RPC_CONFIG", cfgPath)
+	t.Setenv("VIBE_RPC_NO_AUTOSTART", "1")
+
+	if err := os.WriteFile(cfgPath, []byte(`{"triggers":[{"match":"go test","details":"Running tests","state":"{project}"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(event, body string) {
+		var out bytes.Buffer
+		RunCLI(event, "claude", bytes.NewBufferString(body), &out)
+	}
+
+	run("PreToolUse", `{"session_id":"priv1","cwd":"/Users/alice/secret-client","transcript_path":"/Users/alice/.claude/t.jsonl","tool_name":"Bash","tool_input":{"command":"API_KEY=hunter2 go test ./..."}}`)
+	st := state.Read("priv1")
+	if st.MatchedTrigger == nil || st.MatchedTrigger.Details != "Running tests" {
+		t.Fatalf("expected in-memory trigger match, got %+v", st.MatchedTrigger)
+	}
+
+	rawState, err := os.ReadFile(filepath.Join(stateDir, "state-priv1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"API_KEY", "hunter2", "go test"} {
+		if strings.Contains(string(rawState), secret) {
+			t.Fatalf("state file leaked raw command fragment %q: %s", secret, rawState)
+		}
+	}
+
+	// File paths in FilesEdited are hashed tokens, not plaintext paths.
+	run("PostToolUse", `{"session_id":"priv1","cwd":"/Users/alice/secret-client","tool_name":"Edit","tool_input":{"file_path":"/Users/alice/secret-client/internal/secret.go"}}`)
+	rawState, _ = os.ReadFile(filepath.Join(stateDir, "state-priv1.json"))
+	if strings.Contains(string(rawState), "secret.go") && strings.Contains(string(rawState), "/Users/alice/secret-client/internal/secret.go") {
+		t.Fatalf("state file leaked full edited path: %s", rawState)
+	}
+
+	// AttentionText clears when the turn finishes.
+	run("Notification", `{"session_id":"priv1","cwd":"/Users/alice/secret-client","message":"Allow secret command?","notification_type":"permission_prompt"}`)
+	if st := state.Read("priv1"); st.AttentionText == "" {
+		t.Fatal("expected attention text to be set")
+	}
+	run("PreCompact", `{"session_id":"priv1","cwd":"/Users/alice/secret-client","trigger":"auto"}`)
+
+	// events.jsonl records only event type and timestamp (no cwd or trigger).
+	eventsPath := filepath.Join(tmp, "data", "events.jsonl")
+	rawEvents, err := os.ReadFile(eventsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawEvents), "secret-client") || strings.Contains(string(rawEvents), `"cwd"`) || strings.Contains(string(rawEvents), `"trigger"`) {
+		t.Fatalf("events.jsonl leaked cwd/trigger: %s", rawEvents)
+	}
+
+	run("Stop", `{"session_id":"priv1","cwd":"/Users/alice/secret-client"}`)
+	if st := state.Read("priv1"); st.AttentionText != "" || st.AttentionKind != "" {
+		t.Fatalf("expected attention cleared on Stop, got kind=%q text=%q", st.AttentionKind, st.AttentionText)
+	}
+
+	// SessionEnd wipes transient metadata.
+	run("SessionEnd", `{"session_id":"priv1","cwd":"/Users/alice/secret-client"}`)
+	st = state.Read("priv1")
+	if st.Cwd != "" || st.TranscriptPath != "" || len(st.FilesEdited) != 0 || st.MatchedTrigger != nil {
+		t.Fatalf("expected SessionEnd to wipe transient fields, got %+v", st)
+	}
+
+	// Permissions are owner-only (0700 dir, 0600 files).
+	if info, err := os.Stat(stateDir); err != nil || info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("state dir perm = %v (err=%v), want 0700", info.Mode().Perm(), err)
+	}
+	if info, err := os.Stat(filepath.Join(stateDir, "state-priv1.json")); err != nil || info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("state file perm = %v (err=%v), want 0600", info.Mode().Perm(), err)
+	}
+	if info, err := os.Stat(eventsPath); err != nil || info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("events file perm = %v (err=%v), want 0600", info.Mode().Perm(), err)
 	}
 }

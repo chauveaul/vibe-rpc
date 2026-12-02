@@ -67,7 +67,7 @@ func ReadInfo(file string) *Info {
 func WriteInfo(info Info) {
 	b, err := json.Marshal(info)
 	if err == nil {
-		_ = paths.WriteFileAtomic(paths.DaemonInfoPath(), b, 0o644)
+		_ = paths.WriteFileAtomic(paths.DaemonInfoPath(), b, 0o600)
 	}
 }
 
@@ -90,7 +90,7 @@ func IsStopped() bool {
 }
 
 func MarkStopped() {
-	_ = paths.WriteFileAtomic(paths.StoppedPath(), []byte(strconv.FormatInt(time.Now().UnixMilli(), 10)), 0o644)
+	_ = paths.WriteFileAtomic(paths.StoppedPath(), []byte(strconv.FormatInt(time.Now().UnixMilli(), 10)), 0o600)
 }
 
 func ClearStopped() {
@@ -154,17 +154,17 @@ func EnsureRunning(autostart bool) {
 	if st, err := os.Stat(marker); err == nil && time.Since(st.ModTime()) < 15*time.Second {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(marker), 0o755)
-	_ = os.WriteFile(marker, []byte(strconv.FormatInt(time.Now().UnixMilli(), 10)), 0o644)
+	_ = paths.EnsurePrivateDir(filepath.Dir(marker))
+	_ = os.WriteFile(marker, []byte(strconv.FormatInt(time.Now().UnixMilli(), 10)), 0o600)
 	_, _ = SpawnDetached()
 }
 
 func claimSingleInstance() int {
 	pidPath := paths.PidPath()
-	_ = os.MkdirAll(filepath.Dir(pidPath), 0o755)
+	_ = paths.EnsurePrivateDir(filepath.Dir(pidPath))
 	myPID := os.Getpid()
 	for attempt := 0; attempt < 4; attempt++ {
-		f, err := os.OpenFile(pidPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		f, err := os.OpenFile(pidPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
 			_, _ = f.WriteString(strconv.Itoa(myPID))
 			_ = f.Close()
@@ -176,6 +176,6 @@ func claimSingleInstance() int {
 		}
 		_ = os.Remove(pidPath)
 	}
-	_ = os.WriteFile(pidPath, []byte(strconv.Itoa(myPID)), 0o644)
+	_ = os.WriteFile(pidPath, []byte(strconv.Itoa(myPID)), 0o600)
 	return 0
 }

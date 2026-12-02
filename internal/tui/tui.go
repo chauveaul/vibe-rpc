@@ -98,7 +98,7 @@ func loadSnapshot() (config.Config, *scanner.Aggregate, state.SessionState, int,
 	if presence.IsDualWorking(st) {
 		st.Status = "dual"
 	}
-	return cfg, agg, st, daemon.AlivePID(), pause.Until(""), limits.Load(), limits.LoadAntigravity()
+	return cfg, agg, st, daemon.AlivePID(), pause.Until(""), limits.LoadFor(cfg), limits.LoadAntigravityFor(cfg)
 }
 
 func (m *model) reload() {
@@ -308,7 +308,7 @@ func (m model) View() string {
 func (m model) viewNow() string {
 	vars := format.BuildVars(m.st, m.cfg, m.agg)
 	cursor := &presence.RotationCursor{}
-	act, cleared := daemon.BuildActivity(m.st, m.cfg, m.agg, cursor)
+	act, cleared := daemon.BuildActivity(privacy.Apply(m.st, m.cfg), m.cfg, m.agg, cursor)
 	vis := privacy.Resolve(m.activeProjectCwd(), m.cfg).Visibility
 
 	var lines []string

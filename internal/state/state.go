@@ -1,6 +1,8 @@
 package state
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -70,8 +72,8 @@ type SessionState struct {
 	JustShippedKind    string         `json:"justShippedKind,omitempty"`
 	JustShippedSubject string         `json:"justShippedSubject,omitempty"`
 	JustShippedBranch  string         `json:"justShippedBranch,omitempty"`
-	LastBashCommand    string         `json:"lastBashCommand,omitempty"`
-	LastBashAt         int64          `json:"lastBashAt,omitempty"`
+	MatchedTrigger     *TriggerFrame  `json:"matchedTrigger,omitempty"`
+	MatchedTriggerAt   int64          `json:"matchedTriggerAt,omitempty"`
 	Model              string         `json:"model"`
 	Cwd                string         `json:"cwd"`
 	Messages           int            `json:"messages"`
@@ -162,15 +164,17 @@ func Write(st SessionState, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	return paths.WriteFileAtomic(StatePathFor(sessionID), b, 0o644)
+	target := StatePathFor(sessionID)
+	_ = paths.EnsurePrivateDir(filepath.Dir(target))
+	return paths.WriteFileAtomic(target, b, 0o600)
 }
 
 func withLock(lockPath string, fn func() error) error {
-	_ = os.MkdirAll(filepath.Dir(lockPath), 0o755)
+	_ = paths.EnsurePrivateDir(filepath.Dir(lockPath))
 	deadline := time.Now().Add(time.Second)
 	var lockFile *os.File
 	for {
-		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
 			lockFile = f
 			break
@@ -392,6 +396,19 @@ func ShortFile(p string) string {
 	return filepath.Base(p)
 }
 
+// FileToken returns an opaque short SHA-256 digest for a file path so
+// per-session unique file counts can be tracked without writing plaintext
+// local paths to transient state files.
+func FileToken(p string) string {
+	if p == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(filepath.Clean(p)))
+	return hex.EncodeToString(sum[:8])
+}
+
+const maxSessionCwds = 200
+
 func ReadSessionCwds(file string) map[string]string {
 	if file == "" {
 		file = paths.SessionCwdsPath()
@@ -415,11 +432,46 @@ func RecordSessionCwd(sessionID, cwd, file string) {
 		file = paths.SessionCwdsPath()
 	}
 	m := ReadSessionCwds(file)
-	if m[sessionID] == cwd {
+	if m[sessionID] == cwd && len(m) <= maxSessionCwds {
 		return
 	}
 	m[sessionID] = cwd
+	for len(m) > maxSessionCwds {
+		for k := range m {
+			if k != sessionID {
+				delete(m, k)
+				break
+			}
+		}
+	}
 	if b, err := json.Marshal(m); err == nil {
-		_ = paths.WriteFileAtomic(file, b, 0o644)
+		_ = paths.EnsurePrivateDir(filepath.Dir(file))
+		_ = paths.WriteFileAtomic(file, b, 0o600)
+	}
+}
+
+// PruneSessionCwds removes entries from session-cwds.json that are no longer
+// referenced by any active or known transcript session.
+func PruneSessionCwds(keep map[string]bool, file string) {
+	if file == "" {
+		file = paths.SessionCwdsPath()
+	}
+	m := ReadSessionCwds(file)
+	if len(m) == 0 {
+		return
+	}
+	changed := false
+	for sid := range m {
+		if !keep[sid] {
+			delete(m, sid)
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	if b, err := json.Marshal(m); err == nil {
+		_ = paths.EnsurePrivateDir(filepath.Dir(file))
+		_ = paths.WriteFileAtomic(file, b, 0o600)
 	}
 }

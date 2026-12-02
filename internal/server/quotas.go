@@ -230,8 +230,8 @@ func handleAPIQuotas(w http.ResponseWriter, _ *http.Request) {
 	cfg, agg, _ := loadLive()
 	q := buildDashboardQuotas(
 		cfg, agg,
-		limits.Load(), install.ClaudeStatusLineState(""),
-		limits.LoadAntigravity(), install.AgyStatusLineState(""),
+		limits.LoadFor(cfg), install.ClaudeStatusLineState(""),
+		limits.LoadAntigravityFor(cfg), install.AgyStatusLineState(""),
 		time.Now(),
 	)
 	writeJSON(w, q)

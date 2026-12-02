@@ -60,7 +60,7 @@ func TestParseCodexRollout(t *testing.T) {
 	if s.ToolCalls != 2 || s.BashCommands["git"] != 1 || s.Ships != 1 {
 		t.Fatalf("tools: calls=%d bash=%v ships=%d", s.ToolCalls, s.BashCommands, s.Ships)
 	}
-	if s.FileEdits["/w/api/main.go"] != 1 || s.LinesAdded != 2 || s.LinesRemoved != 1 {
+	if s.FileEdits["main.go"] != 1 || s.LinesAdded != 2 || s.LinesRemoved != 1 {
 		t.Fatalf("patch: edits=%v +%d -%d", s.FileEdits, s.LinesAdded, s.LinesRemoved)
 	}
 	if s.ActiveMs != 50_000 || s.Cost != 0 || s.ByModel["gpt-5.5-codex"] == nil {

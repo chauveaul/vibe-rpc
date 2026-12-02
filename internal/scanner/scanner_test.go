@@ -3,7 +3,9 @@ package scanner
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseDualAgentTranscripts(t *testing.T) {
@@ -68,5 +70,56 @@ func TestParseDualAgentTranscripts(t *testing.T) {
 	}
 	if agg.EstimatedCost <= 0 {
 		t.Fatalf("expected positive estimated cost, got %f", agg.EstimatedCost)
+	}
+}
+
+func TestScanCachePrivacyMinimization(t *testing.T) {
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "codex")
+	dataDir := filepath.Join(tmp, "data")
+	t.Setenv("CODEX_HOME", home)
+	t.Setenv("VIBE_RPC_CONFIG", filepath.Join(tmp, "config.json"))
+	t.Setenv("VIBE_RPC_DATA_DIR", dataDir)
+	t.Setenv("HOME", tmp)
+	t.Setenv("PATH", tmp)
+
+	ts := time.Now().UTC()
+	at := func(s int) string { return ts.Add(time.Duration(s) * time.Second).Format(time.RFC3339Nano) }
+	rollout := writeRollout(t, home, "rollout-priv-1.jsonl",
+		`{"timestamp":"`+at(0)+`","type":"session_meta","payload":{"id":"s-priv","cwd":"/Users/alice/secret-client"}}`,
+		`{"timestamp":"`+at(1)+`","type":"turn_context","payload":{"model":"gpt-5.5-codex"}}`,
+		`{"timestamp":"`+at(2)+`","type":"event_msg","payload":{"type":"user_message","message":"fix auth"}}`,
+		`{"timestamp":"`+at(5)+`","type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","call_id":"c1","input":"*** Begin Patch\n*** Update File: internal/secret/auth.go\n+ok\n*** End Patch"}}`,
+	)
+
+	res := Scan(ScanOptions{})
+	if res.Aggregate.Sessions != 1 {
+		t.Fatalf("expected 1 session, got %d", res.Aggregate.Sessions)
+	}
+	cacheBytes, err := os.ReadFile(filepath.Join(dataDir, "scan-cache.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cacheStr := string(cacheBytes)
+	for _, forbidden := range []string{"/Users/alice", "internal/secret/auth.go", `"cwd"`, `"webDomains"`, rollout} {
+		if strings.Contains(cacheStr, forbidden) {
+			t.Fatalf("scan-cache.json leaked %q: %s", forbidden, cacheStr)
+		}
+	}
+	if !strings.Contains(cacheStr, `"file:`) {
+		t.Fatalf("expected hashed file: cache keys, got %s", cacheStr)
+	}
+
+	// Deleting the transcript removes it from the cache instead of keeping _gone residue.
+	if err := os.Remove(rollout); err != nil {
+		t.Fatal(err)
+	}
+	res2 := Scan(ScanOptions{})
+	if res2.Aggregate.Sessions != 0 {
+		t.Fatalf("expected deleted transcript to be dropped, got %d sessions", res2.Aggregate.Sessions)
+	}
+	cacheBytes2, _ := os.ReadFile(filepath.Join(dataDir, "scan-cache.json"))
+	if strings.Contains(string(cacheBytes2), "s-priv") || strings.Contains(string(cacheBytes2), "_gone") {
+		t.Fatalf("deleted transcript still present in scan-cache.json: %s", cacheBytes2)
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/chauveaul/vibe-rpc/internal/pause"
 	"github.com/chauveaul/vibe-rpc/internal/presence"
 	"github.com/chauveaul/vibe-rpc/internal/pricing"
+	"github.com/chauveaul/vibe-rpc/internal/privacy"
 	"github.com/chauveaul/vibe-rpc/internal/scanner"
 	"github.com/chauveaul/vibe-rpc/internal/state"
 )
@@ -170,7 +171,8 @@ func gifDir() string {
 // dashboard's live rail.
 func BuildNotchFeed() NotchFeed {
 	cfg, agg, st := loadLive()
-	act, _ := daemon.BuildActivity(st, cfg, agg, &presence.RotationCursor{})
+	discordSt := privacy.Apply(st, cfg)
+	act, _ := daemon.BuildActivity(discordSt, cfg, agg, &presence.RotationCursor{})
 
 	f := NotchFeed{
 		Version:     paths.Version,
@@ -233,8 +235,8 @@ func BuildNotchFeed() NotchFeed {
 	} else if st.Source != "claude" && st.Model != "" {
 		agyModel = st.Model
 	}
-	ccLim := limits.Load()
-	agyLim := limits.LoadAntigravity()
+	ccLim := limits.LoadFor(cfg)
+	agyLim := limits.LoadAntigravityFor(cfg)
 	f.LimitResets = []notchLimitReset{}
 	if cfg.Notch.WantsLimitResetAlerts() {
 		f.LimitResets = listLimitResets(cfg, ccLim, agyLim, now)

@@ -167,15 +167,27 @@ func CanonicalExeName() string {
 func CanonicalInstallDir() string { return filepath.Join(UserConfigDir(), "bin") }
 func CanonicalExePath() string    { return filepath.Join(CanonicalInstallDir(), CanonicalExeName()) }
 
+// EnsurePrivateDir creates dir (and any missing parents) with owner-only
+// permissions (0700). Existing directories outside vibe-rpc's own paths are
+// left untouched; dir itself is tightened to 0700 when possible.
+func EnsurePrivateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	_ = os.Chmod(dir, 0o700)
+	return nil
+}
+
 // WriteFileAtomic writes data via a sibling temp file + atomic rename.
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, perm); err != nil {
 		return err
 	}
+	_ = os.Chmod(tmp, perm)
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		return err

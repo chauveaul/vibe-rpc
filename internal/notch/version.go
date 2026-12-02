@@ -71,8 +71,8 @@ func recordLaunch(app, version string) {
 	if err != nil {
 		return
 	}
-	_ = os.MkdirAll(paths.StateDir(), 0o755)
-	_ = paths.WriteFileAtomic(recordPath(), b, 0o644)
+	_ = paths.EnsurePrivateDir(paths.StateDir())
+	_ = paths.WriteFileAtomic(recordPath(), b, 0o600)
 }
 
 // launchedVersion is the app version recorded by the last Launch, or "".

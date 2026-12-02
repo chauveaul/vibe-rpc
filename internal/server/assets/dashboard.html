@@ -413,16 +413,6 @@
           </table>
         </div>
         <div class="lb">
-          <div class="lb-h"><span class="t">Web domains</span><span class="s">Fetches</span></div>
-          <table>
-            {{range .TopDomains}}
-              <tr><td class="name">{{.Name}}</td><td class="val num">{{.Value}}</td></tr>
-            {{else}}
-              <tr><td class="name">No domains yet</td><td class="val">—</td></tr>
-            {{end}}
-          </table>
-        </div>
-        <div class="lb">
           <div class="lb-h"><span class="t">Subagents</span><span class="s">Spawns</span></div>
           <table>
             {{range .TopSubagents}}

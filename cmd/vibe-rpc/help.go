@@ -25,7 +25,7 @@ var helpGroups = []struct {
 	{"discord", []string{"status", "preview", "private", "pause", "vars"}},
 	{"stats", []string{"today", "week", "projects", "recap", "insights", "export"}},
 	{"share", []string{"serve", "wrapped", "statcards", "statusline", "assets"}},
-	{"extras", []string{"notch", "mcp"}},
+	{"extras", []string{"notch", "mobile", "mcp"}},
 	{"daemon", []string{"start", "stop", "restart", "logs"}},
 	{"fix", []string{"doctor", "scan", "backfill"}},
 }
@@ -40,6 +40,7 @@ var helpArgs = map[string]string{
 	"statcards": "[kind]",
 	"assets":    "export [dir]",
 	"notch":     "[on|off|install|move]",
+	"mobile":    "[pair|status|rotate-token|off]",
 	"mcp":       "[install]",
 	"backfill":  "<dir>",
 }

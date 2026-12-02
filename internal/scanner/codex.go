@@ -13,6 +13,7 @@ import (
 
 	"github.com/chauveaul/vibe-rpc/internal/detect"
 	"github.com/chauveaul/vibe-rpc/internal/ships"
+	"github.com/chauveaul/vibe-rpc/internal/state"
 )
 
 // Codex CLI writes one "rollout" JSONL file per session under
@@ -379,10 +380,11 @@ func (s *TranscriptSummary) recordPatch(patch string, ts int64, files map[string
 		if !filepath.IsAbs(f) && s.Cwd != "" {
 			f = filepath.Join(s.Cwd, f)
 		}
-		files[f] = true
-		s.FileEdits[f]++
-		if ts > s.FileEditTs[f] {
-			s.FileEditTs[f] = ts
+		files[state.FileToken(f)] = true
+		base := filepath.Base(f)
+		s.FileEdits[base]++
+		if ts > s.FileEditTs[base] {
+			s.FileEditTs[base] = ts
 		}
 	}
 	s.LinesAdded += added

@@ -11,6 +11,7 @@ import (
 
 	"github.com/chauveaul/vibe-rpc/internal/detect"
 	"github.com/chauveaul/vibe-rpc/internal/ships"
+	"github.com/chauveaul/vibe-rpc/internal/state"
 )
 
 // GitHub Copilot CLI keeps one directory per session under
@@ -115,10 +116,11 @@ func ParseCopilotEvents(fp string) (*TranscriptSummary, error) {
 		if !filepath.IsAbs(path) && s.Cwd != "" {
 			path = filepath.Join(s.Cwd, path)
 		}
-		files[path] = true
-		s.FileEdits[path]++
-		if ts > s.FileEditTs[path] {
-			s.FileEditTs[path] = ts
+		files[state.FileToken(path)] = true
+		base := filepath.Base(path)
+		s.FileEdits[base]++
+		if ts > s.FileEditTs[base] {
+			s.FileEditTs[base] = ts
 		}
 	}
 
@@ -217,10 +219,6 @@ func ParseCopilotEvents(fp string) (*TranscriptSummary, error) {
 							patch = copilotStrArg(args, "input")
 						}
 						s.recordPatch(patch, ts, files)
-					case "web_fetch":
-						if host := domainOf(copilotStrArg(args, "url")); host != "" {
-							s.WebDomains[host]++
-						}
 					case "task":
 						s.Subagents[firstNonEmpty(copilotStrArg(args, "agent_type"), "subagent")]++
 					}

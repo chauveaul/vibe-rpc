@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">vibe-rpc</string>
+    <string name="widget_live_label">vibe-rpc · Live Status</string>
+    <string name="widget_live_desc">Shows active AI agent status, project, and current activity directly from your PC.</string>
+    <string name="widget_quotas_label">vibe-rpc · Usage Quotas</string>
+    <string name="widget_quotas_desc">Tracks Claude Code and Antigravity 5-hour and 7-day plan limits with reset times.</string>
+    <string name="widget_today_label">vibe-rpc · Today &amp; Streak</string>
+    <string name="widget_today_desc">Shows today\'s active coding time, prompts, tokens, cost, streak, and daily goal.</string>
+    <string name="widget_running_label">vibe-rpc · Running Sessions</string>
+    <string name="widget_running_desc">Lists open AI coding agent sessions currently active on your PC.</string>
+</resources>

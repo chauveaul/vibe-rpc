@@ -14,6 +14,7 @@ import (
 	"github.com/chauveaul/vibe-rpc/internal/detect"
 	"github.com/chauveaul/vibe-rpc/internal/pricing"
 	"github.com/chauveaul/vibe-rpc/internal/ships"
+	"github.com/chauveaul/vibe-rpc/internal/state"
 )
 
 // OpenCode keeps its history in a SQLite database. Rather than bundle a
@@ -136,7 +137,7 @@ func scanOpenCode(cache *ScanCache, force bool) (seen map[string]bool, scanned i
 		key := openCodeKeyPrefix + id
 		seen[key] = true
 		sig := fmt.Sprintf("%.0f", num(r["time_updated"]))
-		if prev := cache.Files[key]; !force && prev != nil && prev.Sig == sig && !prev.Gone {
+		if prev := cache.Files[key]; !force && prev != nil && prev.Sig == sig {
 			continue
 		}
 		changed = append(changed, id)
@@ -274,12 +275,13 @@ func buildOpenCodeSummary(row map[string]any, msgs, parts []map[string]any) *Tra
 		day := ensureDay(s.ByDay, DayKey(ts))
 		day.ToolCalls++
 		if f := str(p["file"]); f != "" {
-			files[f] = true
+			files[state.FileToken(f)] = true
 			switch tool {
 			case "edit", "write", "patch", "multiedit":
-				s.FileEdits[f]++
-				if ts > s.FileEditTs[f] {
-					s.FileEditTs[f] = ts
+				base := filepath.Base(f)
+				s.FileEdits[base]++
+				if ts > s.FileEditTs[base] {
+					s.FileEditTs[base] = ts
 				}
 			}
 		}

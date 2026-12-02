@@ -1,0 +1,251 @@
+package dev.viberpc.android.widget
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.view.View
+import android.widget.RemoteViews
+import dev.viberpc.android.MainActivity
+import dev.viberpc.android.R
+import dev.viberpc.android.data.VibeStore
+import dev.viberpc.android.model.QuotaBarView
+import dev.viberpc.android.model.agentDisplayName
+import kotlin.math.roundToInt
+
+object WidgetUpdater {
+    const val ACTION_REFRESH = "dev.viberpc.android.ACTION_WIDGET_REFRESH"
+
+    fun updateAll(context: Context) {
+        val mgr = AppWidgetManager.getInstance(context)
+        val store = VibeStore(context)
+        updateLiveStatus(context, mgr, store)
+        updateQuotas(context, mgr, store)
+        updateTodayStats(context, mgr, store)
+        updateRunningSessions(context, mgr, store)
+    }
+
+    internal fun openAppPendingIntent(context: Context): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            context,
+            100,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    internal fun refreshPendingIntent(context: Context, providerClass: Class<out AppWidgetProvider>): PendingIntent {
+        val intent = Intent(context, providerClass).apply {
+            action = ACTION_REFRESH
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            providerClass.simpleName.hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    fun updateLiveStatus(context: Context, mgr: AppWidgetManager, store: VibeStore) {
+        val ids = mgr.getAppWidgetIds(ComponentName(context, LiveStatusWidgetProvider::class.java))
+        if (ids.isEmpty()) return
+        val cfg = store.config.value
+        val feed = store.feed.value
+        val dash = store.dashboard.value
+
+        val views = RemoteViews(context.packageName, R.layout.widget_live_status)
+        views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context))
+        views.setOnClickPendingIntent(R.id.live_refresh, refreshPendingIntent(context, LiveStatusWidgetProvider::class.java))
+
+        if (!cfg.isConfigured) {
+            views.setImageViewResource(R.id.live_dot, R.drawable.widget_dot_idle)
+            views.setTextViewText(R.id.live_status_pill, "vibe-rpc · Not paired")
+            views.setTextViewText(R.id.live_details, "Pair your PC to view live status")
+            views.setTextViewText(R.id.live_state, "Run `vibe-rpc mobile pair` on PC")
+            views.setTextViewText(R.id.live_meta, "Direct PC link")
+            views.setTextViewText(R.id.live_sessions_badge, "—")
+        } else if (feed != null) {
+            val dotRes = when {
+                feed.attention.isNotEmpty() || feed.status == "notification" -> R.drawable.widget_dot_attention
+                feed.active -> R.drawable.widget_dot_working
+                else -> R.drawable.widget_dot_idle
+            }
+            views.setImageViewResource(R.id.live_dot, dotRes)
+            val agent = agentDisplayName(feed.source)
+            views.setTextViewText(R.id.live_status_pill, "${feed.statusLabel} · $agent")
+            val details = feed.attention.firstOrNull()?.let { "⚠ ${it.text}" }
+                ?: feed.details.ifBlank { feed.project.ifBlank { "Idle" } }
+            views.setTextViewText(R.id.live_details, details)
+            views.setTextViewText(R.id.live_state, feed.state.ifBlank { feed.model })
+            val hostLabel = cfg.pcName.ifBlank { cfg.host }
+            views.setTextViewText(R.id.live_meta, "$hostLabel · ${feed.today.hours} today")
+            val openCount = feed.running.size
+            views.setTextViewText(R.id.live_sessions_badge, "$openCount open")
+        } else if (dash != null) {
+            views.setImageViewResource(
+                R.id.live_dot,
+                if (dash.live.active) R.drawable.widget_dot_working else R.drawable.widget_dot_idle,
+            )
+            views.setTextViewText(R.id.live_status_pill, "${dash.live.statusLabel} · ${dash.live.appName}")
+            views.setTextViewText(R.id.live_details, dash.live.details)
+            views.setTextViewText(R.id.live_state, dash.live.state)
+            views.setTextViewText(R.id.live_meta, "${dash.host.ifBlank { cfg.host }} · ${dash.today.hours} today")
+            views.setTextViewText(R.id.live_sessions_badge, "${dash.running.size} open")
+        } else {
+            views.setImageViewResource(R.id.live_dot, R.drawable.widget_dot_idle)
+            views.setTextViewText(R.id.live_status_pill, "Connecting…")
+            views.setTextViewText(R.id.live_details, cfg.pcName.ifBlank { cfg.host })
+            views.setTextViewText(R.id.live_state, "Tap ↻ to fetch from PC")
+            views.setTextViewText(R.id.live_meta, "Port ${cfg.port}")
+            views.setTextViewText(R.id.live_sessions_badge, "—")
+        }
+
+        mgr.updateAppWidget(ids, views)
+    }
+
+    fun updateQuotas(context: Context, mgr: AppWidgetManager, store: VibeStore) {
+        val ids = mgr.getAppWidgetIds(ComponentName(context, QuotasWidgetProvider::class.java))
+        if (ids.isEmpty()) return
+        val dash = store.dashboard.value
+        val feed = store.feed.value
+
+        val bars = mutableListOf<QuotaBarView>()
+        if (dash != null) {
+            bars.addAll(dash.quotas.claudeBars)
+            bars.addAll(dash.quotas.agyBars)
+        } else if (feed != null) {
+            feed.usage.claude.session?.let {
+                val p = (it.pct * 100).roundToInt().coerceIn(0, 100)
+                bars.add(QuotaBarView("Claude 5h", "$p%", "", p))
+            }
+            feed.usage.claude.week?.let {
+                val p = (it.pct * 100).roundToInt().coerceIn(0, 100)
+                bars.add(QuotaBarView("Claude 7d", "$p%", "", p))
+            }
+            feed.usage.antigravity.session?.let {
+                val p = (it.pct * 100).roundToInt().coerceIn(0, 100)
+                val name = if (feed.usage.antigravity.pool == "3p") "Agy 3P 5h" else "Gemini 5h"
+                bars.add(QuotaBarView(name, "$p%", "", p))
+            }
+            feed.usage.antigravity.week?.let {
+                val p = (it.pct * 100).roundToInt().coerceIn(0, 100)
+                val name = if (feed.usage.antigravity.pool == "3p") "Agy 3P 7d" else "Gemini 7d"
+                bars.add(QuotaBarView(name, "$p%", "", p))
+            }
+        }
+
+        val views = RemoteViews(context.packageName, R.layout.widget_quotas)
+        views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context))
+        views.setOnClickPendingIntent(R.id.quotas_refresh, refreshPendingIntent(context, QuotasWidgetProvider::class.java))
+
+        val rows = listOf(
+            Triple(R.id.q_row_1, R.id.q_label_1, Pair(R.id.q_val_1, R.id.q_bar_1)),
+            Triple(R.id.q_row_2, R.id.q_label_2, Pair(R.id.q_val_2, R.id.q_bar_2)),
+            Triple(R.id.q_row_3, R.id.q_label_3, Pair(R.id.q_val_3, R.id.q_bar_3)),
+            Triple(R.id.q_row_4, R.id.q_label_4, Pair(R.id.q_val_4, R.id.q_bar_4)),
+        )
+
+        if (bars.isEmpty()) {
+            rows.forEachIndexed { idx, (rowId, lblId, valBar) ->
+                if (idx == 0) {
+                    views.setViewVisibility(rowId, View.VISIBLE)
+                    views.setTextViewText(lblId, "No quotas cached yet")
+                    views.setTextViewText(valBar.first, "Tap ↻")
+                    views.setProgressBar(valBar.second, 100, 0, false)
+                } else {
+                    views.setViewVisibility(rowId, View.GONE)
+                }
+            }
+        } else {
+            rows.forEachIndexed { idx, (rowId, lblId, valBar) ->
+                val b = bars.getOrNull(idx)
+                if (b == null) {
+                    views.setViewVisibility(rowId, View.GONE)
+                } else {
+                    views.setViewVisibility(rowId, View.VISIBLE)
+                    val labelText = if (b.reset.isNotBlank()) "${b.label} · ${b.reset}" else b.label
+                    views.setTextViewText(lblId, labelText)
+                    views.setTextViewText(valBar.first, b.value)
+                    views.setProgressBar(valBar.second, 100, b.pct.coerceIn(0, 100), false)
+                }
+            }
+        }
+
+        mgr.updateAppWidget(ids, views)
+    }
+
+    fun updateTodayStats(context: Context, mgr: AppWidgetManager, store: VibeStore) {
+        val ids = mgr.getAppWidgetIds(ComponentName(context, TodayStatsWidgetProvider::class.java))
+        if (ids.isEmpty()) return
+        val today = store.feed.value?.today ?: store.dashboard.value?.today
+
+        val views = RemoteViews(context.packageName, R.layout.widget_today_stats)
+        views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context))
+        views.setOnClickPendingIntent(R.id.today_refresh, refreshPendingIntent(context, TodayStatsWidgetProvider::class.java))
+
+        if (today != null) {
+            views.setTextViewText(R.id.today_hours, today.hours.ifBlank { "0h" })
+            views.setTextViewText(R.id.today_cost, today.cost.ifBlank { "$0.00" })
+            views.setTextViewText(R.id.today_streak, "${today.streak}d streak")
+            views.setTextViewText(R.id.today_sub, "${today.prompts} prompts · ${today.tokens} tokens")
+            if (today.goalLabel.isNotBlank() || today.goalPct > 0.0) {
+                val pct = (today.goalPct * 100).roundToInt().coerceIn(0, 100)
+                views.setViewVisibility(R.id.today_goal_wrap, View.VISIBLE)
+                views.setTextViewText(R.id.today_goal_label, today.goalLabel.ifBlank { "Daily goal · $pct%" })
+                views.setProgressBar(R.id.today_goal_bar, 100, pct, false)
+            } else {
+                views.setViewVisibility(R.id.today_goal_wrap, View.GONE)
+            }
+        } else {
+            views.setTextViewText(R.id.today_hours, "—")
+            views.setTextViewText(R.id.today_cost, "$0.00")
+            views.setTextViewText(R.id.today_streak, "0d streak")
+            views.setTextViewText(R.id.today_sub, "Tap ↻ to sync with PC")
+            views.setViewVisibility(R.id.today_goal_wrap, View.GONE)
+        }
+
+        mgr.updateAppWidget(ids, views)
+    }
+
+    fun updateRunningSessions(context: Context, mgr: AppWidgetManager, store: VibeStore) {
+        val ids = mgr.getAppWidgetIds(ComponentName(context, RunningSessionsWidgetProvider::class.java))
+        if (ids.isEmpty()) return
+        val running = store.feed.value?.running ?: store.dashboard.value?.running ?: emptyList()
+
+        val views = RemoteViews(context.packageName, R.layout.widget_running_sessions)
+        views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context))
+        views.setOnClickPendingIntent(R.id.run_refresh, refreshPendingIntent(context, RunningSessionsWidgetProvider::class.java))
+
+        views.setTextViewText(R.id.run_header, "RUNNING SESSIONS (${running.size})")
+        views.setViewVisibility(R.id.run_empty, if (running.isEmpty()) View.VISIBLE else View.GONE)
+
+        val rows = listOf(
+            Triple(R.id.run_row_1, R.id.run_name_1, R.id.run_status_1),
+            Triple(R.id.run_row_2, R.id.run_name_2, R.id.run_status_2),
+            Triple(R.id.run_row_3, R.id.run_name_3, R.id.run_status_3),
+            Triple(R.id.run_row_4, R.id.run_name_4, R.id.run_status_4),
+        )
+        rows.forEachIndexed { idx, (rowId, nameId, statusId) ->
+            val s = running.getOrNull(idx)
+            if (s == null) {
+                views.setViewVisibility(rowId, View.GONE)
+            } else {
+                views.setViewVisibility(rowId, View.VISIBLE)
+                val agent = agentDisplayName(s.source)
+                val label = listOf(agent, s.project.ifBlank { null }).filterNotNull().joinToString(" · ")
+                views.setTextViewText(nameId, label)
+                val right = listOf(s.statusText.ifBlank { s.status }, s.elapsed.ifBlank { null })
+                    .filterNotNull()
+                    .joinToString(" · ")
+                views.setTextViewText(statusId, right)
+            }
+        }
+
+        mgr.updateAppWidget(ids, views)
+    }
+}

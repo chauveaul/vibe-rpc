@@ -41,9 +41,8 @@ type ghCacheEntry struct {
 }
 
 var (
-	ghMu       sync.Mutex
-	ghCache    = map[string]ghCacheEntry{}
-	ghInFlight = map[string]bool{}
+	ghMu    sync.Mutex
+	ghCache = map[string]ghCacheEntry{}
 )
 
 func readList(file string) privateListFile {
@@ -75,7 +74,8 @@ func writeList(file string, list privateListFile) error {
 	if err != nil {
 		return err
 	}
-	return paths.WriteFileAtomic(file, append(b, '\n'), 0o644)
+	_ = paths.EnsurePrivateDir(filepath.Dir(file))
+	return paths.WriteFileAtomic(file, append(b, '\n'), 0o600)
 }
 
 func normLevel(v string) string {
@@ -202,36 +202,36 @@ func detectGithubPrivate(cwd string) *bool {
 		ghMu.Unlock()
 		return entry.val
 	}
-	if !ghInFlight[cwd] {
-		ghInFlight[cwd] = true
-		go probeGithubPrivate(cwd)
-	}
-	entry := ghCache[cwd]
 	ghMu.Unlock()
-	return entry.val
+
+	// Run synchronously (bounded to 1.5s) on cache miss so a private GitHub
+	// repo never briefly fails open as "public" on the first presence push.
+	val := probeGithubPrivate(cwd)
+	ghMu.Lock()
+	ghCache[cwd] = ghCacheEntry{ts: time.Now(), val: val}
+	ghMu.Unlock()
+	return val
 }
 
-func probeGithubPrivate(cwd string) {
+func probeGithubPrivate(cwd string) *bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "gh", "repo", "view", "--json", "isPrivate", "-q", ".isPrivate")
 	cmd.Dir = cwd
 	out, err := cmd.Output()
-	var val *bool
-	if err == nil {
-		s := strings.TrimSpace(string(out))
-		if s == "true" {
-			t := true
-			val = &t
-		} else if s == "false" {
-			f := false
-			val = &f
-		}
+	if err != nil {
+		return nil
 	}
-	ghMu.Lock()
-	ghCache[cwd] = ghCacheEntry{ts: time.Now(), val: val}
-	delete(ghInFlight, cwd)
-	ghMu.Unlock()
+	s := strings.TrimSpace(string(out))
+	if s == "true" {
+		t := true
+		return &t
+	}
+	if s == "false" {
+		f := false
+		return &f
+	}
+	return nil
 }
 
 func Resolve(cwd string, cfg config.Config) Resolution {
@@ -271,7 +271,7 @@ func Resolve(cwd string, cfg config.Config) Resolution {
 				return Resolution{Visibility: mode, ProjectName: alias, Reason: "config pattern '" + pat + "'"}
 			}
 		}
-		if cfg.Privacy.AutoDetectGithubPrivate == nil || *cfg.Privacy.AutoDetectGithubPrivate {
+		if cfg.Privacy.AutoDetectGithubPrivate != nil && *cfg.Privacy.AutoDetectGithubPrivate {
 			if priv := detectGithubPrivate(abs); priv != nil && *priv {
 				mode := normLevel(cfg.Privacy.GithubPrivateMode)
 				if mode == "" {
@@ -295,9 +295,55 @@ func joinCwdAlias(cwd, alias string) string {
 	return filepath.Join(dir, alias)
 }
 
+func applySnapshot(snap *state.SessionSnapshot, cfg config.Config) *state.SessionSnapshot {
+	if snap == nil {
+		return nil
+	}
+	cp := *snap
+	res := Resolve(cp.Cwd, cfg)
+	switch res.Visibility {
+	case "public":
+		if res.ProjectName != "" {
+			cp.Cwd = joinCwdAlias(cp.Cwd, res.ProjectName)
+		}
+	case "name-only":
+		if res.ProjectName != "" {
+			cp.Cwd = joinCwdAlias(cp.Cwd, res.ProjectName)
+		}
+		cp.CurrentTool = ""
+		cp.CurrentFile = ""
+	default: // hidden
+		cp.Cwd = ""
+		cp.CurrentTool = ""
+		cp.CurrentFile = ""
+	}
+	return &cp
+}
+
 func Apply(st state.SessionState, cfg config.Config) state.SessionState {
 	if st.Status == "stale" {
 		return st
+	}
+	st.AgySession = applySnapshot(st.AgySession, cfg)
+	st.ClaudeSession = applySnapshot(st.ClaudeSession, cfg)
+	if len(st.LiveSessions) > 0 {
+		redacted := make([]state.LiveSession, len(st.LiveSessions))
+		for i, ls := range st.LiveSessions {
+			r := Resolve(ls.Cwd, cfg)
+			switch r.Visibility {
+			case "public", "name-only":
+				if r.ProjectName != "" {
+					ls.Project = r.ProjectName
+					ls.Cwd = joinCwdAlias(ls.Cwd, r.ProjectName)
+				}
+			default: // hidden
+				ls.Project = ""
+				ls.Cwd = ""
+				ls.Path = ""
+			}
+			redacted[i] = ls
+		}
+		st.LiveSessions = redacted
 	}
 	res := Resolve(st.Cwd, cfg)
 	switch res.Visibility {
@@ -316,6 +362,16 @@ func Apply(st state.SessionState, cfg config.Config) state.SessionState {
 		st.FilesEdited = nil
 		st.FilesRead = nil
 		st.FilesOpened = nil
+		st.JustShippedSubject = ""
+		st.JustShippedBranch = ""
+		st.TriggerFrame = nil
+		st.MatchedTrigger = nil
+		st.MatchedTriggerAt = 0
+		st.TranscriptPath = ""
+		st.AttentionText = ""
+		if st.Status == "trigger" {
+			st.Status = "working"
+		}
 		st.Privacy = &state.PrivacyVerdict{Visibility: "name-only", Alias: res.ProjectName != ""}
 		return st
 	default: // hidden
@@ -325,6 +381,19 @@ func Apply(st state.SessionState, cfg config.Config) state.SessionState {
 		st.FilesEdited = nil
 		st.FilesRead = nil
 		st.FilesOpened = nil
+		st.JustShipped = 0
+		st.JustShippedKind = ""
+		st.JustShippedSubject = ""
+		st.JustShippedBranch = ""
+		st.TriggerFrame = nil
+		st.MatchedTrigger = nil
+		st.MatchedTriggerAt = 0
+		st.TranscriptPath = ""
+		st.AttentionKind = ""
+		st.AttentionText = ""
+		if st.Status == "trigger" || st.Status == "shipped" {
+			st.Status = "working"
+		}
 		st.Privacy = &state.PrivacyVerdict{Visibility: "hidden", Alias: false}
 		return st
 	}

@@ -33,6 +33,18 @@ func TestSaveDiffOnlyWritesOverrides(t *testing.T) {
 	if _, err := SaveDiff(cfgPath, loaded, bad); err == nil {
 		t.Fatalf("expected validation error for bad clientId")
 	}
+
+	// Mobile companion toggle and token persist cleanly across SaveDiff.
+	mEdited := loaded.Clone()
+	mEdited.Mobile.Enabled = true
+	mEdited.Mobile.Token = "deadbeef1234"
+	mLoaded, err := SaveDiff(cfgPath, loaded, mEdited)
+	if err != nil {
+		t.Fatalf("SaveDiff mobile failed: %v", err)
+	}
+	if !mLoaded.Mobile.Enabled || mLoaded.Mobile.Token != "deadbeef1234" {
+		t.Fatalf("mobile config not persisted: %+v", mLoaded.Mobile)
+	}
 }
 
 func TestShowOnDiscordNeedsTrackingAndPermission(t *testing.T) {

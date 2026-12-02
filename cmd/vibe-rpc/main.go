@@ -1187,7 +1187,7 @@ version. Homebrew/Scoop installs should be upgraded with their package manager.`
 					}
 					edited.Mobile.Token = tok
 				}
-				if _, err := config.SaveDiff(paths.ConfigPath(), edited, base); err != nil {
+				if _, err := config.SaveDiff(paths.ConfigPath(), base, edited); err != nil {
 					return err
 				}
 				daemon.EnsureRunning(true)
@@ -1221,7 +1221,7 @@ version. Homebrew/Scoop installs should be upgraded with their package manager.`
 					return err
 				}
 				edited.Mobile.Token = tok
-				if _, err := config.SaveDiff(paths.ConfigPath(), edited, base); err != nil {
+				if _, err := config.SaveDiff(paths.ConfigPath(), base, edited); err != nil {
 					return err
 				}
 				fmt.Println("Rotated Android companion token. Previously paired devices will need to re-pair.")
@@ -1231,7 +1231,7 @@ version. Homebrew/Scoop installs should be upgraded with their package manager.`
 				base := config.Load()
 				edited := base.Clone()
 				edited.Mobile.Enabled = false
-				if _, err := config.SaveDiff(paths.ConfigPath(), edited, base); err != nil {
+				if _, err := config.SaveDiff(paths.ConfigPath(), base, edited); err != nil {
 					return err
 				}
 				fmt.Println("Android companion disabled. The daemon will stop listening on the LAN.")

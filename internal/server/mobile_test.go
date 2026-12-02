@@ -94,6 +94,9 @@ func TestMobileHandlerAuthAndReadOnlyIsolation(t *testing.T) {
 	if dash.Range != "7d" || dash.RangeTitle != "Last 7 days" {
 		t.Fatalf("dashboard range = %q / %q", dash.Range, dash.RangeTitle)
 	}
+	if len(dash.Heatmap.Weeks) != heatWeeks+1 || len(dash.Heatmap.Weeks[0]) != 7 {
+		t.Fatalf("expected %dx7 heatmap grid, got %d weeks", heatWeeks+1, len(dash.Heatmap.Weeks))
+	}
 }
 
 func TestMobileStreamEmitsInitialSSEFeed(t *testing.T) {

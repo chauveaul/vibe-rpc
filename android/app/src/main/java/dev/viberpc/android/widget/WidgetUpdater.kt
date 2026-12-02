@@ -6,6 +6,12 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.View
 import android.widget.RemoteViews
 import dev.viberpc.android.MainActivity
@@ -25,6 +31,7 @@ object WidgetUpdater {
         updateQuotas(context, mgr, store)
         updateTodayStats(context, mgr, store)
         updateRunningSessions(context, mgr, store)
+        updateHeatmap(context, mgr, store)
     }
 
     internal fun openAppPendingIntent(context: Context): PendingIntent {
@@ -247,5 +254,43 @@ object WidgetUpdater {
         }
 
         mgr.updateAppWidget(ids, views)
+    }
+
+    fun updateHeatmap(context: Context, mgr: AppWidgetManager, store: VibeStore) {
+        val ids = mgr.getAppWidgetIds(ComponentName(context, HeatmapWidgetProvider::class.java))
+        if (ids.isEmpty()) return
+        val heatmap = store.dashboard.value?.heatmap
+        val legendBmp = HeatmapRenderer.renderLegend(context)
+
+        val summary = SpannableStringBuilder().apply {
+            val daysStr = (heatmap?.activeDays ?: 0).toString()
+            val hoursStr = heatmap?.totalHours?.ifBlank { "0h" } ?: "0h"
+            val s1 = length
+            append(daysStr)
+            setSpan(ForegroundColorSpan(Color.WHITE), s1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(StyleSpan(Typeface.BOLD), s1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            append(" active days · ")
+            val s2 = length
+            append(hoursStr)
+            setSpan(ForegroundColorSpan(Color.WHITE), s2, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(StyleSpan(Typeface.BOLD), s2, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            append(" in the last 12 months")
+        }
+
+        for (id in ids) {
+            val opts = mgr.getAppWidgetOptions(id)
+            val widthDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 340)
+                .coerceAtLeast(240)
+            val heightDp = (opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 120) - 44)
+                .coerceIn(66, 200)
+
+            val views = RemoteViews(context.packageName, R.layout.widget_heatmap)
+            views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context))
+            views.setOnClickPendingIntent(R.id.heatmap_refresh, refreshPendingIntent(context, HeatmapWidgetProvider::class.java))
+            views.setImageViewBitmap(R.id.heatmap_image, HeatmapRenderer.renderGrid(context, heatmap, widthDp - 24, heightDp))
+            views.setImageViewBitmap(R.id.heatmap_legend, legendBmp)
+            views.setTextViewText(R.id.heatmap_summary, summary)
+            mgr.updateAppWidget(id, views)
+        }
     }
 }

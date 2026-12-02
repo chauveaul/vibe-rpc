@@ -41,6 +41,7 @@ type MobileDashboard struct {
 	Attention    []notchAttention    `json:"attention"`
 	Insights     []string            `json:"insights"`
 	Hero         mobileHeroView      `json:"hero"`
+	Heatmap      mobileHeatmapView   `json:"heatmap"`
 	Stats        mobileStatsView     `json:"stats"`
 	Quotas       dashboardQuotasView `json:"quotas"`
 	Compare      mobileCompareView   `json:"compare"`
@@ -95,6 +96,18 @@ type mobileHeroView struct {
 	LinesNet     string           `json:"linesNet"`
 	Ships        int              `json:"ships"`
 	DailySeries  []mobileDayPoint `json:"dailySeries"`
+}
+
+type mobileHeatmapMonth struct {
+	Col  int    `json:"col"` // 0-based week column
+	Name string `json:"name"`
+}
+
+type mobileHeatmapView struct {
+	ActiveDays int                  `json:"activeDays"`
+	TotalHours string               `json:"totalHours"`
+	Months     []mobileHeatmapMonth `json:"months"`
+	Weeks      [][]int              `json:"weeks"` // each week = 7 days (-1=future, 0..4=intensity)
 }
 
 type mobileStatsView struct {
@@ -366,6 +379,40 @@ func BuildMobileDashboard(rng string) MobileDashboard {
 		insights = []string{}
 	}
 
+	rawHeat := buildYearHeatmap(agg, now)
+	heatMonths := make([]mobileHeatmapMonth, 0, len(rawHeat.Months))
+	for _, m := range rawHeat.Months {
+		col := m.Col - 1
+		if col < 0 {
+			col = 0
+		}
+		heatMonths = append(heatMonths, mobileHeatmapMonth{Col: col, Name: m.Name})
+	}
+	heatWeeks := make([][]int, 0, rawHeat.Weeks)
+	for w := 0; w < rawHeat.Weeks; w++ {
+		col := make([]int, 7)
+		for d := 0; d < 7; d++ {
+			idx := w*7 + d
+			if idx >= len(rawHeat.Cells) || rawHeat.Cells[idx].Future {
+				col[d] = -1
+				continue
+			}
+			switch rawHeat.Cells[idx].Level {
+			case "l4":
+				col[d] = 4
+			case "l3":
+				col[d] = 3
+			case "l2":
+				col[d] = 2
+			case "l1":
+				col[d] = 1
+			default:
+				col[d] = 0
+			}
+		}
+		heatWeeks = append(heatWeeks, col)
+	}
+
 	return MobileDashboard{
 		Version:     paths.Version,
 		Host:        host,
@@ -390,6 +437,12 @@ func BuildMobileDashboard(rng string) MobileDashboard {
 			LinesNet:     fmt.Sprintf("%+d", sum.LinesAdded-sum.LinesRemoved),
 			Ships:        sum.Ships,
 			DailySeries:  series,
+		},
+		Heatmap: mobileHeatmapView{
+			ActiveDays: rawHeat.ActiveDays,
+			TotalHours: rawHeat.TotalHours,
+			Months:     heatMonths,
+			Weeks:      heatWeeks,
 		},
 		Stats: mobileStatsView{
 			Tokens:         format.FmtNum(sum.Tokens),

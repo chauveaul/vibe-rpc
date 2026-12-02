@@ -229,7 +229,7 @@ If it doesn't appear, check `vibenotch.log` in the state directory (`$VIBE_RPC_S
 
 ## Android companion app
 
-The native Android companion app lives in `android/`. It shows the live dashboard, delivers the same real-time alerts as VibeNotch (**Permission & Question prompts**, **Turn Finished**, and **Usage Limit Resets**), and provides 4 home-screen widgets (**Live Status**, **Usage Quotas**, **Today & Streak**, and **Running Sessions**).
+The native Android companion app lives in `android/`. It shows the live dashboard, delivers the same real-time alerts as VibeNotch (**Permission & Question prompts**, **Turn Finished**, and **Usage Limit Resets**), and provides 5 home-screen widgets (**Last 12 Months Heatmap**, **Live Status**, **Usage Quotas**, **Today & Streak**, and **Running Sessions**).
 
 All communication happens **directly between your Android device and your PC** over LAN Wi-Fi, Tailscale/WireGuard, or USB (`adb reverse`) using a read-only Bearer-token authenticated HTTP/SSE endpoint served by the daemon — zero cloud servers, zero Firebase/FCM, and zero third-party push relays.
 

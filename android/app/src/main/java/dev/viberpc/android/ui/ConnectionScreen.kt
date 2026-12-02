@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import dev.viberpc.android.ui.theme.GlassCard
 import dev.viberpc.android.ui.theme.StatusDot
 import dev.viberpc.android.ui.theme.VibeColors
+import dev.viberpc.android.widget.HeatmapWidgetProvider
 import dev.viberpc.android.widget.LiveStatusWidgetProvider
 import dev.viberpc.android.widget.QuotasWidgetProvider
 import dev.viberpc.android.widget.RunningSessionsWidgetProvider
@@ -267,6 +268,7 @@ fun ConnectionScreen(controller: VibeController) {
                 )
                 Spacer(Modifier.height(10.dp))
                 val widgets = listOf(
+                    "Last 12 Months Heatmap" to HeatmapWidgetProvider::class.java,
                     "Live Status" to LiveStatusWidgetProvider::class.java,
                     "Usage Quotas" to QuotasWidgetProvider::class.java,
                     "Today & Streak" to TodayStatsWidgetProvider::class.java,

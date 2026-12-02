@@ -108,5 +108,19 @@
                 android:resource="@xml/widget_running_sessions_info" />
         </receiver>
 
+        <!-- Widget 5: Last 12 Months Activity Heatmap -->
+        <receiver
+            android:name=".widget.HeatmapWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_heatmap_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="dev.viberpc.android.ACTION_WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_heatmap_info" />
+        </receiver>
+
     </application>
 </manifest>

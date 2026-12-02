@@ -9,4 +9,6 @@
     <string name="widget_today_desc">Shows today\'s active coding time, prompts, tokens, cost, streak, and daily goal.</string>
     <string name="widget_running_label">vibe-rpc · Running Sessions</string>
     <string name="widget_running_desc">Lists open AI coding agent sessions currently active on your PC.</string>
+    <string name="widget_heatmap_label">vibe-rpc · Last 12 Months</string>
+    <string name="widget_heatmap_desc">Shows your 12-month monochrome coding activity heatmap directly from your PC.</string>
 </resources>

@@ -161,6 +161,7 @@ data class MobileDashboard(
     val attention: List<NotchAttention> = emptyList(),
     val insights: List<String> = emptyList(),
     val hero: MobileHeroView = MobileHeroView(),
+    val heatmap: MobileHeatmapView = MobileHeatmapView(),
     val stats: MobileStatsView = MobileStatsView(),
     val quotas: DashboardQuotasView = DashboardQuotasView(),
     val models: List<MobileModelRow> = emptyList(),
@@ -217,6 +218,20 @@ data class MobileHeroView(
     val linesNet: String = "+0",
     val ships: Int = 0,
     val dailySeries: List<MobileDayPoint> = emptyList(),
+)
+
+@Serializable
+data class MobileHeatmapMonth(
+    val col: Int = 0,
+    val name: String = "",
+)
+
+@Serializable
+data class MobileHeatmapView(
+    val activeDays: Int = 0,
+    val totalHours: String = "0h",
+    val months: List<MobileHeatmapMonth> = emptyList(),
+    val weeks: List<List<Int>> = emptyList(),
 )
 
 @Serializable

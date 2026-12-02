@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import dev.viberpc.android.model.DashboardQuotasView
 import dev.viberpc.android.model.MobileDashboard
 import dev.viberpc.android.model.MobileDayPoint
+import dev.viberpc.android.model.MobileHeatmapView
 import dev.viberpc.android.model.MobileRankRow
 import dev.viberpc.android.model.NotchAttention
 import dev.viberpc.android.model.NotchFeed
@@ -141,6 +142,13 @@ fun DashboardScreen(
             // Hero Active Coding + Daily Activity Bar Chart
             item {
                 HeroActivityCard(dash!!)
+            }
+
+            // Last 12 Months Activity Heatmap
+            if (dash!!.heatmap.weeks.isNotEmpty()) {
+                item {
+                    HeatmapCard(dash!!.heatmap)
+                }
             }
 
             // 2x2 Key Stat Cards
@@ -610,6 +618,125 @@ private fun DailyActivityChart(series: List<MobileDayPoint>) {
                 size = Size(barWidth, barH),
                 cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
             )
+        }
+    }
+}
+
+@Composable
+private fun HeatmapCard(hm: MobileHeatmapView) {
+    val heatColors = listOf(
+        Color(0x12FFFFFF),
+        Color(0x36FFFFFF),
+        Color(0x6EFFFFFF),
+        Color(0xB0FFFFFF),
+        Color(0xFFF5F5F7),
+    )
+    val scroll = rememberScrollState(initial = Int.MAX_VALUE)
+    val colCount = hm.weeks.size
+    val cellDp = 11.dp
+    val gapDp = 3.dp
+    val pitchDp = cellDp + gapDp
+    val gridWidthDp = pitchDp * colCount
+
+    GlassCard {
+        Text(
+            text = "Last 12 months",
+            color = VibeColors.Text,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Column(
+                modifier = Modifier
+                    .width(28.dp)
+                    .padding(bottom = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(gapDp),
+            ) {
+                Spacer(Modifier.height(14.dp))
+                for (r in 0..6) {
+                    Box(modifier = Modifier.height(cellDp), contentAlignment = Alignment.CenterStart) {
+                        val lbl = when (r) {
+                            1 -> "Mon"
+                            3 -> "Wed"
+                            5 -> "Fri"
+                            else -> ""
+                        }
+                        if (lbl.isNotEmpty()) {
+                            Text(
+                                text = lbl,
+                                color = VibeColors.TextFaint,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp,
+                            )
+                        }
+                    }
+                }
+            }
+            Column(modifier = Modifier.horizontalScroll(scroll)) {
+                Box(modifier = Modifier.width(gridWidthDp).height(14.dp)) {
+                    hm.months.forEach { m ->
+                        Text(
+                            text = m.name,
+                            color = VibeColors.TextMute,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp,
+                            modifier = Modifier.padding(start = pitchDp * m.col),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Canvas(
+                    modifier = Modifier
+                        .width(gridWidthDp)
+                        .height(pitchDp * 7 - gapDp),
+                ) {
+                    val cellPx = cellDp.toPx()
+                    val pitchPx = pitchDp.toPx()
+                    val rad = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+                    hm.weeks.forEachIndexed { wIdx, col ->
+                        val x = wIdx * pitchPx
+                        col.forEachIndexed { dIdx, lvl ->
+                            if (lvl < 0) return@forEachIndexed
+                            val y = dIdx * pitchPx
+                            drawRoundRect(
+                                color = heatColors[lvl.coerceIn(0, 4)],
+                                topLeft = Offset(x, y),
+                                size = Size(cellPx, cellPx),
+                                cornerRadius = rad,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "${hm.activeDays} active days · ${hm.totalHours}",
+                color = VibeColors.TextSoft,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text("Less", color = VibeColors.TextMute, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                heatColors.forEach { c ->
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(c),
+                    )
+                }
+                Text("More", color = VibeColors.TextMute, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+            }
         }
     }
 }

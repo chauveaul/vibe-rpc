@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -54,6 +55,7 @@ type Payload struct {
 	NotificationType    string `json:"notification_type"` // Notification: permission_prompt | idle_prompt | …
 	Matcher             string `json:"matcher"`
 	ModelRaw            any    `json:"model"`
+	DurationMs          int64  `json:"duration_ms"` // jcode turn_end
 }
 
 var (
@@ -61,12 +63,14 @@ var (
 		"read_file": true, "view_file": true, "view_file_outline": true,
 		"view_code_item": true, "Read": true, "NotebookEdit": true,
 		"view": true, // Copilot CLI
+		"read": true, // jcode
 	}
 	editTools = map[string]bool{
 		"write_file": true, "edit_file": true, "replace_file_content": true,
 		"multi_replace_file_content": true, "write_to_file": true,
 		"Write": true, "Edit": true, "MultiEdit": true, "NotebookEdit": true,
 		"edit": true, "create": true, // Copilot CLI
+		"write": true, "multiedit": true, "patch": true, "apply_patch": true, // jcode
 	}
 )
 
@@ -198,8 +202,8 @@ func OutputFor(event, source string) map[string]any {
 	}
 	// Codex reads decisions from hook output (an "allow" could skip its
 	// approval prompt), and OpenCode's plugin ignores output: stay a no-op.
-	// Copilot CLI reads permissionDecision from PreToolUse output: same.
-	if source == "codex" || source == "opencode" || source == "copilot" {
+	// Copilot CLI and jcode read decisions from PreToolUse output: same.
+	if source == "codex" || source == "opencode" || source == "copilot" || source == "jcode" {
 		return map[string]any{}
 	}
 	if event == "PreToolUse" {
@@ -350,8 +354,8 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 	case "PreToolUse":
 		toolName, toolArgs := extractTool(in)
 		file := strArg(toolArgs, "Path", "AbsolutePath", "TargetFile", "file_path", "filePath", "path", "notebook_path")
-		if file == "" && toolName == "apply_patch" { // Codex: files live in the patch text
-			file = firstPatchFile(strArg(toolArgs, "input", "patch", "command"))
+		if file == "" && (toolName == "apply_patch" || toolName == "patch") { // Codex / jcode: files live in the patch text
+			file = firstPatchFile(strArg(toolArgs, "input", "patch", "patch_text", "command"))
 		}
 		shellCmd := ""
 		if toolName == "run_command" || toolName == "Bash" || toolName == "bash" {
@@ -404,7 +408,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			}
 			if file != "" && readTools[toolName] {
 				s.FilesOpened = state.PushUnique(s.FilesOpened, file, 50)
-				if toolName == "read_file" || toolName == "view_file" || toolName == "Read" || toolName == "view" {
+				if toolName == "read_file" || toolName == "view_file" || toolName == "Read" || toolName == "view" || toolName == "read" {
 					s.FilesRead = state.PushUnique(s.FilesRead, file, 50)
 				}
 			}
@@ -417,6 +421,9 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 		failed := event == "PostToolUseFailure" || in.Error != ""
 		toolName, toolArgs := extractTool(in)
 		file := strArg(toolArgs, "Path", "AbsolutePath", "TargetFile", "file_path", "filePath", "path", "notebook_path")
+		if file == "" && (toolName == "apply_patch" || toolName == "patch") {
+			file = firstPatchFile(strArg(toolArgs, "input", "patch", "patch_text", "command"))
+		}
 		shellCmd := ""
 		if toolName == "run_command" || toolName == "Bash" || toolName == "bash" {
 			shellCmd = strArg(toolArgs, "CommandLine", "command")
@@ -585,6 +592,8 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 				s.LastTurnMs = 0
 				if s.LastUserPrompt > 0 && s.LastUserPrompt < nowMs {
 					s.LastTurnMs = nowMs - s.LastUserPrompt
+				} else if in.DurationMs > 0 {
+					s.LastTurnMs = in.DurationMs
 				}
 				refreshHostApp(s)
 			}
@@ -602,11 +611,11 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 }
 
 // placeholderModel stands in until an agent reports its model: the agent's
-// own name ("Claude", "Codex", "OpenCode", "Copilot"), or Gemini for
+// own name ("Claude", "Codex", "OpenCode", "Copilot", "jcode"), or Gemini for
 // Antigravity.
 func placeholderModel(source string) string {
 	switch source {
-	case "claude", "codex", "opencode", "copilot":
+	case "claude", "codex", "opencode", "copilot", "jcode":
 		return source
 	}
 	return "gemini"
@@ -621,12 +630,15 @@ func busyStatus(s string) bool {
 	return false
 }
 
-// RunCLI reads JSON from stdin, processes the hook event, and ALWAYS prints the
-// host-required JSON ack on stdout.
+// RunCLI reads JSON from stdin (or JCODE_HOOK_* env vars for jcode), processes
+// the hook event, and ALWAYS prints the host-required JSON ack on stdout.
 func RunCLI(event, sourceFlag string, stdin io.Reader, stdout io.Writer) {
 	source := sourceFlag
 	var in Payload
-	if raw, err := io.ReadAll(stdin); err == nil && len(raw) > 0 {
+	raw, _ := io.ReadAll(stdin)
+	if source == "jcode" {
+		event, in = jcodePayloadFromEnv(event, raw)
+	} else if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &in)
 	}
 	if source == "" {
@@ -647,6 +659,66 @@ func RunCLI(event, sourceFlag string, stdin io.Reader, stdout io.Writer) {
 	ProcessEvent(resolvedEvent, in, time.Now().UnixMilli(), source)
 	out, _ := json.Marshal(OutputFor(resolvedEvent, source))
 	_, _ = stdout.Write(out)
+}
+
+// jcodePayloadFromEnv builds a Payload from jcode's JCODE_HOOK_* environment
+// variables. Observers receive null stdin; pre_tool receives the raw tool input
+// JSON on stdin (also truncated in JCODE_HOOK_TOOL_INPUT).
+func jcodePayloadFromEnv(event string, stdin []byte) (string, Payload) {
+	var in Payload
+	if rawPayload := os.Getenv("JCODE_HOOK_PAYLOAD"); rawPayload != "" {
+		_ = json.Unmarshal([]byte(rawPayload), &in)
+	}
+	if v := os.Getenv("JCODE_HOOK_SESSION_ID"); v != "" {
+		in.SessionIDSnake = v
+	}
+	if v := os.Getenv("JCODE_HOOK_CWD"); v != "" {
+		in.Cwd = v
+	}
+	if v := os.Getenv("JCODE_HOOK_MODEL"); v != "" {
+		in.ModelName = v
+	}
+	if v := os.Getenv("JCODE_HOOK_SOURCE"); v != "" {
+		in.Source = v
+	}
+	if v := os.Getenv("JCODE_HOOK_TOOL_NAME"); v != "" {
+		in.ToolNameSnake = v
+	}
+	if v := os.Getenv("JCODE_HOOK_ERROR"); v != "" {
+		in.Error = v
+	}
+	if v := os.Getenv("JCODE_HOOK_DURATION_MS"); v != "" {
+		if ms, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && ms > 0 {
+			in.DurationMs = ms
+		}
+	}
+	if event == "PreToolUse" && len(strings.TrimSpace(string(stdin))) > 0 {
+		in.ToolInputSnake = string(stdin)
+	} else if v := os.Getenv("JCODE_HOOK_TOOL_INPUT"); v != "" {
+		in.ToolInputSnake = v
+	}
+	if touched := strings.TrimSpace(os.Getenv("JCODE_HOOK_TOUCHED_PATHS")); touched != "" {
+		first := strings.TrimSpace(strings.SplitN(touched, "\n", 2)[0])
+		if first != "" {
+			args := toolArgsMap(in.ToolInputSnake)
+			if args == nil {
+				args = map[string]any{}
+			}
+			if strArg(args, "Path", "AbsolutePath", "TargetFile", "file_path", "filePath", "path", "notebook_path") == "" {
+				args["file_path"] = first
+				in.ToolInputSnake = args
+			}
+		}
+	}
+	if strings.EqualFold(os.Getenv("JCODE_HOOK_STATUS"), "error") {
+		switch event {
+		case "PostToolUse":
+			event = "PostToolUseFailure"
+		case "Stop":
+			event = "StopFailure"
+		}
+	}
+	return event, in
 }
 
 // attentionFromNotification classifies Claude Code's Notification hook.

@@ -361,7 +361,8 @@ func listLimitResets(cfg config.Config, ccLim *limits.Claude, agyLim *limits.Ant
 			PrevPct: int(math.Round(prevPct)),
 		})
 	}
-	if cfg.Sources.WantClaude() && ccLim != nil {
+	jcodeTracked := cfg.Sources.Jcode != nil && *cfg.Sources.Jcode
+	if (cfg.Sources.WantClaude() || jcodeTracked) && ccLim != nil {
 		add("claude", "", "5h", ccLim.FiveHour)
 		add("claude", "", "7d", ccLim.SevenDay)
 	}
@@ -402,6 +403,7 @@ func listFinished(cfg config.Config, now time.Time) []notchFinished {
 		IncludeOpenCode:    cfg.Sources.WantOpenCode(),
 		IncludeCodex:       cfg.Sources.WantCodex(),
 		IncludeCopilot:     cfg.Sources.WantCopilot(),
+		IncludeJcode:       cfg.Sources.WantJcode(),
 		IncludeClaudeRPC:   true,
 	}) {
 		if s.LastStop == 0 || s.Status != "idle" || s.AgentClosed {
@@ -441,6 +443,7 @@ func listAttention(cfg config.Config, now time.Time) []notchAttention {
 		IncludeOpenCode:    cfg.Sources.WantOpenCode(),
 		IncludeCodex:       cfg.Sources.WantCodex(),
 		IncludeCopilot:     cfg.Sources.WantCopilot(),
+		IncludeJcode:       cfg.Sources.WantJcode(),
 		IncludeClaudeRPC:   true,
 	}) {
 		if s.Status != "notification" || s.AgentClosed || s.ClaudeClosed {

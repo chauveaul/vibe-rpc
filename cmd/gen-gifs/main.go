@@ -166,9 +166,30 @@ func sdPaperPlane(px, py, cx, cy, scale, tilt float64) float64 {
 	return d - 6.5*scale
 }
 
+// Signed distance to a stylized lightning bolt (jcode emblem; original art).
+func sdBolt(px, py, cx, cy, scale, tilt float64) float64 {
+	sin, cos := math.Sincos(-tilt)
+	dx, dy := px-cx, py-cy
+	px, py = cx+dx*cos-dy*sin, cy+dx*sin+dy*cos
+	pt := func(x, y float64) (float64, float64) { return cx + x*scale, cy + y*scale }
+	topX, topY := pt(12, -46)
+	midLX, midLY := pt(-26, 4)
+	midRX, midRY := pt(4, 4)
+	botX, botY := pt(-12, 46)
+	upperRX, upperRY := pt(26, -4)
+	lowerLX, lowerLY := pt(-4, -4)
+	d := sdSegment(px, py, topX, topY, midLX, midLY)
+	d = math.Min(d, sdSegment(px, py, midLX, midLY, midRX, midRY))
+	d = math.Min(d, sdSegment(px, py, midRX, midRY, botX, botY))
+	d = math.Min(d, sdSegment(px, py, botX, botY, upperRX, upperRY))
+	d = math.Min(d, sdSegment(px, py, upperRX, upperRY, lowerLX, lowerLY))
+	d = math.Min(d, sdSegment(px, py, lowerLX, lowerLY, topX, topY))
+	return d - 7.5*scale
+}
+
 type themeSpec struct {
 	name      string
-	kind      string // "antigravity", "claude", "dual", "opencode", "codex", "copilot"
+	kind      string // "antigravity", "claude", "dual", "opencode", "codex", "copilot", "jcode"
 	bgTop     rgb
 	bgBot     rgb
 	accentA   rgb
@@ -530,6 +551,25 @@ func renderFrame(spec themeSpec, frame int, pal color.Palette) *image.Paletted {
 					col = addGlow(col, lerpColor(baseG, rgb{240, 246, 255}, sheen), cov)
 				}
 
+			case "jcode":
+				tilt := math.Sin(theta) * 0.07
+				if spec.mode == "idle" || spec.mode == "stale" {
+					tilt = math.Sin(theta) * 0.02
+				}
+				dBt := sdBolt(fx, fy, cx, ay, 1.0, tilt)
+				if dBt > 0 && dBt < 22 {
+					glowA := math.Exp(-(dBt*dBt)/(2*9*9)) * 0.52
+					gradT := math.Max(0, math.Min(1, (fy-(ay-46))/92.0))
+					col = screenGlow(col, lerpColor(spec.accentB, spec.accentA, gradT), glowA)
+				}
+				if dBt < 1.5 {
+					cov := 1.0 - smoothstep(-1.2, 1.2, dBt)
+					gradY := math.Max(0, math.Min(1, (fy-(ay-46))/92.0))
+					baseG := lerpColor(spec.accentB, spec.accentA, gradY)
+					sheen := math.Max(0, 1.0-gradY*1.6) * 0.45
+					col = addGlow(col, lerpColor(baseG, rgb{255, 246, 236}, sheen), cov)
+				}
+
 			case "opencode":
 				// Cursor blinks: on for the first half of the loop (always on when idle/away).
 				cursorOn := frame < frameCount/2 || spec.mode == "idle" || spec.mode == "stale"
@@ -801,6 +841,43 @@ func main() {
 			name: "opencode-stale.gif", kind: "opencode", mode: "stale", delayCS: 15, bobAmp: 2.0, orbitSpd: 1.0, starAlpha: 0.45,
 			bgTop: rgb{16, 18, 20}, bgBot: rgb{11, 12, 14},
 			accentA: rgb{71, 95, 100}, accentB: rgb{100, 125, 130}, badge: rgb{71, 85, 105},
+		},
+
+		// jcode GIFs (amber/rust lightning bolt)
+		{
+			name: "jcode-working.gif", kind: "jcode", mode: "working", delayCS: 9, bobAmp: 6.0, orbitSpd: 1.0, starAlpha: 0.75,
+			bgTop: rgb{34, 20, 14}, bgBot: rgb{16, 11, 10},
+			accentA: rgb{234, 88, 12}, accentB: rgb{251, 191, 36}, badge: rgb{52, 168, 83},
+		},
+		{
+			name: "jcode-thinking.gif", kind: "jcode", mode: "thinking", delayCS: 10, bobAmp: 7.5, orbitSpd: 1.0, starAlpha: 0.85,
+			bgTop: rgb{34, 18, 22}, bgBot: rgb{16, 11, 14},
+			accentA: rgb{249, 115, 22}, accentB: rgb{253, 224, 71}, badge: rgb{251, 191, 36},
+		},
+		{
+			name: "jcode-compacting.gif", kind: "jcode", mode: "compacting", delayCS: 9, bobAmp: 4.5, orbitSpd: 1.0, starAlpha: 0.65,
+			bgTop: rgb{30, 20, 16}, bgBot: rgb{15, 11, 11},
+			accentA: rgb{217, 119, 6}, accentB: rgb{252, 211, 77}, badge: rgb{253, 224, 71},
+		},
+		{
+			name: "jcode-shipped.gif", kind: "jcode", mode: "shipped", delayCS: 8, bobAmp: 8.5, orbitSpd: 1.0, starAlpha: 0.9,
+			bgTop: rgb{20, 28, 18}, bgBot: rgb{11, 14, 12},
+			accentA: rgb{52, 211, 153}, accentB: rgb{251, 191, 36}, badge: rgb{251, 188, 5},
+		},
+		{
+			name: "jcode-notification.gif", kind: "jcode", mode: "notification", delayCS: 9, bobAmp: 5.0, orbitSpd: 1.0, starAlpha: 0.65,
+			bgTop: rgb{34, 24, 16}, bgBot: rgb{15, 13, 16},
+			accentA: rgb{251, 188, 5}, accentB: rgb{249, 115, 22}, badge: rgb{251, 188, 5},
+		},
+		{
+			name: "jcode-idle.gif", kind: "jcode", mode: "idle", delayCS: 13, bobAmp: 4.5, orbitSpd: 1.0, starAlpha: 0.8,
+			bgTop: rgb{26, 18, 15}, bgBot: rgb{14, 11, 11},
+			accentA: rgb{180, 96, 56}, accentB: rgb{224, 162, 108}, badge: rgb{148, 163, 184},
+		},
+		{
+			name: "jcode-stale.gif", kind: "jcode", mode: "stale", delayCS: 15, bobAmp: 2.0, orbitSpd: 1.0, starAlpha: 0.45,
+			bgTop: rgb{20, 17, 16}, bgBot: rgb{13, 11, 11},
+			accentA: rgb{110, 84, 72}, accentB: rgb{145, 120, 108}, badge: rgb{71, 85, 105},
 		},
 	}
 

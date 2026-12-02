@@ -299,3 +299,100 @@ func TestCopilotEvents(t *testing.T) {
 		t.Fatalf("end: %+v", st)
 	}
 }
+
+func TestJcodeEvents(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("VIBE_RPC_STATE_DIR", tmp)
+	t.Setenv("VIBE_RPC_DATA_DIR", filepath.Join(tmp, "data"))
+	t.Setenv("VIBE_RPC_NO_AUTOSTART", "1")
+
+	run := func(event, stdin string, env map[string]string) string {
+		for _, k := range []string{
+			"JCODE_HOOK_EVENT", "JCODE_HOOK_SESSION_ID", "JCODE_HOOK_CWD",
+			"JCODE_HOOK_MODEL", "JCODE_HOOK_SOURCE", "JCODE_HOOK_TOOL_NAME",
+			"JCODE_HOOK_TOOL_INPUT", "JCODE_HOOK_TOUCHED_PATHS", "JCODE_HOOK_STATUS",
+			"JCODE_HOOK_ERROR", "JCODE_HOOK_DURATION_MS", "JCODE_HOOK_PAYLOAD",
+		} {
+			t.Setenv(k, env[k])
+		}
+		var out bytes.Buffer
+		RunCLI(event, "jcode", bytes.NewBufferString(stdin), &out)
+		return out.String()
+	}
+
+	run("SessionStart", "", map[string]string{
+		"JCODE_HOOK_SESSION_ID": "jc1",
+		"JCODE_HOOK_CWD":        "/w/rust-app",
+		"JCODE_HOOK_MODEL":      "claude-opus-4-6",
+		"JCODE_HOOK_SOURCE":     "create",
+	})
+	if st := state.Read("jc1"); st.Source != "jcode" || st.Model != "claude-opus-4-6" || st.Cwd != "/w/rust-app" {
+		t.Fatalf("start: %+v", st)
+	}
+
+	run("UserPromptSubmit", "", map[string]string{
+		"JCODE_HOOK_SESSION_ID": "jc1",
+		"JCODE_HOOK_CWD":        "/w/rust-app",
+		"JCODE_HOOK_MODEL":      "claude-opus-4-6",
+		"JCODE_HOOK_SOURCE":     "chat",
+	})
+	if st := state.Read("jc1"); st.Status != "thinking" || st.Messages != 1 {
+		t.Fatalf("turn_start: %+v", st)
+	}
+
+	// pre_tool passes full tool input JSON on stdin and reads {} as allow.
+	out := run("PreToolUse", `{"file_path":"/w/rust-app/src/main.rs"}`, map[string]string{
+		"JCODE_HOOK_SESSION_ID": "jc1",
+		"JCODE_HOOK_CWD":        "/w/rust-app",
+		"JCODE_HOOK_TOOL_NAME":  "read",
+	})
+	if strings.TrimSpace(out) != "{}" {
+		t.Fatalf("jcode pre_tool output = %q, want {}", out)
+	}
+	if st := state.Read("jc1"); st.Status != "working" || st.CurrentFile != "main.rs" || len(st.FilesRead) != 1 {
+		t.Fatalf("read: %+v", st)
+	}
+
+	// post_tool carries touched_paths and bash command in env.
+	run("PostToolUse", "", map[string]string{
+		"JCODE_HOOK_SESSION_ID":    "jc1",
+		"JCODE_HOOK_CWD":           "/w/rust-app",
+		"JCODE_HOOK_TOOL_NAME":     "edit",
+		"JCODE_HOOK_TOUCHED_PATHS": "/w/rust-app/src/lib.rs\n/w/rust-app/src/other.rs",
+		"JCODE_HOOK_STATUS":        "ok",
+	})
+	if st := state.Read("jc1"); len(st.FilesEdited) != 1 || st.FilesEdited[0] != "/w/rust-app/src/lib.rs" {
+		t.Fatalf("edit: %+v", st)
+	}
+
+	// turn_end with STATUS=ok records LastStop and idle status.
+	run("Stop", "", map[string]string{
+		"JCODE_HOOK_SESSION_ID":  "jc1",
+		"JCODE_HOOK_CWD":         "/w/rust-app",
+		"JCODE_HOOK_STATUS":      "ok",
+		"JCODE_HOOK_DURATION_MS": "15000",
+	})
+	if st := state.Read("jc1"); st.Status != "idle" || st.LastStop == 0 {
+		t.Fatalf("turn_end ok: %+v", st)
+	}
+
+	// turn_end with STATUS=error promotes to StopFailure and does not record a finished turn.
+	prevStop := state.Read("jc1").LastStop
+	run("UserPromptSubmit", "", map[string]string{"JCODE_HOOK_SESSION_ID": "jc1", "JCODE_HOOK_CWD": "/w/rust-app"})
+	run("Stop", "", map[string]string{
+		"JCODE_HOOK_SESSION_ID": "jc1",
+		"JCODE_HOOK_CWD":        "/w/rust-app",
+		"JCODE_HOOK_STATUS":     "error",
+	})
+	if st := state.Read("jc1"); st.Status != "idle" || st.LastStop != prevStop {
+		t.Fatalf("turn_end error updated lastStop: %+v", st)
+	}
+
+	run("SessionEnd", "", map[string]string{
+		"JCODE_HOOK_SESSION_ID": "jc1",
+		"JCODE_HOOK_CWD":        "/w/rust-app",
+	})
+	if st := state.Read("jc1"); st.Status != "stale" || !st.AgentClosed {
+		t.Fatalf("session_end: %+v", st)
+	}
+}

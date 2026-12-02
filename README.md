@@ -2,7 +2,7 @@
 
 <h1 align="center">vibe-rpc</h1>
 
-<p align="center">Discord Rich Presence and local coding stats for Antigravity, Claude Code, OpenCode, Codex and GitHub Copilot CLI.</p>
+<p align="center">Discord Rich Presence and local coding stats for Antigravity, Claude Code, OpenCode, Codex, GitHub Copilot CLI and jcode.</p>
 
 <p align="center">
   <a href="https://github.com/chauveaul/vibe-rpc/actions/workflows/ci.yml"><img src="https://github.com/chauveaul/vibe-rpc/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -36,7 +36,7 @@ It is a single binary for macOS, Linux and Windows.
 ## Requirements
 
 - The Discord desktop app, or Vesktop / arRPC, running on the same machine.
-- At least one supported agent: [Antigravity](https://antigravity.google), [Claude Code](https://claude.com/claude-code), [OpenCode](https://opencode.ai), [Codex CLI](https://developers.openai.com/codex) or [GitHub Copilot CLI](https://github.com/features/copilot/cli).
+- At least one supported agent: [Antigravity](https://antigravity.google), [Claude Code](https://claude.com/claude-code), [OpenCode](https://opencode.ai), [Codex CLI](https://developers.openai.com/codex), [GitHub Copilot CLI](https://github.com/features/copilot/cli) or [jcode](https://github.com/1jehuang/jcode).
 - VibeNotch only: macOS 14 or later, or on Linux, Python 3 with PyGObject and GTK 3 ([details](#vibenotch-on-linux)).
 
 ## Install
@@ -91,7 +91,7 @@ vibe-rpc setup
 Setup lists the agents it finds on your machine and asks which to track. Pass `--agents claude,codex` (or `all`) to skip the question. It then:
 
 1. writes a default config,
-2. adds hooks to each agent you picked (Antigravity: `~/.gemini/config/hooks.json`, Claude Code: `~/.claude/settings.json`, Codex: `~/.codex/hooks.json`, Copilot CLI: its own file, `~/.copilot/hooks/vibe-rpc.json`, OpenCode: a plugin in `~/.config/opencode/plugin/`),
+2. adds hooks to each agent you picked (Antigravity: `~/.gemini/config/hooks.json`, Claude Code: `~/.claude/settings.json`, Codex: `~/.codex/hooks.json`, Copilot CLI: its own file, `~/.copilot/hooks/vibe-rpc.json`, OpenCode: a plugin in `~/.config/opencode/plugin/`, jcode: `[hooks]` in `~/.jcode/config.toml`),
 3. registers vibe-rpc to start at login,
 4. scans your existing transcripts,
 5. starts the background daemon.
@@ -152,13 +152,14 @@ Environment variables:
 
 ### Usage limits
 
-Claude Code and Antigravity CLI only report plan limits to their status line. To see 5-hour and weekly limits in the dashboard and VibeNotch, turn on **Claude Code usage limits** and **Antigravity CLI usage limits** in Settings. vibe-rpc will not replace a custom status line you already have. For Antigravity it is added below the built-in status bar.
+Claude Code and Antigravity CLI only report plan limits to their status line. To see 5-hour and weekly limits in the dashboard and VibeNotch, turn on **Claude Code usage limits** and **Antigravity CLI usage limits** in Settings. vibe-rpc will not replace a custom status line you already have. For Antigravity it is added below the built-in status bar. If you use a Claude subscription through **jcode**, vibe-rpc also reads jcode's live Anthropic quota cache (`~/.jcode/anthropic_usage_cache.json`) automatically and merges it with Claude Code's limits.
 
 ### Agent notes
 
 - **OpenCode** history is read with `opencode db`.
 - **Codex** history is read from `~/.codex/sessions`. Codex does not record cost, so its API-equivalent cost shows as $0.
 - **Copilot CLI** history is read from `~/.copilot/session-state` (`$COPILOT_HOME` if set). Copilot bills premium requests rather than tokens, so its cost shows as $0. Input and cache tokens are only recorded when a session exits normally; output tokens are always counted.
+- **jcode** history is read from `~/.jcode/sessions` (`$JCODE_HOME` if set), including live `.journal.jsonl` appends. Live Anthropic subscription limits are read from `~/.jcode/anthropic_usage_cache.json`.
 
 ## VibeNotch (macOS)
 

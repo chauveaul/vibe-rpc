@@ -861,6 +861,7 @@ struct AgentLogo: View {
         case "opencode": return "OpenCode"
         case "codex": return "Codex"
         case "copilot": return "Copilot"
+        case "jcode": return "jcode"
         default: return "Antigravity"
         }
     }
@@ -874,6 +875,11 @@ struct AgentLogo: View {
         }
         if source == "copilot" {
             let result = copilotImage()
+            cache[source] = result
+            return result
+        }
+        if source == "jcode" {
+            let result = jcodeImage()
             cache[source] = result
             return result
         }
@@ -920,6 +926,21 @@ extension AgentLogo {
 }
 
 extension AgentLogo {
+    /// jcode runs in a terminal: a warm rust-slate tile with a lightning bolt.
+    static func jcodeImage() -> NSImage {
+        let size = NSSize(width: 64, height: 64)
+        return NSImage(size: size, flipped: false) { rect in
+            NSColor(red: 0.21, green: 0.13, blue: 0.10, alpha: 1).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14).fill()
+            if let sym = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "jcode"),
+               let tinted = sym.withSymbolConfiguration(.init(pointSize: 28, weight: .bold).applying(.init(paletteColors: [NSColor(red: 0.98, green: 0.75, blue: 0.14, alpha: 1)]))) {
+                let sz = tinted.size
+                tinted.draw(in: NSRect(x: (rect.width - sz.width) / 2, y: (rect.height - sz.height) / 2, width: sz.width, height: sz.height))
+            }
+            return true
+        }
+    }
+
     /// Copilot CLI runs in a terminal, so there's no app icon: a slate tile
     /// with an airplane (original art, not GitHub's mark).
     static func copilotImage() -> NSImage {

@@ -553,14 +553,124 @@ func parseClaudeConfigFile(path string, fallbackMs int64) *Claude {
 	}
 }
 
-// Load returns the freshest Claude Code limits from either `vibe-rpc statusline`
-// (claude-limits.json) or Claude Code's own cachedUsageUtilization in
-// ~/.claude.json, or nil if neither has recorded limits.
+// Load returns the freshest Claude Code limits from `vibe-rpc statusline`
+// (claude-limits.json), Claude Code's cachedUsageUtilization in ~/.claude.json,
+// or jcode's ~/.jcode/anthropic_usage_cache.json, or nil if none has recorded
+// limits.
 func Load() *Claude {
+	now := time.Now()
 	saved := loadSaved()
 	cached := loadClaudeConfigCache()
-	merged, _ := mergeClaude(saved, cached, time.Now())
+	jcodeCached := loadJcodeAnthropicUsageCache()
+	merged, _ := mergeClaude(saved, cached, now)
+	merged, _ = mergeClaude(merged, jcodeCached, now)
 	return merged
+}
+
+type jcodeUsageEntry struct {
+	LastGood *jcodeUsageSnapshot `json:"last_good"`
+}
+
+type jcodeUsageSnapshot struct {
+	FetchedUnixMs    int64    `json:"fetched_unix_ms"`
+	FiveHour         *float64 `json:"five_hour"`
+	FiveHourResetsAt string   `json:"five_hour_resets_at"`
+	SevenDay         *float64 `json:"seven_day"`
+	SevenDayResetsAt string   `json:"seven_day_resets_at"`
+}
+
+func jcodeRatioWindow(ratio *float64, resetsAt string) *Window {
+	if ratio == nil || math.IsNaN(*ratio) || math.IsInf(*ratio, 0) || *ratio < 0 || *ratio > 1 {
+		return nil
+	}
+	res := parseResetTime(resetsAt)
+	if res == 0 && *ratio == 0 {
+		return nil
+	}
+	return &Window{
+		UsedPct:  *ratio * 100,
+		ResetsAt: res,
+	}
+}
+
+var jcodeUsageCache struct {
+	mu      sync.Mutex
+	path    string
+	modNano int64
+	size    int64
+	limits  *Claude
+}
+
+// loadJcodeAnthropicUsageCache reads jcode's cross-process Anthropic OAuth
+// usage cache ($JCODE_HOME/anthropic_usage_cache.json, default ~/.jcode/...),
+// updated on every Anthropic OAuth response header and /usage fetch.
+func loadJcodeAnthropicUsageCache() *Claude {
+	p := paths.JcodeAnthropicUsageCachePath()
+	fi, err := os.Stat(p)
+	if err != nil {
+		return nil
+	}
+	modNano := fi.ModTime().UnixNano()
+	size := fi.Size()
+
+	jcodeUsageCache.mu.Lock()
+	var prevCached *Claude
+	if jcodeUsageCache.path == p {
+		if jcodeUsageCache.modNano == modNano && jcodeUsageCache.size == size {
+			cached := cloneClaude(jcodeUsageCache.limits)
+			jcodeUsageCache.mu.Unlock()
+			return cached
+		}
+		prevCached = cloneClaude(jcodeUsageCache.limits)
+	}
+	jcodeUsageCache.mu.Unlock()
+
+	parsed := parseJcodeAnthropicUsageFile(p, fi.ModTime().UnixMilli())
+	if prevCached != nil && parsed != nil {
+		parsed, _ = mergeClaude(prevCached, parsed, time.Now())
+	}
+
+	jcodeUsageCache.mu.Lock()
+	jcodeUsageCache.path = p
+	jcodeUsageCache.modNano = modNano
+	jcodeUsageCache.size = size
+	jcodeUsageCache.limits = cloneClaude(parsed)
+	jcodeUsageCache.mu.Unlock()
+
+	return parsed
+}
+
+func parseJcodeAnthropicUsageFile(path string, fallbackMs int64) *Claude {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var entries map[string]jcodeUsageEntry
+	if json.Unmarshal(b, &entries) != nil || len(entries) == 0 {
+		return nil
+	}
+	var best *Claude
+	bestKey := ""
+	for k, e := range entries {
+		if e.LastGood == nil {
+			continue
+		}
+		fh := jcodeRatioWindow(e.LastGood.FiveHour, e.LastGood.FiveHourResetsAt)
+		sd := jcodeRatioWindow(e.LastGood.SevenDay, e.LastGood.SevenDayResetsAt)
+		if fh == nil && sd == nil {
+			continue
+		}
+		updatedAt := e.LastGood.FetchedUnixMs
+		if updatedAt <= 0 {
+			updatedAt = fallbackMs
+		}
+		cand := &Claude{FiveHour: fh, SevenDay: sd, UpdatedAt: updatedAt}
+		if best == nil || cand.UpdatedAt > best.UpdatedAt || (cand.UpdatedAt == best.UpdatedAt && k < bestKey) {
+			best = cand
+			bestKey = k
+		}
+	}
+	return best
 }
 
 // LoadAntigravity returns the last saved Antigravity CLI limits, or nil if none were recorded.

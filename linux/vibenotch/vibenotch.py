@@ -622,7 +622,7 @@ class ArtLoader:
         GLib.idle_add(done)
 
 
-AGENT_NAMES = {"claude": "Claude Code", "opencode": "OpenCode", "codex": "Codex", "copilot": "Copilot"}
+AGENT_NAMES = {"claude": "Claude Code", "opencode": "OpenCode", "codex": "Codex", "copilot": "Copilot", "jcode": "jcode"}
 
 
 def agent_name(source):
@@ -639,6 +639,7 @@ class AgentLogos:
         "codex": ("codex", "openai-codex", "com.openai.codex"),
         "opencode": ("opencode", "ai.opencode.desktop"),
         "copilot": (),
+        "jcode": ("jcode",),
     }
 
     def __init__(self):
@@ -675,12 +676,22 @@ class AgentLogos:
 
     @staticmethod
     def _tile(source):
-        bg = {"codex": (0.16, 0.13, 0.24), "copilot": (0.13, 0.16, 0.21)}.get(source, (0.16, 0.16, 0.16))
+        bg = {"codex": (0.16, 0.13, 0.24), "copilot": (0.13, 0.16, 0.21), "jcode": (0.21, 0.13, 0.10)}.get(source, (0.16, 0.16, 0.16))
         surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 64, 64)
         cr = cairo.Context(surf)
         fill_rounded(cr, Rect(0, 0, 64, 64), 14, bg + (1,))
         cr.set_source_rgb(1, 1, 1)
-        if source == "copilot":  # original art: an airplane, not GitHub's mark
+        if source == "jcode":
+            cr.set_source_rgb(0.98, 0.75, 0.14)
+            cr.move_to(36, 12)
+            cr.line_to(19, 34)
+            cr.line_to(31, 34)
+            cr.line_to(27, 52)
+            cr.line_to(45, 30)
+            cr.line_to(33, 30)
+            cr.close_path()
+            cr.fill()
+        elif source == "copilot":  # original art: an airplane, not GitHub's mark
             cr.save()
             cr.translate(32, 32)
             cr.rotate(math.radians(45))

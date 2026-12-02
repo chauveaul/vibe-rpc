@@ -229,6 +229,7 @@ type ListOptions struct {
 	IncludeOpenCode    bool
 	IncludeCodex       bool
 	IncludeCopilot     bool
+	IncludeJcode       bool
 	IncludeClaudeRPC   bool
 	StateDir           string
 	ClaudeStateDir     string
@@ -288,6 +289,10 @@ func ListSessions(opts ListOptions) []SessionState {
 			}
 		case "copilot":
 			if !opts.IncludeCopilot {
+				continue
+			}
+		case "jcode":
+			if !opts.IncludeJcode {
 				continue
 			}
 		default:

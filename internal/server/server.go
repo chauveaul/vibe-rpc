@@ -87,6 +87,13 @@ var BuiltinGifs = []struct {
 	{"notification", "copilot", "Waiting", "copilot-notification.gif"},
 	{"idle", "copilot", "Idle", "copilot-idle.gif"},
 	{"stale", "copilot", "Away", "copilot-stale.gif"},
+	{"working", "jcode", "Working", "jcode-working.gif"},
+	{"thinking", "jcode", "Thinking", "jcode-thinking.gif"},
+	{"compacting", "jcode", "Compacting", "jcode-compacting.gif"},
+	{"shipped", "jcode", "Shipped", "jcode-shipped.gif"},
+	{"notification", "jcode", "Waiting", "jcode-notification.gif"},
+	{"idle", "jcode", "Idle", "jcode-idle.gif"},
+	{"stale", "jcode", "Away", "jcode-stale.gif"},
 }
 
 // ExportGifs writes all embedded Antigravity animated GIFs to dir.
@@ -933,10 +940,14 @@ func agentsOr(cfg config.Config) string {
 }
 
 func monthToDateCost(agg *scanner.Aggregate) float64 {
+	return monthToDateCostAt(agg, time.Now())
+}
+
+func monthToDateCostAt(agg *scanner.Aggregate, now time.Time) float64 {
 	if agg == nil {
 		return 0
 	}
-	pfx := scanner.DayKey(time.Now().UnixMilli())[:7]
+	pfx := scanner.DayKey(now.UnixMilli())[:7]
 	var mtd float64
 	for k, d := range agg.ByDay {
 		if strings.HasPrefix(k, pfx) && d != nil {
@@ -1109,7 +1120,11 @@ func handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	if cfg.CopilotStatusAssets != nil {
 		curCPImg = cfg.CopilotStatusAssets[selStatus]
 	}
-	var agyGifs, claudeGifs, ocGifs, cxGifs, cpGifs, dualGifs []gifView
+	curJCImg := ""
+	if cfg.JcodeStatusAssets != nil {
+		curJCImg = cfg.JcodeStatusAssets[selStatus]
+	}
+	var agyGifs, claudeGifs, ocGifs, cxGifs, cpGifs, jcGifs, dualGifs []gifView
 	for _, g := range BuiltinGifs {
 		p := "/assets/gifs/" + g.File
 		switch g.Group {
@@ -1124,6 +1139,8 @@ func handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 			cxGifs = append(cxGifs, gifView{Label: g.Label, Path: p, Active: curCXImg == p})
 		case "copilot":
 			cpGifs = append(cpGifs, gifView{Label: g.Label, Path: p, Active: curCPImg == p})
+		case "jcode":
+			jcGifs = append(jcGifs, gifView{Label: g.Label, Path: p, Active: curJCImg == p})
 		case "dual":
 			// Place Dual Wielding GIF first in the Dual gallery
 			dualGifs = append([]gifView{{Label: "Dual Wield", Path: p, Active: curImg == p}}, dualGifs...)
@@ -1202,6 +1219,9 @@ func handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 		"BuiltinCopilotGifs":  cpGifs,
 		"CopilotStatusImage":  curCPImg,
 		"ShowCopilotGifs":     cfg.Sources.Tracks("copilot"),
+		"BuiltinJcodeGifs":    jcGifs,
+		"JcodeStatusImage":    curJCImg,
+		"ShowJcodeGifs":       cfg.Sources.Tracks("jcode"),
 		"OpenCodeStatusImage": curOCImg,
 		"ShowOpenCodeGifs":    cfg.Sources.Tracks("opencode"),
 		"DualGifs":            dualGifs,
@@ -1268,6 +1288,12 @@ func parseSettingsForm(r *http.Request, base config.Config) (config.Config, stri
 		}
 		edited.CopilotStatusAssets[selStatus] = pImg
 	}
+	if jImg := strings.TrimSpace(r.FormValue("jcode_status_image")); jImg != "" && selStatus != "dual" {
+		if edited.JcodeStatusAssets == nil {
+			edited.JcodeStatusAssets = map[string]string{}
+		}
+		edited.JcodeStatusAssets[selStatus] = jImg
+	}
 	if oImg := strings.TrimSpace(r.FormValue("opencode_status_image")); oImg != "" && selStatus != "dual" {
 		if edited.OpenCodeStatusAssets == nil {
 			edited.OpenCodeStatusAssets = map[string]string{}
@@ -1317,8 +1343,8 @@ func parseSettingsForm(r *http.Request, base config.Config) (config.Config, stri
 	edited.Presence.GithubButton = config.BoolPtr(r.FormValue("githubButton") == "on")
 	if r.FormValue("agents_section") == "1" {
 		on := func(k string) *bool { return config.BoolPtr(r.FormValue(k) == "on") }
-		edited.Sources = config.SourcesConfig{Antigravity: on("track_antigravity"), Claude: on("track_claude"), OpenCode: on("track_opencode"), Codex: on("track_codex"), Copilot: on("track_copilot")}
-		edited.DiscordSources = config.DiscordSourcesConfig{Antigravity: on("discord_antigravity"), Claude: on("discord_claude"), OpenCode: on("discord_opencode"), Codex: on("discord_codex"), Copilot: on("discord_copilot")}
+		edited.Sources = config.SourcesConfig{Antigravity: on("track_antigravity"), Claude: on("track_claude"), OpenCode: on("track_opencode"), Codex: on("track_codex"), Copilot: on("track_copilot"), Jcode: on("track_jcode")}
+		edited.DiscordSources = config.DiscordSourcesConfig{Antigravity: on("discord_antigravity"), Claude: on("discord_claude"), OpenCode: on("discord_opencode"), Codex: on("discord_codex"), Copilot: on("discord_copilot"), Jcode: on("discord_jcode")}
 	} else if r.FormValue("sourceAntigravity") != "" || r.FormValue("sourceClaude") != "" || r.FormValue("sourceOpenCode") != "" {
 		// Older forms with plain "Track …" checkboxes.
 		edited.Sources = config.SourcesConfig{
@@ -1544,6 +1570,11 @@ func handleSettingsGifPick(w http.ResponseWriter, r *http.Request) {
 					edited.CopilotStatusAssets = map[string]string{}
 				}
 				edited.CopilotStatusAssets[selStatus] = gifPath
+			} else if target == "jcode" && selStatus != "dual" {
+				if edited.JcodeStatusAssets == nil {
+					edited.JcodeStatusAssets = map[string]string{}
+				}
+				edited.JcodeStatusAssets[selStatus] = gifPath
 			} else if target == "opencode" && selStatus != "dual" {
 				if edited.OpenCodeStatusAssets == nil {
 					edited.OpenCodeStatusAssets = map[string]string{}

@@ -1653,6 +1653,14 @@ func Scan(opts ScanOptions) ScanResult {
 			}
 		}
 	}
+	if cfg.Sources.WantJcode() {
+		for _, fp := range listJcodeSessions() {
+			if !seen[fp] {
+				seen[fp] = true
+				transcripts = append(transcripts, fp)
+			}
+		}
+	}
 
 	cache := readCache()
 	cwds := state.ReadSessionCwds("")
@@ -1681,6 +1689,9 @@ func Scan(opts ScanOptions) ScanResult {
 			continue
 		}
 		sig := fmt.Sprintf("%d:%d", st.ModTime().UnixMilli(), st.Size())
+		if isJcodeSession(fp) {
+			sig = jcodeSessionSig(fp, st)
+		}
 		if !opts.Force && cache.Files[fp] != nil && cache.Files[fp].Sig == sig && !cache.Files[fp].Gone {
 			sid := cache.Files[fp].SessionID
 			if cache.Files[fp].Cwd == "" && sid != "" && cwds[sid] != "" {
@@ -1697,10 +1708,12 @@ func Scan(opts ScanOptions) ScanResult {
 			sum, err = ParseCodexRollout(fp)
 		} else if isCopilotEvents(fp) {
 			sum, err = ParseCopilotEvents(fp)
+		} else if isJcodeSession(fp) {
+			sum, err = ParseJcodeSession(fp)
 		} else {
 			sum, err = ParseTranscript(fp, cwds)
 		}
-		if err != nil {
+		if err != nil || sum == nil {
 			continue
 		}
 		sum.Sig = sig
@@ -1831,7 +1844,7 @@ func ActiveWithin(spans [][2]int64, from, to int64) int64 {
 // SourceKey normalizes a session's source to an aggregate bucket key.
 func SourceKey(source string) string {
 	switch source {
-	case "claude", "opencode", "codex", "copilot":
+	case "claude", "opencode", "codex", "copilot", "jcode":
 		return source
 	}
 	return "antigravity"

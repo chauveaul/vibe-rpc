@@ -283,6 +283,31 @@
             </div>
           </div>
           {{end}}
+
+          {{if .ShowJcodeGifs}}
+          <div class="gif-panel">
+            <div class="gif-panel-head">
+              <div class="gif-panel-thumb">{{if .JcodeStatusImage}}<img src="{{.JcodeStatusImage}}" alt="jcode GIF">{{end}}</div>
+              <div>
+                <div class="gif-panel-title">jcode</div>
+                <div class="gif-panel-sub">Shown for jcode sessions</div>
+              </div>
+            </div>
+            <label class="field">
+              GIF URL or asset key
+              <input type="text" name="jcode_status_image" value="{{.JcodeStatusImage}}" placeholder="/assets/gifs/jcode-working.gif or https://...">
+            </label>
+            <div class="gif-gallery compact">
+              {{range .BuiltinJcodeGifs}}
+                <div class="gif-tile {{if .Active}}active{{end}}">
+                  <img src="{{.Path}}" alt="{{.Label}}">
+                  <div class="g-name">{{.Label}}</div>
+                  <button type="submit" formaction="/settings/gif/pick" name="gif_pick" value="jcode:{{.Path}}">{{if .Active}}Active{{else}}Use{{end}}</button>
+                </div>
+              {{end}}
+            </div>
+          </div>
+          {{end}}
         </div>
         {{end}}
 

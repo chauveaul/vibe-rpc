@@ -13,7 +13,7 @@ import (
 
 // Agent is one coding agent and where (if anywhere) it was found.
 type Agent struct {
-	Key       string // antigravity | claude | opencode | codex | copilot
+	Key       string // antigravity | claude | opencode | codex | copilot | jcode
 	Name      string
 	Installed bool
 	Where     string // what was found, for display
@@ -85,6 +85,12 @@ func find(key string) string {
 		return firstExisting("/opt/homebrew/bin/codex", "/usr/local/bin/codex", CodexHome())
 	case "copilot":
 		return CopilotBinary()
+	case "jcode":
+		if p := JcodeBinary(); p != "" {
+			return p
+		}
+		jh := JcodeHome()
+		return firstExisting(filepath.Join(jh, "config.toml"), filepath.Join(jh, "sessions"))
 	default: // antigravity
 		app := ""
 		if runtime.GOOS == "darwin" {
@@ -139,5 +145,30 @@ func CopilotBinary() string {
 		"/usr/local/bin/copilot",
 		filepath.Join(h, ".local", "bin", "copilot"),
 		filepath.Join(h, ".npm-global", "bin", "copilot"),
+	)
+}
+
+// JcodeHome is jcode's data dir ($JCODE_HOME, default ~/.jcode).
+func JcodeHome() string {
+	if d := os.Getenv("JCODE_HOME"); d != "" {
+		return d
+	}
+	return filepath.Join(home(), ".jcode")
+}
+
+// JcodeBinary finds the jcode CLI binary, or "" if it isn't installed.
+func JcodeBinary() string {
+	if p := onPath("jcode"); p != "" {
+		return p
+	}
+	h := home()
+	jh := JcodeHome()
+	return firstExisting(
+		filepath.Join(h, ".cargo", "bin", "jcode"),
+		filepath.Join(h, ".local", "bin", "jcode"),
+		"/opt/homebrew/bin/jcode",
+		"/usr/local/bin/jcode",
+		filepath.Join(jh, "builds", "shared-server", "jcode"),
+		filepath.Join(jh, "bin", "jcode"),
 	)
 }

@@ -143,6 +143,20 @@ func ClaudeRPCStateDir() string {
 }
 func ClaudeRPCPidPath() string { return filepath.Join(ClaudeRPCStateDir(), "daemon.pid") }
 
+// JcodeHome is jcode's data dir ($JCODE_HOME, default ~/.jcode).
+func JcodeHome() string {
+	if d := os.Getenv("JCODE_HOME"); d != "" {
+		return d
+	}
+	return filepath.Join(HomeDir(), ".jcode")
+}
+
+// JcodeAnthropicUsageCachePath is jcode's cross-process Anthropic OAuth usage
+// cache, updated on every Anthropic OAuth response header and /usage fetch.
+func JcodeAnthropicUsageCachePath() string {
+	return filepath.Join(JcodeHome(), "anthropic_usage_cache.json")
+}
+
 func CanonicalExeName() string {
 	if runtime.GOOS == "windows" {
 		return "vibe-rpc.exe"

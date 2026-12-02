@@ -11,6 +11,7 @@ import (
 func TestSaveFromStatusLine(t *testing.T) {
 	t.Setenv("VIBE_RPC_DATA_DIR", t.TempDir())
 	t.Setenv("VIBE_RPC_CLAUDE_CONFIG", filepath.Join(t.TempDir(), "none.json"))
+	t.Setenv("JCODE_HOME", t.TempDir())
 	now := time.Unix(1_800_000_000, 0)
 	payload := []byte(`{"model":{"id":"x"},"rate_limits":{"five_hour":{"used_percentage":62.5,"resets_at":1800007200},"seven_day":{"used_percentage":31,"resets_at":1800400000}}}`)
 	if ok, err := SaveFromStatusLine(payload, now); !ok || err != nil {
@@ -38,6 +39,7 @@ func TestSaveFromStatusLine(t *testing.T) {
 func TestSaveFromStatusLineMonotonicAndRollover(t *testing.T) {
 	t.Setenv("VIBE_RPC_DATA_DIR", t.TempDir())
 	t.Setenv("VIBE_RPC_CLAUDE_CONFIG", filepath.Join(t.TempDir(), "none.json"))
+	t.Setenv("JCODE_HOME", t.TempDir())
 	now := time.Now().UTC().Truncate(time.Second)
 	reset5h := now.Add(2 * time.Hour).Unix()
 	reset7d := now.Add(48 * time.Hour).Unix()
@@ -84,6 +86,7 @@ func TestLoadMergesClaudeConfigCachedUsage(t *testing.T) {
 	t.Setenv("VIBE_RPC_DATA_DIR", t.TempDir())
 	cfgPath := filepath.Join(t.TempDir(), ".claude.json")
 	t.Setenv("VIBE_RPC_CLAUDE_CONFIG", cfgPath)
+	t.Setenv("JCODE_HOME", t.TempDir())
 
 	now := time.Now().UTC().Truncate(time.Second)
 	reset5h := now.Add(2 * time.Hour)
@@ -163,6 +166,7 @@ func itoa(n int64) string {
 func TestSaveFromAntigravityStatusLine(t *testing.T) {
 	t.Setenv("VIBE_RPC_DATA_DIR", t.TempDir())
 	t.Setenv("VIBE_RPC_CLAUDE_CONFIG", filepath.Join(t.TempDir(), "none.json"))
+	t.Setenv("JCODE_HOME", t.TempDir())
 	now := time.Date(2026, 11, 26, 22, 6, 0, 0, time.UTC)
 	payload := []byte(`{
 		"product": "antigravity",
@@ -204,6 +208,7 @@ func TestSaveFromAntigravityStatusLine(t *testing.T) {
 func TestWindowResetEventAndRollover(t *testing.T) {
 	t.Setenv("VIBE_RPC_DATA_DIR", t.TempDir())
 	t.Setenv("VIBE_RPC_CLAUDE_CONFIG", filepath.Join(t.TempDir(), "none.json"))
+	t.Setenv("JCODE_HOME", t.TempDir())
 
 	now := time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)
 	maxAge := 7 * 24 * time.Hour
@@ -286,5 +291,84 @@ func TestWindowResetEventAndRollover(t *testing.T) {
 	}
 	if at, pct, ok := agy.GeminiFiveHour.ResetEvent(now, maxAge); !ok || at != wantAgyReset || math.Abs(pct-60) > 0.01 {
 		t.Fatalf("agy gemini reset = %d, %.1f, %v", at, pct, ok)
+	}
+}
+
+func TestLoadMergesJcodeAnthropicUsageCache(t *testing.T) {
+	t.Setenv("VIBE_RPC_DATA_DIR", t.TempDir())
+	t.Setenv("VIBE_RPC_CLAUDE_CONFIG", filepath.Join(t.TempDir(), "none.json"))
+	jcodeHome := t.TempDir()
+	t.Setenv("JCODE_HOME", jcodeHome)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	reset5h := now.Add(3 * time.Hour)
+	reset7d := now.Add(96 * time.Hour)
+
+	// Older Claude Code statusline reading at 20% / 15%.
+	older := []byte(`{"rate_limits":{"five_hour":{"used_percentage":20,"resets_at":` + itoa(reset5h.Unix()) + `},"seven_day":{"used_percentage":15,"resets_at":` + itoa(reset7d.Unix()) + `}}}`)
+	if ok, err := SaveFromStatusLine(older, now.Add(-30*time.Minute)); !ok || err != nil {
+		t.Fatalf("save older = %v, %v", ok, err)
+	}
+
+	// jcode writes live Anthropic OAuth response-header quotas into
+	// $JCODE_HOME/anthropic_usage_cache.json (ratios 0..1).
+	cachePath := filepath.Join(jcodeHome, "anthropic_usage_cache.json")
+	jcodeJSON := `{
+		"label:old": {
+			"last_good": {
+				"fetched_unix_ms": ` + itoa(now.Add(-10*time.Minute).UnixMilli()) + `,
+				"five_hour": 0.12,
+				"five_hour_resets_at": "` + reset5h.Format(time.RFC3339) + `",
+				"seven_day": 0.10,
+				"seven_day_resets_at": "` + reset7d.Format(time.RFC3339) + `"
+			}
+		},
+		"label:default": {
+			"last_good": {
+				"fetched_unix_ms": ` + itoa(now.UnixMilli()) + `,
+				"five_hour": 0.54,
+				"five_hour_resets_at": "` + reset5h.Format(time.RFC3339) + `",
+				"seven_day": 0.62,
+				"seven_day_resets_at": "` + reset7d.Format(time.RFC3339) + `"
+			}
+		},
+		"label:error-only": {
+			"error": "Usage API error (429)",
+			"error_unix_ms": ` + itoa(now.UnixMilli()) + `
+		}
+	}`
+	if err := os.WriteFile(cachePath, []byte(jcodeJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := Load()
+	if got == nil || got.FiveHour == nil || got.SevenDay == nil {
+		t.Fatalf("loaded = %+v", got)
+	}
+	if math.Abs(got.FiveHour.UsedPct-54) > 0.01 || math.Abs(got.SevenDay.UsedPct-62) > 0.01 {
+		t.Fatalf("expected merged 54%%/62%% from jcode cache, got 5h=%.2f%% 7d=%.2f%%", got.FiveHour.UsedPct, got.SevenDay.UsedPct)
+	}
+	if got.FiveHour.ResetsAt != reset5h.Unix() || got.SevenDay.ResetsAt != reset7d.Unix() {
+		t.Fatalf("reset timestamps mismatch: got 5h=%d 7d=%d", got.FiveHour.ResetsAt, got.SevenDay.ResetsAt)
+	}
+
+	// Updating the cache on disk invalidates the stat cache and picks up the new reading.
+	jcodeJSON2 := `{
+		"label:default": {
+			"last_good": {
+				"fetched_unix_ms": ` + itoa(now.Add(time.Minute).UnixMilli()) + `,
+				"five_hour": 0.91,
+				"five_hour_resets_at": "` + reset5h.Format(time.RFC3339) + `",
+				"seven_day": 0.68,
+				"seven_day_resets_at": "` + reset7d.Format(time.RFC3339) + `"
+			}
+		}
+	}`
+	if err := os.WriteFile(cachePath, []byte(jcodeJSON2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got = Load()
+	if math.Abs(got.FiveHour.UsedPct-91) > 0.01 || math.Abs(got.SevenDay.UsedPct-68) > 0.01 {
+		t.Fatalf("expected refreshed 91%%/68%%, got 5h=%.2f%% 7d=%.2f%%", got.FiveHour.UsedPct, got.SevenDay.UsedPct)
 	}
 }

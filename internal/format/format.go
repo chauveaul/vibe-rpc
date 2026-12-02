@@ -167,6 +167,8 @@ func HumanModel(id string) string {
 		return "Codex"
 	case "copilot":
 		return "Copilot"
+	case "jcode":
+		return "jcode"
 	case "opencode":
 		return "OpenCode"
 	case "flash_lite", "flash-lite":
@@ -546,6 +548,9 @@ func BuildVars(st state.SessionState, cfg config.Config, agg *scanner.Aggregate)
 	case "copilot":
 		source = "copilot"
 		sourcePretty = "Copilot"
+	case "jcode":
+		source = "jcode"
+		sourcePretty = "jcode"
 	case "opencode":
 		source = "opencode"
 		sourcePretty = "OpenCode"
@@ -559,7 +564,7 @@ func BuildVars(st state.SessionState, cfg config.Config, agg *scanner.Aggregate)
 	}
 	for _, ls := range st.LiveSessions {
 		switch ls.Source {
-		case "claude", "opencode", "codex", "copilot":
+		case "claude", "opencode", "codex", "copilot", "jcode":
 			liveSrcs[ls.Source] = true
 		default:
 			liveSrcs["antigravity"] = true

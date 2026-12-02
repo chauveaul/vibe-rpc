@@ -16,7 +16,7 @@ import (
 )
 
 func TestBuildDashboardQuotasAndGoals(t *testing.T) {
-	now := time.Date(2026, 11, 26, 22, 0, 0, 0, time.UTC)
+	now := time.Now().UTC().Truncate(time.Second)
 	today := scanner.DayKey(now.UnixMilli())
 
 	cfg := config.Default()

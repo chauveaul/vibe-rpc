@@ -296,6 +296,8 @@ func SessionFromState(st state.SessionState, now time.Time) SessionData {
 		src = "CODEX"
 	} else if st.Source == "copilot" {
 		src = "COPILOT"
+	} else if st.Source == "jcode" {
+		src = "JCODE"
 	}
 	status := st.Status
 	if status == "" {

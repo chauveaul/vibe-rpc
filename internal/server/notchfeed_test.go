@@ -27,6 +27,7 @@ func TestBuildNotchFeedShape(t *testing.T) {
 	t.Setenv("HOME", tmp)
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(tmp, ".claude"))
 	t.Setenv("VIBE_RPC_CLAUDE_CONFIG", filepath.Join(tmp, ".claude.json"))
+	t.Setenv("JCODE_HOME", filepath.Join(tmp, ".jcode"))
 
 	f := BuildNotchFeed()
 	if f.Running == nil {
@@ -289,6 +290,13 @@ func TestListLimitResets(t *testing.T) {
 	onlyAgy := listLimitResets(cfg, ccLim, agyLim, now)
 	if len(onlyAgy) != 1 || onlyAgy[0].Source != "antigravity" {
 		t.Fatalf("expected only antigravity resets, got %+v", onlyAgy)
+	}
+
+	// Explicitly tracking jcode still reports Claude subscription limit resets.
+	cfg.Sources.Jcode = config.BoolPtr(true)
+	withJcode := listLimitResets(cfg, ccLim, agyLim, now)
+	if len(withJcode) != 3 {
+		t.Fatalf("expected claude resets when jcode is tracked, got %+v", withJcode)
 	}
 
 	// Config default and opt-out.

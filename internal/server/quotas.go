@@ -203,7 +203,7 @@ func buildDashboardQuotas(
 	}
 
 	// Monthly API-equivalent spend vs budget
-	mtd := monthToDateCost(agg)
+	mtd := monthToDateCostAt(agg, now)
 	v.BudgetMTD = pricing.FmtCost(mtd)
 	v.BudgetLevel = "ok"
 	if cfg.Budget.Monthly > 0 {

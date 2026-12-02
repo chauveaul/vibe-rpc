@@ -212,6 +212,11 @@ func ResolveLargeImageKeyForSource(cfg config.Config, source, status, model stri
 			return v
 		}
 	}
+	if source == "jcode" && cfg.JcodeStatusAssets != nil {
+		if v := cfg.JcodeStatusAssets[status]; v != "" {
+			return v
+		}
+	}
 	if source == "opencode" && cfg.OpenCodeStatusAssets != nil {
 		if v := cfg.OpenCodeStatusAssets[status]; v != "" {
 			return v
@@ -482,6 +487,7 @@ func DiscordListOptions(cfg config.Config) state.ListOptions {
 		IncludeOpenCode:    cfg.ShowOnDiscord("opencode"),
 		IncludeCodex:       cfg.ShowOnDiscord("codex"),
 		IncludeCopilot:     cfg.ShowOnDiscord("copilot"),
+		IncludeJcode:       cfg.ShowOnDiscord("jcode"),
 		IncludeClaudeRPC:   true,
 	}
 }
@@ -491,7 +497,7 @@ func FilterLiveForDiscord(live []state.LiveSession, cfg config.Config) []state.L
 	out := live[:0:0]
 	for _, ls := range live {
 		src := ls.Source
-		if src != "claude" && src != "opencode" && src != "codex" && src != "copilot" {
+		if src != "claude" && src != "opencode" && src != "codex" && src != "copilot" && src != "jcode" {
 			src = "antigravity"
 		}
 		if cfg.ShowOnDiscord(src) {

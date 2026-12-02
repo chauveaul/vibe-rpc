@@ -69,6 +69,7 @@ func loadSnapshot() (config.Config, *scanner.Aggregate, state.SessionState, int,
 		IncludeOpenCode:    cfg.Sources.WantOpenCode(),
 		IncludeCodex:       cfg.Sources.WantCodex(),
 		IncludeCopilot:     cfg.Sources.WantCopilot(),
+		IncludeJcode:       cfg.Sources.WantJcode(),
 		IncludeClaudeRPC:   true,
 	})
 	idleMs := int64(cfg.IdleThresholdSec) * 1000
@@ -493,6 +494,10 @@ func (m model) viewLifetime() string {
 	if cp := m.agg.BySource["copilot"]; cp != nil && cp.Sessions > 0 {
 		lines = append(lines, fmt.Sprintf("  Copilot     : %d sessions · %s · %s tokens",
 			cp.Sessions, format.FmtHours(cp.ActiveMs), format.FmtNum(cp.Tokens)))
+	}
+	if jc := m.agg.BySource["jcode"]; jc != nil && jc.Sessions > 0 {
+		lines = append(lines, fmt.Sprintf("  jcode       : %d sessions · %s · %s tokens",
+			jc.Sessions, format.FmtHours(jc.ActiveMs), format.FmtNum(jc.Tokens)))
 	}
 	lines = append(lines, fmt.Sprintf("  Dual wield  : %s running two or more agents simultaneously", styleVal.Render(format.FmtHours(dualMs))))
 	return strings.Join(lines, "\n")

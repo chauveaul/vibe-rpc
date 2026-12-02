@@ -18,6 +18,7 @@ type SourcesConfig struct {
 	OpenCode    *bool `json:"opencode,omitempty"`
 	Codex       *bool `json:"codex,omitempty"`
 	Copilot     *bool `json:"copilot,omitempty"`
+	Jcode       *bool `json:"jcode,omitempty"`
 }
 
 func (s SourcesConfig) WantAntigravity() bool {
@@ -40,8 +41,12 @@ func (s SourcesConfig) WantCopilot() bool {
 	return s.Copilot == nil || *s.Copilot
 }
 
+func (s SourcesConfig) WantJcode() bool {
+	return s.Jcode == nil || *s.Jcode
+}
+
 // Agents are the coding agents vibe-rpc knows, in display order.
-var Agents = []string{"antigravity", "claude", "opencode", "codex", "copilot"}
+var Agents = []string{"antigravity", "claude", "opencode", "codex", "copilot", "jcode"}
 
 // AgentName is an agent's display name.
 func AgentName(key string) string {
@@ -54,6 +59,8 @@ func AgentName(key string) string {
 		return "Codex"
 	case "copilot":
 		return "Copilot"
+	case "jcode":
+		return "jcode"
 	}
 	return "Antigravity"
 }
@@ -86,6 +93,8 @@ func (s SourcesConfig) Tracks(agent string) bool {
 		return s.WantCodex()
 	case "copilot":
 		return s.WantCopilot()
+	case "jcode":
+		return s.WantJcode()
 	}
 	return s.WantAntigravity()
 }
@@ -98,6 +107,7 @@ type DiscordSourcesConfig struct {
 	OpenCode    *bool `json:"opencode,omitempty"`
 	Codex       *bool `json:"codex,omitempty"`
 	Copilot     *bool `json:"copilot,omitempty"`
+	Jcode       *bool `json:"jcode,omitempty"`
 }
 
 func (d DiscordSourcesConfig) allows(agent string) bool {
@@ -111,6 +121,8 @@ func (d DiscordSourcesConfig) allows(agent string) bool {
 		b = d.Codex
 	case "copilot":
 		b = d.Copilot
+	case "jcode":
+		b = d.Jcode
 	default:
 		b = d.Antigravity
 	}
@@ -309,9 +321,11 @@ type Config struct {
 	CodexStatusAssets map[string]string `json:"codexStatusAssets,omitempty"`
 	// CopilotStatusAssets is the status art for Copilot CLI sessions.
 	CopilotStatusAssets map[string]string `json:"copilotStatusAssets,omitempty"`
-	ModelAssets         map[string]string `json:"modelAssets,omitempty"`
-	Presence            PresenceConfig    `json:"presence"`
-	StatusIcons         map[string]string `json:"statusIcons"`
+	// JcodeStatusAssets is the status art for jcode sessions.
+	JcodeStatusAssets map[string]string `json:"jcodeStatusAssets,omitempty"`
+	ModelAssets       map[string]string `json:"modelAssets,omitempty"`
+	Presence          PresenceConfig    `json:"presence"`
+	StatusIcons       map[string]string `json:"statusIcons"`
 }
 
 func BoolPtr(v bool) *bool { return &v }
@@ -424,6 +438,15 @@ func Default() Config {
 			"idle":         "/assets/gifs/copilot-idle.gif",
 			"stale":        "/assets/gifs/copilot-stale.gif",
 			"notification": "/assets/gifs/copilot-notification.gif",
+		},
+		JcodeStatusAssets: map[string]string{
+			"working":      "/assets/gifs/jcode-working.gif",
+			"thinking":     "/assets/gifs/jcode-thinking.gif",
+			"compacting":   "/assets/gifs/jcode-compacting.gif",
+			"shipped":      "/assets/gifs/jcode-shipped.gif",
+			"idle":         "/assets/gifs/jcode-idle.gif",
+			"stale":        "/assets/gifs/jcode-stale.gif",
+			"notification": "/assets/gifs/jcode-notification.gif",
 		},
 		Presence: PresenceConfig{
 			LargeImageKey:  "/assets/gifs/agy-idle.gif",

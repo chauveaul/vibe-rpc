@@ -295,6 +295,7 @@ func listRunning(cfg config.Config, discordID string) []runningView {
 		IncludeOpenCode:    cfg.Sources.WantOpenCode(),
 		IncludeCodex:       cfg.Sources.WantCodex(),
 		IncludeCopilot:     cfg.Sources.WantCopilot(),
+		IncludeJcode:       cfg.Sources.WantJcode(),
 		IncludeClaudeRPC:   true,
 	})
 	now := time.Now().UnixMilli()
@@ -339,6 +340,8 @@ func listRunning(cfg config.Config, discordID string) []runningView {
 			v.SourceKey, v.Source = "codex", "Codex"
 		case "copilot":
 			v.SourceKey, v.Source = "copilot", "Copilot"
+		case "jcode":
+			v.SourceKey, v.Source = "jcode", "jcode"
 		}
 		if s.Cwd != "" {
 			v.Project, v.Path = filepath.Base(s.Cwd), s.Cwd

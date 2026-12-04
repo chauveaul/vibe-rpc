@@ -99,9 +99,7 @@ func resolveLiveState() (config.Config, *scanner.Aggregate, state.SessionState) 
 		agyProc, claudeProc = ag.Antigravity, ag.Claude
 		st.AgentProcessAlive = ag.Any
 	}
-	st.AntigravityActive, st.ClaudeActive = presence.ComputeActiveSources(sessions, nil, agyProc, claudeProc, cfg, now)
-	st.SourcesComputed = true
-	st.AgySession, st.ClaudeSession = presence.PickDualSnapshots(sessions, nil, cfg, now)
+	presence.ApplyActiveOverlay(&st, sessions, nil, agyProc, claudeProc, cfg, now)
 	st = format.ApplyIdle(st, cfg)
 	st = format.ApplyShipped(st, cfg)
 	st = format.ApplyTrigger(st, cfg)

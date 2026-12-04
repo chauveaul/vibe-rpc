@@ -326,6 +326,16 @@ func Apply(st state.SessionState, cfg config.Config) state.SessionState {
 	}
 	st.AgySession = applySnapshot(st.AgySession, cfg)
 	st.ClaudeSession = applySnapshot(st.ClaudeSession, cfg)
+	if len(st.DualSessions) > 0 {
+		redactedDual := make([]state.SessionSnapshot, len(st.DualSessions))
+		for i := range st.DualSessions {
+			s := st.DualSessions[i]
+			if cp := applySnapshot(&s, cfg); cp != nil {
+				redactedDual[i] = *cp
+			}
+		}
+		st.DualSessions = redactedDual
+	}
 	if len(st.LiveSessions) > 0 {
 		redacted := make([]state.LiveSession, len(st.LiveSessions))
 		for i, ls := range st.LiveSessions {

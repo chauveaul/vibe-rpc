@@ -556,18 +556,29 @@ func BuildVars(st state.SessionState, cfg config.Config, agg *scanner.Aggregate)
 		sourcePretty = "OpenCode"
 	}
 	liveSrcs := map[string]bool{}
-	if st.AntigravityActive {
-		liveSrcs["antigravity"] = true
-	}
-	if st.ClaudeActive {
-		liveSrcs["claude"] = true
-	}
-	for _, ls := range st.LiveSessions {
-		switch ls.Source {
-		case "claude", "opencode", "codex", "copilot", "jcode":
-			liveSrcs[ls.Source] = true
-		default:
+	if len(st.ActiveSources) > 0 {
+		for _, a := range st.ActiveSources {
+			switch a {
+			case "claude", "opencode", "codex", "copilot", "jcode":
+				liveSrcs[a] = true
+			default:
+				liveSrcs["antigravity"] = true
+			}
+		}
+	} else {
+		if st.AntigravityActive {
 			liveSrcs["antigravity"] = true
+		}
+		if st.ClaudeActive {
+			liveSrcs["claude"] = true
+		}
+		for _, ls := range st.LiveSessions {
+			switch ls.Source {
+			case "claude", "opencode", "codex", "copilot", "jcode":
+				liveSrcs[ls.Source] = true
+			default:
+				liveSrcs["antigravity"] = true
+			}
 		}
 	}
 	sourcesActiveLabel := sourcePretty
@@ -670,35 +681,79 @@ func BuildVars(st state.SessionState, cfg config.Config, agg *scanner.Aggregate)
 	if ccModel == "" {
 		ccModel = "Claude"
 	}
-	dualModels := agyModel + " + " + ccModel
-
-	joinPair := func(a, b string) string {
-		if a != "" && b != "" {
-			if strings.EqualFold(a, b) {
-				return a
+	joinDistinct := func(sep string, items []string) string {
+		var out []string
+		for _, it := range items {
+			it = strings.TrimSpace(it)
+			if it == "" {
+				continue
 			}
-			return a + " & " + b
+			dup := false
+			for _, prev := range out {
+				if strings.EqualFold(prev, it) {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				out = append(out, it)
+			}
 		}
-		if a != "" {
-			return a
-		}
-		return b
+		return strings.Join(out, sep)
 	}
-	dualProjects := joinPair(agyProj, ccProj)
+	joinPair := func(a, b string) string {
+		return joinDistinct(" & ", []string{a, b})
+	}
+
+	var dualModels, dualProjects, dualFiles, dualTargets string
+	if len(st.DualSessions) >= 2 {
+		var mods, projs, files, targets []string
+		for _, s := range st.DualSessions {
+			m := ""
+			if s.Model != "" {
+				m = HumanModel(s.Model)
+			} else {
+				m = config.AgentName(s.Source)
+			}
+			mods = append(mods, m)
+			p := ""
+			if s.Cwd != "" {
+				p = safeProject(s.Cwd)
+			}
+			projs = append(projs, p)
+			f := prettyFilePath(s.CurrentFile)
+			files = append(files, f)
+			if f != "" {
+				targets = append(targets, f)
+			} else if p != "" {
+				targets = append(targets, p)
+			}
+		}
+		dualModels = joinDistinct(" + ", mods)
+		dualProjects = joinDistinct(" & ", projs)
+		dualFiles = joinDistinct(" & ", files)
+		dualTargets = joinDistinct(" & ", targets)
+	} else {
+		dualModels = agyModel + " + " + ccModel
+		dualProjects = joinPair(agyProj, ccProj)
+		dualFiles = joinPair(agyFile, ccFile)
+		// Smart combined target: prefers two files, falls back to file + project, or two projects
+		tA := agyFile
+		if tA == "" {
+			tA = agyProj
+		}
+		tB := ccFile
+		if tB == "" {
+			tB = ccProj
+		}
+		dualTargets = joinPair(tA, tB)
+	}
+	if dualModels == "" {
+		dualModels = modelPretty
+	}
 	if dualProjects == "" {
 		dualProjects = projectPretty
 	}
-	dualFiles := joinPair(agyFile, ccFile)
-	// Smart combined target: prefers two files, falls back to file + project, or two projects
-	tA := agyFile
-	if tA == "" {
-		tA = agyProj
-	}
-	tB := ccFile
-	if tB == "" {
-		tB = ccProj
-	}
-	dualTargets := joinPair(tA, tB)
 	if dualTargets == "" {
 		dualTargets = projectPretty
 	}

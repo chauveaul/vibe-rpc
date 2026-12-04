@@ -222,6 +222,11 @@ func maybeAutostart() {
 //   - All other Antigravity events expect {}.
 func OutputFor(event, source string) map[string]any {
 	if source == "claude" {
+		// PermissionRequest expects {} for a neutral pass-through so Claude Code
+		// always shows the interactive prompt rather than inferring a decision.
+		if event == "PermissionRequest" {
+			return map[string]any{}
+		}
 		return map[string]any{"continue": true}
 	}
 	// Codex reads decisions from hook output (an "allow" could skip its
@@ -353,7 +358,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			s.Status = "thinking"
 			s.CurrentTool = ""
 			s.ToolStartedAt = 0
-			s.AttentionKind, s.AttentionText = "", ""
+			s.AttentionKind, s.AttentionText, s.AttentionAfter = "", "", 0
 			s.AgentClosed = false
 			s.ClaudeClosed = false
 			if s.SessionStart == 0 {
@@ -378,7 +383,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			s.LastUserPrompt = nowMs
 			s.LastActivity = nowMs
 			s.Status = "thinking"
-			s.AttentionKind, s.AttentionText = "", ""
+			s.AttentionKind, s.AttentionText, s.AttentionAfter = "", "", 0
 			s.AgentClosed = false
 			s.ClaudeClosed = false
 			if s.SessionStart == 0 {
@@ -407,6 +412,27 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 		if isAsk {
 			askText = questionText(toolArgs)
 		}
+		// Antigravity has no PermissionRequest/Notification hook; detect
+		// run_command calls that bypass the sandbox (CLI) or set
+		// SafeToAutoRun=false (IDE) and raise a permission alert if the tool
+		// hasn't finished after a short grace window (so always-allowed fast
+		// commands don't flash).
+		agyNeedsConfirm, agyConfirmText := false, ""
+		if !isAsk && source == "antigravity" && toolName == "run_command" {
+			bypass, _ := toolArgs["BypassSandbox"].(bool)
+			safeVal, hasSafe := toolArgs["SafeToAutoRun"].(bool)
+			if bypass || (hasSafe && !safeVal) {
+				agyNeedsConfirm = true
+				what := strArg(toolArgs, "CommandLine", "command", "toolSummary")
+				agyConfirmText = "Antigravity needs your permission"
+				if what != "" {
+					agyConfirmText += ": " + what
+				}
+				if len(agyConfirmText) > 200 {
+					agyConfirmText = agyConfirmText[:200]
+				}
+			}
+		}
 		fileTok := state.FileToken(file)
 		update(func(s *state.SessionState, stale bool) {
 			s.Tools++
@@ -418,7 +444,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 				if isAsk {
 					s.Status = "notification"
 					s.LastNotification = nowMs
-					s.AttentionKind, s.AttentionText = "question", askText
+					s.AttentionKind, s.AttentionText, s.AttentionAfter = "question", askText, 0
 					refreshHostApp(s)
 					s.CurrentTool = ""
 					s.CurrentFile = ""
@@ -433,8 +459,21 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 					s.CurrentTool = displayTool
 					s.CurrentFile = state.ShortFile(file)
 					s.ToolStartedAt = nowMs
-					s.Status = "working"
-					s.AttentionKind, s.AttentionText = "", ""
+					// Do not let a late-arriving async PreToolUse wipe a fresh
+					// permission prompt that PermissionRequest/Notification just raised.
+					keepPerm := s.Status == "notification" && s.AttentionKind == "permission" &&
+						s.AttentionAfter == 0 && nowMs-s.LastNotification < 3_000
+					if agyNeedsConfirm {
+						s.Status = "working"
+						s.LastNotification = nowMs
+						s.AttentionKind = "permission"
+						s.AttentionText = agyConfirmText
+						s.AttentionAfter = nowMs + 2_000
+						refreshHostApp(s)
+					} else if !keepPerm {
+						s.Status = "working"
+						s.AttentionKind, s.AttentionText, s.AttentionAfter = "", "", 0
+					}
 				}
 				s.LastActivity = nowMs
 				s.AgentClosed = false
@@ -486,7 +525,10 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 				s.CurrentTool = ""
 				s.ToolStartedAt = 0
 				s.LastActivity = nowMs
-				s.AttentionKind, s.AttentionText = "", ""
+				if s.Status == "notification" {
+					s.Status = "working"
+				}
+				s.AttentionKind, s.AttentionText, s.AttentionAfter = "", "", 0
 				s.AgentClosed = false
 				s.ClaudeClosed = false
 			}
@@ -514,14 +556,17 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			}
 		}
 		update(func(s *state.SessionState, _ bool) {
-			// Claude Code follows a question with a generic "needs your
-			// permission" notification; keep the more useful question text.
+			// Claude Code follows a question or PermissionRequest with a generic
+			// "needs your permission" notification; keep the more specific text
+			// and original timestamp so an already-shown/dismissed alert stays stable.
 			keepQuestion := s.Status == "notification" && s.AttentionKind == "question" &&
 				s.AttentionText != "" && nowMs-s.LastNotification < 15_000 && kind != "idle"
+			keepPermission := s.Status == "notification" && s.AttentionKind == "permission" &&
+				s.AttentionText != "" && nowMs-s.LastNotification < 30_000 && kind == "permission"
 			s.Status = "notification"
-			s.LastNotification = nowMs
-			if !keepQuestion {
-				s.AttentionKind, s.AttentionText = kind, text
+			if !keepQuestion && !keepPermission {
+				s.LastNotification = nowMs
+				s.AttentionKind, s.AttentionText, s.AttentionAfter = kind, text, 0
 			}
 			if kind != "idle" {
 				refreshHostApp(s)
@@ -572,16 +617,16 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			s.ClaudeClosed = false
 		})
 
-	case "PermissionRequest": // Codex (and Claude Code): waiting on an approval
+	case "PermissionRequest": // Claude Code & Codex: waiting on an approval
 		toolName, toolArgs := extractTool(in)
 		what := strArg(toolArgs, "description")
 		if what == "" {
-			what = strArg(toolArgs, "command", "cmd")
+			what = strArg(toolArgs, "command", "cmd", "CommandLine", "file_path", "filePath", "path", "Path")
 		}
 		if what == "" {
 			what = toolName
 		}
-		agent := "Codex"
+		agent := config.AgentName(source)
 		if source == "claude" {
 			agent = "Claude"
 		}
@@ -596,7 +641,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			s.Status = "notification"
 			s.LastNotification = nowMs
 			s.LastActivity = nowMs
-			s.AttentionKind, s.AttentionText = "permission", msg
+			s.AttentionKind, s.AttentionText, s.AttentionAfter = "permission", msg, 0
 			refreshHostApp(s)
 			s.AgentClosed = false
 			s.ClaudeClosed = false
@@ -607,7 +652,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 		update(func(s *state.SessionState, _ bool) {
 			if s.Status == "notification" && s.AttentionKind == "permission" {
 				s.Status = "working"
-				s.AttentionKind, s.AttentionText = "", ""
+				s.AttentionKind, s.AttentionText, s.AttentionAfter = "", "", 0
 			}
 			s.LastActivity = nowMs
 		})
@@ -621,7 +666,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			s.TranscriptPath = ""
 			s.CurrentTool = ""
 			s.CurrentFile = ""
-			s.AttentionKind, s.AttentionText = "", ""
+			s.AttentionKind, s.AttentionText, s.AttentionAfter = "", "", 0
 			s.JustShipped = 0
 			s.JustShippedKind = ""
 			s.JustShippedSubject = ""
@@ -655,7 +700,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			s.Status = "idle"
 			s.CurrentTool = ""
 			s.CurrentFile = ""
-			s.AttentionKind, s.AttentionText = "", ""
+			s.AttentionKind, s.AttentionText, s.AttentionAfter = "", "", 0
 			s.LastActivity = nowMs
 			s.AgentClosed = false
 			s.ClaudeClosed = false
@@ -803,8 +848,10 @@ func attentionFromNotification(typ, msg string) (string, string) {
 func copilotAttention(typ, msg string) (string, string) {
 	msg = strings.TrimSpace(msg)
 	t := strings.ToLower(typ)
+	m := strings.ToLower(msg)
 	switch {
-	case strings.Contains(t, "permission"):
+	case strings.Contains(t, "permission") || strings.Contains(t, "approval") || strings.Contains(t, "confirm") ||
+		strings.Contains(m, "permission") || strings.Contains(m, "approval") || strings.Contains(m, "confirm"):
 		if msg == "" {
 			msg = "Copilot needs your permission"
 		}

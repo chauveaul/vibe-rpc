@@ -211,3 +211,65 @@ func TestDiscordFilters(t *testing.T) {
 		t.Fatalf("filtered = %+v", got)
 	}
 }
+
+func TestUniversalDualWielding(t *testing.T) {
+	cfg := config.Default()
+	now := int64(1_700_000_000_000)
+
+	// Antigravity + jcode concurrently active -> universal dual wielding.
+	sessions := []state.SessionState{
+		{Source: "antigravity", Status: "working", Cwd: "/tmp/vibe-rpc", Model: "gemini-4-neon-high", CurrentFile: "presence.go", LastActivity: now - 3_000},
+		{Source: "jcode", Status: "working", Cwd: "/tmp/portfolio", Model: "claude-opus-5-5", CurrentFile: "page.tsx", LastActivity: now - 1_000},
+	}
+	st := sessions[1]
+	ApplyActiveOverlay(&st, sessions, nil, nil, nil, cfg, now)
+	if !IsDualWorking(st) {
+		t.Fatalf("expected IsDualWorking=true for antigravity+jcode, active=%v dual=%+v", st.ActiveSources, st.DualSessions)
+	}
+	if got := ResolveAppName(st, cfg); got != "Antigravity & jcode" {
+		t.Fatalf("ResolveAppName(antigravity+jcode) = %q, want %q", got, "Antigravity & jcode")
+	}
+
+	// Claude Code + Codex concurrently active -> universal dual wielding.
+	ccCodex := []state.SessionState{
+		{Source: "claude", Status: "idle", Cwd: "/tmp/api", Model: "claude-opus-4-6", LastActivity: now - 10_000},
+		{Source: "codex", Status: "working", Cwd: "/tmp/web", Model: "gpt-5-codex", LastActivity: now - 2_000},
+	}
+	st2 := ccCodex[1]
+	ApplyActiveOverlay(&st2, ccCodex, nil, nil, nil, cfg, now)
+	if !IsDualWorking(st2) {
+		t.Fatalf("expected IsDualWorking=true for claude+codex, active=%v", st2.ActiveSources)
+	}
+	if got := ResolveAppName(st2, cfg); got != "Claude & Codex" {
+		t.Fatalf("ResolveAppName(claude+codex) = %q, want %q", got, "Claude & Codex")
+	}
+
+	// Three agents active at once -> "Antigravity, Claude & jcode".
+	three := []state.SessionState{
+		{Source: "antigravity", Status: "working", Cwd: "/tmp/a", LastActivity: now - 2_000},
+		{Source: "claude", Status: "idle", Cwd: "/tmp/b", LastActivity: now - 5_000},
+		{Source: "jcode", Status: "working", Cwd: "/tmp/c", LastActivity: now - 1_000},
+	}
+	st3 := three[2]
+	ApplyActiveOverlay(&st3, three, nil, nil, nil, cfg, now)
+	if !IsDualWorking(st3) {
+		t.Fatalf("expected IsDualWorking=true for 3 agents")
+	}
+	if got := ResolveAppName(st3, cfg); got != "Antigravity, Claude & jcode" {
+		t.Fatalf("ResolveAppName(3 agents) = %q, want %q", got, "Antigravity, Claude & jcode")
+	}
+
+	// Dormant Antigravity OS process (no recent session) must NOT turn solo jcode into dual wielding.
+	tTrue := true
+	soloJcode := []state.SessionState{
+		{Source: "jcode", Status: "working", Cwd: "/tmp/portfolio", Model: "claude-opus-5-5", LastActivity: now - 1_000},
+	}
+	st4 := soloJcode[0]
+	ApplyActiveOverlay(&st4, soloJcode, nil, &tTrue, nil, cfg, now)
+	if IsDualWorking(st4) {
+		t.Fatalf("dormant Antigravity process should not trigger dual wielding for solo jcode: active=%v", st4.ActiveSources)
+	}
+	if got := ResolveAppName(st4, cfg); got != "jcode" {
+		t.Fatalf("ResolveAppName(solo jcode) = %q, want %q", got, "jcode")
+	}
+}

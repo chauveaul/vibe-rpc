@@ -58,6 +58,10 @@ func TestApplyRedactsSensitiveFieldsAcrossSnapshots(t *testing.T) {
 			{Source: "claude", Cwd: secretRepo, Project: "secret-repo", Path: "/home/user/.claude/s1.jsonl"},
 			{Source: "codex", Cwd: namedRepo, Project: "named-repo", Path: "/home/user/.codex/s2.jsonl"},
 		},
+		DualSessions: []state.SessionSnapshot{
+			{Source: "jcode", Cwd: secretRepo, CurrentTool: "bash", CurrentFile: "secret.go"},
+			{Source: "codex", Cwd: namedRepo, CurrentTool: "edit", CurrentFile: "internal.go"},
+		},
 	}
 
 	out := Apply(base, cfg)
@@ -84,6 +88,12 @@ func TestApplyRedactsSensitiveFieldsAcrossSnapshots(t *testing.T) {
 	}
 	if out.LiveSessions[1].Project != "named-repo" {
 		t.Fatalf("name-only LiveSession should keep project name: %+v", out.LiveSessions[1])
+	}
+	if out.DualSessions[0].Cwd != "" || out.DualSessions[0].CurrentFile != "" || out.DualSessions[0].CurrentTool != "" {
+		t.Fatalf("hidden DualSession not sanitized: %+v", out.DualSessions[0])
+	}
+	if out.DualSessions[1].Cwd != namedRepo || out.DualSessions[1].CurrentFile != "" || out.DualSessions[1].CurrentTool != "" {
+		t.Fatalf("name-only DualSession leaked file/tool: %+v", out.DualSessions[1])
 	}
 
 	// Name-only repo keeps project cwd but strips branch/commit subject/file/triggers/attention.

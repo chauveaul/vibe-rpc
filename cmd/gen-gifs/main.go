@@ -166,6 +166,34 @@ func sdPaperPlane(px, py, cx, cy, scale, tilt float64) float64 {
 	return d - 6.5*scale
 }
 
+// sdTaperedSegment returns the signed distance to a segment from (ax,ay) to
+// (bx,by) whose radius linearly interpolates from rA to rB.
+func sdTaperedSegment(px, py, ax, ay, bx, by, rA, rB float64) float64 {
+	pax, pay := px-ax, py-ay
+	bax, bay := bx-ax, by-ay
+	denom := bax*bax + bay*bay
+	if denom == 0 {
+		return math.Hypot(pax, pay) - rA
+	}
+	h := math.Max(0, math.Min(1, (pax*bax+pay*bay)/denom))
+	r := rA + (rB-rA)*h
+	return math.Hypot(pax-bax*h, pay-bay*h) - r
+}
+
+// sdBlade returns the signed distance to a sleek brand-agnostic cyber-blade
+// centered at (cx,cy), rotated by angle radians clockwise from upright.
+func sdBlade(px, py, cx, cy, angle, scale float64) float64 {
+	sin, cos := math.Sincos(-angle)
+	dx, dy := px-cx, py-cy
+	lx := (dx*cos - dy*sin) / scale
+	ly := (dx*sin + dy*cos) / scale
+	blade := sdTaperedSegment(lx, ly, 0, 26, 0, -60, 6.8, 1.6)
+	guard := sdSegment(lx, ly, -16, 28, 16, 28) - 3.6
+	grip := sdSegment(lx, ly, 0, 30, 0, 48) - 3.6
+	pommel := math.Hypot(lx, ly-53) - 5.2
+	return math.Min(blade, math.Min(guard, math.Min(grip, pommel))) * scale
+}
+
 // Signed distance to a stylized lightning bolt (jcode emblem; original art).
 func sdBolt(px, py, cx, cy, scale, tilt float64) float64 {
 	sin, cos := math.Sincos(-tilt)
@@ -363,9 +391,10 @@ func renderFrame(spec themeSpec, frame int, pal color.Palette) *image.Paletted {
 		return uint8(bestIdx)
 	}
 
-	// Dual mode positions: twin Antigravity 'A' on left-front + Claude starburst on right-back bobbing in harmony
-	dualAgyX, dualAgyY := cx-34, cy+math.Sin(theta)*6.0
-	dualCCX, dualCCY := cx+40, cy-math.Sin(theta)*6.0
+	// Dual mode positions: twin crossed energy blades bobbing gently in harmony
+	dualAgyX, dualAgyY := cx-26, ay
+	dualCCX, dualCCY := cx+26, ay
+	bladeTilt := math.Sin(theta) * 0.045
 
 	for y := 0; y < size; y++ {
 		fy := float64(y)
@@ -588,25 +617,32 @@ func renderFrame(spec themeSpec, frame int, pal color.Palette) *image.Paletted {
 				}
 
 			case "dual":
-				// Antigravity 'A' prism (left)
-				dA := sdAntigravityA(fx, fy, dualAgyX, dualAgyY, 0.72)
-				if dA > 0 && dA < 20 {
-					col = screenGlow(col, spec.accentA, math.Exp(-(dA*dA)/(2*8*8))*0.52)
+				// Brand-agnostic universal dual-wielding: crossed luminous twin blades
+				dL := sdBlade(fx, fy, cx, ay+4, 0.74+bladeTilt, 1.0)
+				dR := sdBlade(fx, fy, cx, ay+4, -0.74-bladeTilt, 1.0)
+				if dL > 0 && dL < 20 {
+					col = screenGlow(col, spec.accentA, math.Exp(-(dL*dL)/(2*7.5*7.5))*0.38)
 				}
-				if dA < 1.5 {
-					cov := 1.0 - smoothstep(-1.2, 1.2, dA)
-					gy := math.Max(0, math.Min(1, (fy-(dualAgyY-40))/80.0))
-					col = addGlow(col, lerpColor(spec.accentA, rgb{230, 246, 255}, math.Max(0, 1-gy*1.5)*0.55), cov)
+				if dR > 0 && dR < 20 {
+					col = screenGlow(col, spec.accentB, math.Exp(-(dR*dR)/(2*7.5*7.5))*0.38)
 				}
-				// Claude geometric starburst (right)
-				dC := sdStarburst(fx, fy, dualCCX, dualCCY, 34, 4.4, theta*0.25)
-				if dC > 0 && dC < 20 {
-					col = screenGlow(col, spec.accentB, math.Exp(-(dC*dC)/(2*8*8))*0.52)
+				if dL < 1.5 {
+					cov := 1.0 - smoothstep(-1.2, 1.2, dL)
+					gy := math.Max(0, math.Min(1, (fy-(ay-48))/102.0))
+					edge := lerpColor(rgb{210, 244, 255}, spec.accentA, 0.25+gy*0.75)
+					col = addGlow(col, edge, cov)
 				}
-				if dC < 1.5 {
-					cov := 1.0 - smoothstep(-1.2, 1.2, dC)
-					gy := math.Max(0, math.Min(1, (fy-(dualCCY-36))/72.0))
-					col = addGlow(col, lerpColor(spec.accentB, rgb{255, 244, 232}, math.Max(0, 1-gy*1.5)*0.5), cov)
+				if dR < 1.5 {
+					cov := 1.0 - smoothstep(-1.2, 1.2, dR)
+					gy := math.Max(0, math.Min(1, (fy-(ay-48))/102.0))
+					edge := lerpColor(rgb{245, 224, 255}, spec.accentB, 0.25+gy*0.75)
+					col = addGlow(col, edge, cov)
+				}
+				// Crisp pulsing clash spark at the crossing point
+				clashD := math.Hypot(fx-cx, fy-(ay+2))
+				if clashD < 20 {
+					pulse := 0.55 + 0.45*math.Sin(theta*2)
+					col = screenGlow(col, rgb{250, 252, 255}, math.Exp(-(clashD*clashD)/(2*5.0*5.0))*0.52*pulse)
 				}
 			}
 
@@ -689,11 +725,11 @@ func main() {
 			accentA: rgb{71, 85, 105}, accentB: rgb{100, 116, 139}, badge: rgb{71, 85, 105},
 		},
 
-		// Dual Wielding GIF (Antigravity + Claude Code harmonic twin orbit)
+		// Universal Dual Wielding GIF (brand-agnostic crossed energy blades + twin orbital rings)
 		{
 			name: "agy-dual.gif", kind: "dual", mode: "dual", delayCS: 9, bobAmp: 5.5, orbitSpd: 1.0, starAlpha: 0.85,
-			bgTop: rgb{22, 20, 34}, bgBot: rgb{11, 12, 18},
-			accentA: rgb{66, 133, 244}, accentB: rgb{217, 119, 87}, badge: rgb{52, 211, 153},
+			bgTop: rgb{18, 18, 34}, bgBot: rgb{10, 11, 18},
+			accentA: rgb{56, 189, 248}, accentB: rgb{192, 132, 252}, badge: rgb{52, 211, 153},
 		},
 
 		// Original Custom Claude Code GIFs (warm terracotta / amber geometric starburst)

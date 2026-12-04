@@ -203,13 +203,15 @@ func TestListAttention(t *testing.T) {
 	write("old", state.SessionState{Source: "claude", Status: "notification", AttentionKind: "permission", LastNotification: ms - 2*3_600_000})
 	write("busy", state.SessionState{Source: "claude", Status: "working", AttentionKind: "permission", LastNotification: ms})
 	write("gone", state.SessionState{Source: "claude", Status: "notification", AttentionKind: "question", LastNotification: ms, ClaudeClosed: true})
+	write("agy-soon", state.SessionState{Source: "antigravity", Status: "working", Cwd: "/w/early", AttentionKind: "permission", AttentionText: "Antigravity needs your permission: ls", LastNotification: ms - 500, AttentionAfter: ms + 1500, LastActivity: ms - 500})
+	write("agy-due", state.SessionState{Source: "antigravity", Status: "working", Cwd: "/w/cmd", AttentionKind: "permission", AttentionText: "Antigravity needs your permission: git push", LastNotification: ms - 3_000, AttentionAfter: ms - 1_000, LastActivity: ms - 3_000})
 
 	got := listAttention(config.Default(), now)
-	if len(got) != 2 || got[0].Source != "antigravity" || got[1].Source != "claude" {
+	if len(got) != 3 || got[0].Source != "antigravity" || got[0].Kind != "question" || got[1].Source != "antigravity" || got[1].Kind != "permission" || got[2].Source != "claude" {
 		t.Fatalf("attention = %+v", got)
 	}
-	if got[1].Project != "api" || got[1].HostAppPID != 42 || got[1].Kind != "permission" || got[1].ID == "" {
-		t.Fatalf("claude alert = %+v", got[1])
+	if got[2].Project != "api" || got[2].HostAppPID != 42 || got[2].Kind != "permission" || got[2].ID == "" {
+		t.Fatalf("claude alert = %+v", got[2])
 	}
 }
 

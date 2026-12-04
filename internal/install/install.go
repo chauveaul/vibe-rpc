@@ -71,9 +71,10 @@ var claudeEvents = []struct {
 }{
 	{"SessionStart", "", false},
 	{"UserPromptSubmit", "", false},
-	{"PreToolUse", "*", true},
+	{"PreToolUse", "*", false},
 	{"PostToolUse", "*", true},
 	{"PostToolUseFailure", "*", true},
+	{"PermissionRequest", "*", false},
 	{"Notification", "", false},
 	{"PreCompact", "", false},
 	{"PostCompact", "", false},
@@ -312,6 +313,44 @@ func InstallClaudeHooks(settingsPath, binPath string) (bool, error) {
 		return false, nil
 	}
 	return true, paths.WriteFileAtomic(settingsPath, out, 0o644)
+}
+
+// RefreshClaudeHooks updates vibe-rpc's Claude Code hooks in place when they are
+// already installed, so upgrades automatically add new hook events (such as
+// PermissionRequest) without touching users who never wired Claude Code.
+func RefreshClaudeHooks(settingsPath, binPath string) (bool, error) {
+	if settingsPath == "" {
+		settingsPath = paths.ClaudeSettingsPath()
+	}
+	b, err := os.ReadFile(settingsPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	var root map[string]any
+	if err := json.Unmarshal(b, &root); err != nil {
+		return false, nil
+	}
+	hooksMap, _ := root["hooks"].(map[string]any)
+	installed := false
+	for _, rawList := range hooksMap {
+		arr, _ := rawList.([]any)
+		for _, g := range arr {
+			if isAgyClaudeGroup(g) {
+				installed = true
+				break
+			}
+		}
+		if installed {
+			break
+		}
+	}
+	if !installed {
+		return false, nil
+	}
+	return InstallClaudeHooks(settingsPath, binPath)
 }
 
 func UninstallClaudeHooks(settingsPath string) (bool, error) {

@@ -240,3 +240,25 @@ func TestRepairStatusLines(t *testing.T) {
 		t.Fatalf("repair should preserve working binary while adding refreshInterval:\n%s", b)
 	}
 }
+
+func TestClaudeHooksIncludePermissionRequestAndRefresh(t *testing.T) {
+	tmp := t.TempDir()
+	ccSettings := filepath.Join(tmp, "settings.json")
+
+	// Without existing vibe-rpc hooks, RefreshClaudeHooks is a no-op.
+	_ = os.WriteFile(ccSettings, []byte(`{"theme":"dark"}`), 0o644)
+	if updated, err := RefreshClaudeHooks(ccSettings, "/opt/homebrew/bin/vibe-rpc"); err != nil || updated {
+		t.Fatalf("RefreshClaudeHooks on unwired file = %v, %v; want false, nil", updated, err)
+	}
+
+	// With older vibe-rpc hooks missing PermissionRequest, RefreshClaudeHooks adds it.
+	_ = os.WriteFile(ccSettings, []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/opt/homebrew/bin/vibe-rpc hook Stop --source claude","_vibeRpc":true}]}]}}`), 0o644)
+	if updated, err := RefreshClaudeHooks(ccSettings, "/opt/homebrew/bin/vibe-rpc"); err != nil || !updated {
+		t.Fatalf("RefreshClaudeHooks = %v, %v; want true, nil", updated, err)
+	}
+	b, _ := os.ReadFile(ccSettings)
+	s := string(b)
+	if !strings.Contains(s, `"PermissionRequest"`) || !strings.Contains(s, "hook PermissionRequest --source claude") {
+		t.Fatalf("expected PermissionRequest hook in Claude settings:\n%s", s)
+	}
+}

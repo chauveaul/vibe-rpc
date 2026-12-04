@@ -263,8 +263,17 @@ func ResolveLargeImageKeyForSource(cfg config.Config, source, status, model stri
 	return cfg.Presence.LargeImageKey
 }
 
+// normalizeSource maps empty or unknown source strings to "antigravity".
+func normalizeSource(src string) string {
+	switch src {
+	case "claude", "opencode", "codex", "copilot", "jcode":
+		return src
+	}
+	return "antigravity"
+}
+
 // isStandaloneSource reports whether src is an agent outside the
-// Antigravity + Claude Code dual-wielding model.
+// legacy Antigravity + Claude Code two-flag overlay.
 func isStandaloneSource(src string) bool {
 	switch src {
 	case "opencode", "codex", "copilot", "jcode":
@@ -273,8 +282,123 @@ func isStandaloneSource(src string) bool {
 	return false
 }
 
+func isBusyStatus(s string) bool {
+	return s == "working" || s == "thinking" || s == "compacting"
+}
+
+// PickActiveSnapshots returns the latest non-stale active snapshot for each
+// Discord-allowed agent (across all supported agents), ordered consistently in
+// config.Agents display order.
+func PickActiveSnapshots(sessions []state.SessionState, live []state.LiveSession, agyProc, claudeProc *bool, cfg config.Config, nowMs int64) []state.SessionSnapshot {
+	staleMs := int64(cfg.StaleSessionMin) * 60_000
+	if staleMs < 60_000 {
+		staleMs = 5 * 60_000
+	}
+	best := map[string]*state.SessionState{}
+	for i := range sessions {
+		s := &sessions[i]
+		if s.AgentClosed || s.ClaudeClosed || s.Status == "stale" {
+			continue
+		}
+		if s.LastActivity > 0 && nowMs-s.LastActivity > staleMs {
+			continue
+		}
+		src := normalizeSource(s.Source)
+		if !cfg.ShowOnDiscord(src) {
+			continue
+		}
+		if prev := best[src]; prev == nil || s.LastActivity > prev.LastActivity {
+			best[src] = s
+		}
+	}
+
+	snaps := map[string]state.SessionSnapshot{}
+	for src, s := range best {
+		snaps[src] = state.SessionSnapshot{
+			Source:      src,
+			Cwd:         s.Cwd,
+			Model:       s.Model,
+			Status:      s.Status,
+			CurrentTool: s.CurrentTool,
+			CurrentFile: s.CurrentFile,
+		}
+	}
+
+	// Fallback to live transcripts when a running agent hasn't written a hook session yet.
+	for _, ls := range live {
+		if nowMs-ls.Mtime > staleMs {
+			continue
+		}
+		src := normalizeSource(ls.Source)
+		if !cfg.ShowOnDiscord(src) {
+			continue
+		}
+		if _, exists := snaps[src]; exists {
+			continue
+		}
+		mdl := src
+		if src == "antigravity" {
+			mdl = "gemini"
+		}
+		snaps[src] = state.SessionSnapshot{
+			Source: src,
+			Cwd:    ls.Cwd,
+			Model:  mdl,
+			Status: "working",
+		}
+	}
+
+	// If OS process detection confirms Antigravity or Claude Code is closed, drop stale leftovers.
+	if agyProc != nil && !*agyProc {
+		delete(snaps, "antigravity")
+	}
+	if claudeProc != nil && !*claudeProc {
+		delete(snaps, "claude")
+	}
+
+	var out []state.SessionSnapshot
+	for _, src := range config.Agents {
+		if snap, ok := snaps[src]; ok {
+			out = append(out, snap)
+		}
+	}
+	return out
+}
+
+// ComputeActiveAgentSources returns the ordered list of currently active
+// Discord-allowed agents across all supported coding agents.
+func ComputeActiveAgentSources(sessions []state.SessionState, live []state.LiveSession, agyProc, claudeProc *bool, cfg config.Config, nowMs int64) []string {
+	snaps := PickActiveSnapshots(sessions, live, agyProc, claudeProc, cfg, nowMs)
+	if len(snaps) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(snaps))
+	for _, s := range snaps {
+		out = append(out, s.Source)
+	}
+	return out
+}
+
+// ApplyActiveOverlay populates both the universal multi-agent overlays
+// (ActiveSources, DualSessions) and the legacy Antigravity/Claude fields on st.
+func ApplyActiveOverlay(st *state.SessionState, sessions []state.SessionState, live []state.LiveSession, agyProc, claudeProc *bool, cfg config.Config, nowMs int64) {
+	st.AntigravityActive, st.ClaudeActive = ComputeActiveSources(sessions, live, agyProc, claudeProc, cfg, nowMs)
+	st.SourcesComputed = true
+	st.AgySession, st.ClaudeSession = PickDualSnapshots(sessions, live, cfg, nowMs)
+	st.DualSessions = PickActiveSnapshots(sessions, live, agyProc, claudeProc, cfg, nowMs)
+	if len(st.DualSessions) > 0 {
+		srcs := make([]string, 0, len(st.DualSessions))
+		for _, s := range st.DualSessions {
+			srcs = append(srcs, s.Source)
+		}
+		st.ActiveSources = srcs
+	} else {
+		st.ActiveSources = nil
+	}
+}
+
 // PickDualSnapshots finds the latest active Antigravity and Claude Code sessions so
-// dual-wielding templates can display both files, projects, tools, and models.
+// legacy dual-wielding templates can display both files, projects, tools, and models.
 func PickDualSnapshots(sessions []state.SessionState, live []state.LiveSession, cfg config.Config, nowMs int64) (agy *state.SessionSnapshot, cc *state.SessionSnapshot) {
 	staleMs := int64(cfg.StaleSessionMin) * 60_000
 	if staleMs < 60_000 {
@@ -290,7 +414,7 @@ func PickDualSnapshots(sessions []state.SessionState, live []state.LiveSession, 
 			continue
 		}
 		if isStandaloneSource(s.Source) {
-			continue // not part of the Antigravity + Claude Code dual model
+			continue // not part of the Antigravity + Claude Code pair
 		}
 		if s.Source == "claude" {
 			if bestCC == nil || s.LastActivity > bestCC.LastActivity {
@@ -304,49 +428,65 @@ func PickDualSnapshots(sessions []state.SessionState, live []state.LiveSession, 
 	}
 	if bestAgy != nil {
 		agy = &state.SessionSnapshot{
-			Cwd: bestAgy.Cwd, Model: bestAgy.Model, Status: bestAgy.Status,
+			Source: "antigravity", Cwd: bestAgy.Cwd, Model: bestAgy.Model, Status: bestAgy.Status,
 			CurrentTool: bestAgy.CurrentTool, CurrentFile: bestAgy.CurrentFile,
 		}
 	}
 	if bestCC != nil {
 		cc = &state.SessionSnapshot{
-			Cwd: bestCC.Cwd, Model: bestCC.Model, Status: bestCC.Status,
+			Source: "claude", Cwd: bestCC.Cwd, Model: bestCC.Model, Status: bestCC.Status,
 			CurrentTool: bestCC.CurrentTool, CurrentFile: bestCC.CurrentFile,
 		}
 	}
 	// Fallback to live transcripts if a running agent didn't write a hook session yet.
 	for _, ls := range live {
 		if ls.Source == "claude" && cc == nil {
-			cc = &state.SessionSnapshot{Cwd: ls.Cwd, Model: "claude", Status: "working"}
+			cc = &state.SessionSnapshot{Source: "claude", Cwd: ls.Cwd, Model: "claude", Status: "working"}
 		} else if ls.Source == "antigravity" && agy == nil {
-			agy = &state.SessionSnapshot{Cwd: ls.Cwd, Model: "gemini", Status: "working"}
+			agy = &state.SessionSnapshot{Source: "antigravity", Cwd: ls.Cwd, Model: "gemini", Status: "working"}
 		}
 	}
 	return agy, cc
 }
 
-// IsDualWorking returns true when both Antigravity and Claude Code are actively on
-// (and at least one is actively working/thinking/compacting, or both are live non-stale).
+// IsDualWorking returns true when two or more coding agents are concurrently
+// active and at least one of them is actively working/thinking/compacting.
 func IsDualWorking(st state.SessionState) bool {
+	if st.Status == "stale" || st.Status == "shipped" || st.Status == "notification" || st.Status == "trigger" {
+		return false
+	}
+	if len(st.DualSessions) > 0 || len(st.ActiveSources) > 0 {
+		count := len(st.DualSessions)
+		if len(st.ActiveSources) > count {
+			count = len(st.ActiveSources)
+		}
+		if count < 2 {
+			return false
+		}
+		if isBusyStatus(st.Status) {
+			return true
+		}
+		for _, snap := range st.DualSessions {
+			if isBusyStatus(snap.Status) {
+				return true
+			}
+		}
+		return false
+	}
+	// Legacy fallback when callers only set AntigravityActive/ClaudeActive (e.g. previews/tests).
 	if isStandaloneSource(st.Source) {
 		return false
 	}
 	if !st.AntigravityActive || !st.ClaudeActive {
 		return false
 	}
-	if st.Status == "stale" || st.Status == "shipped" || st.Status == "notification" || st.Status == "trigger" {
-		return false
-	}
-	isBusy := func(s string) bool {
-		return s == "working" || s == "thinking" || s == "compacting"
-	}
-	if isBusy(st.Status) {
+	if isBusyStatus(st.Status) {
 		return true
 	}
-	if st.AgySession != nil && isBusy(st.AgySession.Status) {
+	if st.AgySession != nil && isBusyStatus(st.AgySession.Status) {
 		return true
 	}
-	if st.ClaudeSession != nil && isBusy(st.ClaudeSession.Status) {
+	if st.ClaudeSession != nil && isBusyStatus(st.ClaudeSession.Status) {
 		return true
 	}
 	return false
@@ -408,10 +548,41 @@ func ComputeActiveSources(sessions []state.SessionState, live []state.LiveSessio
 	return agyOn, claudeOn
 }
 
+func shortAgentName(src string) string {
+	if src == "claude" {
+		return "Claude"
+	}
+	return config.AgentName(src)
+}
+
+func formatMultiAppName(sources []string) string {
+	names := make([]string, 0, len(sources))
+	seen := map[string]bool{}
+	for _, s := range sources {
+		k := normalizeSource(s)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		names = append(names, shortAgentName(k))
+	}
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return config.AgentName(sources[0])
+	case 2:
+		return names[0] + " & " + names[1]
+	case 3:
+		return names[0] + ", " + names[1] + " & " + names[2]
+	default:
+		return names[0] + ", " + names[1] + " +" + string(rune('0'+len(names)-2))
+	}
+}
+
 // ResolveAppName returns the Discord activity name:
-//   - config.AgentName(st.Source) for standalone agents (OpenCode, Codex, Copilot, jcode)
-//   - "Antigravity & Claude" when both Antigravity and Claude Code are active
-//   - "Claude Code" when only Claude Code is active
+//   - "AgentA & AgentB" (or "A, B & C") when multiple agents are active
+//   - config.AgentName(src) for a single non-Antigravity agent
 //   - cfg.AppName (default "Antigravity") when only Antigravity is active (or dynamicAppName is off)
 func ResolveAppName(st state.SessionState, cfg config.Config) string {
 	base := cfg.AppName
@@ -420,6 +591,15 @@ func ResolveAppName(st state.SessionState, cfg config.Config) string {
 	}
 	if !cfg.IsDynamicAppName() {
 		return base
+	}
+	if len(st.ActiveSources) >= 2 {
+		return formatMultiAppName(st.ActiveSources)
+	}
+	if len(st.ActiveSources) == 1 {
+		if st.ActiveSources[0] == "antigravity" {
+			return base
+		}
+		return config.AgentName(st.ActiveSources[0])
 	}
 	if isStandaloneSource(st.Source) {
 		return config.AgentName(st.Source)

@@ -55,8 +55,9 @@ type SessionState struct {
 	LastStop   int64 `json:"lastStop,omitempty"`
 	LastTurnMs int64 `json:"lastTurnMs,omitempty"`
 	// What the agent is waiting on, for the notch's attention alerts.
-	AttentionKind string `json:"attentionKind,omitempty"` // permission | question | idle
-	AttentionText string `json:"attentionText,omitempty"`
+	AttentionKind  string `json:"attentionKind,omitempty"`  // permission | question | idle
+	AttentionText  string `json:"attentionText,omitempty"`
+	AttentionAfter int64  `json:"attentionAfter,omitempty"` // unix ms; delay surfacing heuristic alerts so fast auto-allowed commands don't flash
 	// The GUI app hosting the agent (terminal or editor), found by walking
 	// the process tree; used to hide alerts while that app is frontmost.
 	HostApp            string         `json:"hostApp,omitempty"`
@@ -88,20 +89,23 @@ type SessionState struct {
 	Borrowed           bool           `json:"borrowed,omitempty"`
 
 	// Runtime-only overlays (not persisted as authoritative hook fields).
-	LiveSessions      []LiveSession    `json:"liveSessions,omitempty"`
-	LiveCount         *int             `json:"-"`
-	AgentProcessAlive *bool            `json:"-"`
-	AntigravityActive bool             `json:"antigravityActive,omitempty"`
-	ClaudeActive      bool             `json:"claudeActive,omitempty"`
-	SourcesComputed   bool             `json:"-"`
-	AgySession        *SessionSnapshot `json:"agySession,omitempty"`
-	ClaudeSession     *SessionSnapshot `json:"claudeSession,omitempty"`
-	Privacy           *PrivacyVerdict  `json:"-"`
-	TriggerFrame      *TriggerFrame    `json:"-"`
+	LiveSessions      []LiveSession     `json:"liveSessions,omitempty"`
+	LiveCount         *int              `json:"-"`
+	AgentProcessAlive *bool             `json:"-"`
+	AntigravityActive bool              `json:"antigravityActive,omitempty"`
+	ClaudeActive      bool              `json:"claudeActive,omitempty"`
+	ActiveSources     []string          `json:"activeSources,omitempty"`
+	SourcesComputed   bool              `json:"-"`
+	AgySession        *SessionSnapshot  `json:"agySession,omitempty"`
+	ClaudeSession     *SessionSnapshot  `json:"claudeSession,omitempty"`
+	DualSessions      []SessionSnapshot `json:"dualSessions,omitempty"`
+	Privacy           *PrivacyVerdict   `json:"-"`
+	TriggerFrame      *TriggerFrame     `json:"-"`
 }
 
-// SessionSnapshot holds per-agent details when both Antigravity and Claude Code are active.
+// SessionSnapshot holds per-agent details when multiple agents are active.
 type SessionSnapshot struct {
+	Source      string `json:"source,omitempty"`
 	Cwd         string `json:"cwd,omitempty"`
 	Model       string `json:"model,omitempty"`
 	Status      string `json:"status,omitempty"`

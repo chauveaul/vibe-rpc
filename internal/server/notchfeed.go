@@ -448,10 +448,17 @@ func listAttention(cfg config.Config, now time.Time) []notchAttention {
 		IncludeJcode:       cfg.Sources.WantJcode(),
 		IncludeClaudeRPC:   true,
 	}) {
-		if s.Status != "notification" || s.AgentClosed || s.ClaudeClosed {
+		if s.AgentClosed || s.ClaudeClosed {
 			continue
 		}
 		if s.AttentionKind != "permission" && s.AttentionKind != "question" {
+			continue
+		}
+		if s.AttentionAfter > 0 {
+			if now.UnixMilli() < s.AttentionAfter {
+				continue
+			}
+		} else if s.Status != "notification" {
 			continue
 		}
 		if s.LastNotification == 0 || now.UnixMilli()-s.LastNotification > attentionMaxAge.Milliseconds() {

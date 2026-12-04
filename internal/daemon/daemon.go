@@ -134,9 +134,13 @@ func Run() error {
 
 	// A status line left pointing at a binary that no longer exists (an old
 	// dev build, a removed install) silently stops plan-limit updates, so
-	// repoint it at this binary.
+	// repoint it at this binary. Also refresh already-installed Claude hooks
+	// so upgrades pick up new hook events (such as PermissionRequest).
 	if claude, agy := install.RepairStatusLines("", false); claude || agy {
 		log.Log("repaired status line binary path (claude=%v, antigravity=%v)", claude, agy)
+	}
+	if updated, err := install.RefreshClaudeHooks("", ""); err == nil && updated {
+		log.Log("refreshed Claude Code hooks")
 	}
 
 	log.Log("daemon starting (pid=%d, version=%s, sources=antigravity:%v,claude:%v)",
@@ -497,9 +501,7 @@ func (r *Runner) resolvePresence() (state.SessionState, config.Config, *scanner.
 	if agents.Any != nil {
 		st.AgentProcessAlive = agents.Any
 	}
-	st.AntigravityActive, st.ClaudeActive = presence.ComputeActiveSources(sessions, filteredLive, agents.Antigravity, agents.Claude, cfg, now)
-	st.SourcesComputed = true
-	st.AgySession, st.ClaudeSession = presence.PickDualSnapshots(sessions, filteredLive, cfg, now)
+	presence.ApplyActiveOverlay(&st, sessions, filteredLive, agents.Antigravity, agents.Claude, cfg, now)
 
 	// Enrich live session tokens & model from transcript
 	if st.TranscriptPath != "" {
@@ -513,6 +515,15 @@ func (r *Runner) resolvePresence() (state.SessionState, config.Config, *scanner.
 					st.ClaudeSession.Model = mdl
 				} else if (st.Source == "" || st.Source == "antigravity") && st.AgySession != nil {
 					st.AgySession.Model = mdl
+				}
+				src := st.Source
+				if src == "" {
+					src = "antigravity"
+				}
+				for i := range st.DualSessions {
+					if st.DualSessions[i].Source == src {
+						st.DualSessions[i].Model = mdl
+					}
 				}
 			}
 		}

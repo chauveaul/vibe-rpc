@@ -279,14 +279,54 @@ func SessionFromState(st state.SessionState, now time.Time) SessionData {
 	if st.Cwd != "" {
 		proj = filepath.Base(st.Cwd)
 	}
-	if st.Status == "dual" && st.AgySession != nil && st.ClaudeSession != nil {
+	if st.Status == "dual" && len(st.DualSessions) >= 2 {
+		var ps []string
+		for _, s := range st.DualSessions {
+			if s.Cwd == "" {
+				continue
+			}
+			p := filepath.Base(s.Cwd)
+			dup := false
+			for _, prev := range ps {
+				if strings.EqualFold(prev, p) {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				ps = append(ps, p)
+			}
+		}
+		if len(ps) > 0 {
+			proj = strings.Join(ps, " & ")
+		}
+	} else if st.Status == "dual" && st.AgySession != nil && st.ClaudeSession != nil {
 		ap, cp := filepath.Base(st.AgySession.Cwd), filepath.Base(st.ClaudeSession.Cwd)
 		if ap != "" && cp != "" && ap != cp {
 			proj = ap + " & " + cp
 		}
 	}
 	src := "ANTIGRAVITY"
-	if st.Status == "dual" || (st.AntigravityActive && st.ClaudeActive && (st.Source == "" || st.Source == "antigravity" || st.Source == "claude")) {
+	if st.Status == "dual" && len(st.DualSessions) >= 2 {
+		var names []string
+		for _, s := range st.DualSessions {
+			lbl := "ANTIGRAVITY"
+			switch s.Source {
+			case "claude":
+				lbl = "CLAUDE"
+			case "opencode":
+				lbl = "OPENCODE"
+			case "codex":
+				lbl = "CODEX"
+			case "copilot":
+				lbl = "COPILOT"
+			case "jcode":
+				lbl = "JCODE"
+			}
+			names = append(names, lbl)
+		}
+		src = strings.Join(names, " + ")
+	} else if st.Status == "dual" || (st.AntigravityActive && st.ClaudeActive && (st.Source == "" || st.Source == "antigravity" || st.Source == "claude")) {
 		src = "ANTIGRAVITY + CLAUDE"
 	} else if st.Source == "claude" {
 		src = "CLAUDE CODE"
@@ -312,6 +352,24 @@ func SessionFromState(st state.SessionState, now time.Time) SessionData {
 		activity = format.HumanTool(st.CurrentTool) + " · " + st.CurrentFile
 	} else if st.CurrentTool != "" {
 		activity = format.HumanTool(st.CurrentTool)
+	} else if st.Status == "dual" && len(st.DualSessions) >= 2 {
+		var ms []string
+		for _, s := range st.DualSessions {
+			m := format.HumanModel(s.Model)
+			dup := false
+			for _, prev := range ms {
+				if strings.EqualFold(prev, m) {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				ms = append(ms, m)
+			}
+		}
+		if len(ms) > 0 {
+			activity = strings.Join(ms, " + ")
+		}
 	} else if st.Status == "dual" && st.AgySession != nil && st.ClaudeSession != nil {
 		activity = format.HumanModel(st.AgySession.Model) + " + " + format.HumanModel(st.ClaudeSession.Model)
 	}

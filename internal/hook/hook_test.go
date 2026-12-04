@@ -478,3 +478,70 @@ func TestHookPrivacyMinimization(t *testing.T) {
 		t.Fatalf("events file perm = %v (err=%v), want 0600", info.Mode().Perm(), err)
 	}
 }
+
+func TestPermissionConfirmationAlerts(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("VIBE_RPC_STATE_DIR", filepath.Join(tmp, "state"))
+	t.Setenv("VIBE_RPC_DATA_DIR", filepath.Join(tmp, "data"))
+	t.Setenv("VIBE_RPC_NO_AUTOSTART", "1")
+
+	run := func(event, source, body string) string {
+		var out bytes.Buffer
+		RunCLI(event, source, bytes.NewBufferString(body), &out)
+		return strings.TrimSpace(out.String())
+	}
+
+	// Claude Code PermissionRequest returns {} (neutral pass-through) and raises permission alert.
+	out := run("PermissionRequest", "claude", `{"session_id":"cc-perm","cwd":"/w/app","tool_name":"Bash","tool_input":{"command":"git push origin main"}}`)
+	if out != "{}" {
+		t.Fatalf("claude PermissionRequest output = %q, want {}", out)
+	}
+	st := state.Read("cc-perm")
+	if st.Status != "notification" || st.AttentionKind != "permission" || !strings.Contains(st.AttentionText, "git push origin main") || st.AttentionAfter != 0 {
+		t.Fatalf("claude PermissionRequest state = %+v", st)
+	}
+	origTs := st.LastNotification
+
+	// Generic Notification right after PermissionRequest must preserve the richer command text & timestamp.
+	run("Notification", "claude", `{"session_id":"cc-perm","cwd":"/w/app","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash"}`)
+	st = state.Read("cc-perm")
+	if st.AttentionText != "Claude needs your permission: git push origin main" || st.LastNotification != origTs {
+		t.Fatalf("Notification clobbered PermissionRequest: text=%q ts=%d (want %d)", st.AttentionText, st.LastNotification, origTs)
+	}
+
+	// A late-arriving PreToolUse right after PermissionRequest must not wipe the fresh permission alert.
+	run("PreToolUse", "claude", `{"session_id":"cc-perm","cwd":"/w/app","tool_name":"Bash","tool_input":{"command":"git push origin main"}}`)
+	st = state.Read("cc-perm")
+	if st.Status != "notification" || st.AttentionKind != "permission" {
+		t.Fatalf("late PreToolUse wiped permission alert: %+v", st)
+	}
+
+	// PostToolUse clears the alert and returns status from notification to working.
+	run("PostToolUse", "claude", `{"session_id":"cc-perm","cwd":"/w/app","tool_name":"Bash","tool_input":{"command":"git push origin main"}}`)
+	st = state.Read("cc-perm")
+	if st.Status != "working" || st.AttentionKind != "" || st.AttentionText != "" || st.AttentionAfter != 0 {
+		t.Fatalf("PostToolUse did not clear permission alert: %+v", st)
+	}
+
+	// Antigravity run_command with BypassSandbox sets a delayed permission alert.
+	out = run("PreToolUse", "antigravity", `{"conversationId":"agy-perm","workspacePaths":["/w/app"],"toolCall":{"name":"run_command","args":{"CommandLine":"brew upgrade vibe-rpc","BypassSandbox":true}}}`)
+	if !strings.Contains(out, `"decision":"allow"`) {
+		t.Fatalf("antigravity PreToolUse output = %q", out)
+	}
+	st = state.Read("agy-perm")
+	if st.Status != "working" || st.AttentionKind != "permission" || !strings.Contains(st.AttentionText, "brew upgrade vibe-rpc") || st.AttentionAfter <= st.LastNotification {
+		t.Fatalf("antigravity BypassSandbox state = %+v", st)
+	}
+	run("PostToolUse", "antigravity", `{"conversationId":"agy-perm","workspacePaths":["/w/app"],"toolCall":{"name":"run_command","args":{"CommandLine":"brew upgrade vibe-rpc"}}}`)
+	st = state.Read("agy-perm")
+	if st.AttentionKind != "" || st.AttentionAfter != 0 {
+		t.Fatalf("antigravity PostToolUse did not clear heuristic alert: %+v", st)
+	}
+
+	// Copilot notification matching approval/confirm in message raises permission alert.
+	run("Notification", "copilot", `{"session_id":"cp-perm","cwd":"/w/app","notification_type":"tool_event","message":"Please confirm running deploy.sh"}`)
+	st = state.Read("cp-perm")
+	if st.Status != "notification" || st.AttentionKind != "permission" {
+		t.Fatalf("copilot confirmation state = %+v", st)
+	}
+}

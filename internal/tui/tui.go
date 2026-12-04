@@ -343,7 +343,7 @@ func (m model) viewNow() string {
 		agyModel := ""
 		if m.st.AgySession != nil && m.st.AgySession.Model != "" {
 			agyModel = m.st.AgySession.Model
-		} else if m.st.Source != "claude" {
+		} else if m.st.Source == "" || m.st.Source == "antigravity" {
 			agyModel = m.st.Model
 		}
 		if pool, s, w := m.agyLimits.PickPool(agyModel); s != nil || w != nil {

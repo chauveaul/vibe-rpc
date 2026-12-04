@@ -263,6 +263,16 @@ func ResolveLargeImageKeyForSource(cfg config.Config, source, status, model stri
 	return cfg.Presence.LargeImageKey
 }
 
+// isStandaloneSource reports whether src is an agent outside the
+// Antigravity + Claude Code dual-wielding model.
+func isStandaloneSource(src string) bool {
+	switch src {
+	case "opencode", "codex", "copilot", "jcode":
+		return true
+	}
+	return false
+}
+
 // PickDualSnapshots finds the latest active Antigravity and Claude Code sessions so
 // dual-wielding templates can display both files, projects, tools, and models.
 func PickDualSnapshots(sessions []state.SessionState, live []state.LiveSession, cfg config.Config, nowMs int64) (agy *state.SessionSnapshot, cc *state.SessionSnapshot) {
@@ -279,7 +289,7 @@ func PickDualSnapshots(sessions []state.SessionState, live []state.LiveSession, 
 		if s.LastActivity > 0 && nowMs-s.LastActivity > staleMs {
 			continue
 		}
-		if s.Source == "opencode" || s.Source == "codex" || s.Source == "copilot" {
+		if isStandaloneSource(s.Source) {
 			continue // not part of the Antigravity + Claude Code dual model
 		}
 		if s.Source == "claude" {
@@ -318,6 +328,9 @@ func PickDualSnapshots(sessions []state.SessionState, live []state.LiveSession, 
 // IsDualWorking returns true when both Antigravity and Claude Code are actively on
 // (and at least one is actively working/thinking/compacting, or both are live non-stale).
 func IsDualWorking(st state.SessionState) bool {
+	if isStandaloneSource(st.Source) {
+		return false
+	}
 	if !st.AntigravityActive || !st.ClaudeActive {
 		return false
 	}
@@ -360,7 +373,7 @@ func ComputeActiveSources(sessions []state.SessionState, live []state.LiveSessio
 			if wantClaude {
 				claudeOn = true
 			}
-		} else if s.Source != "opencode" && s.Source != "codex" && s.Source != "copilot" && wantAgy {
+		} else if !isStandaloneSource(s.Source) && wantAgy {
 			agyOn = true
 		}
 	}
@@ -372,7 +385,7 @@ func ComputeActiveSources(sessions []state.SessionState, live []state.LiveSessio
 			if wantClaude {
 				claudeOn = true
 			}
-		} else if wantAgy {
+		} else if !isStandaloneSource(ls.Source) && wantAgy {
 			agyOn = true
 		}
 	}
@@ -396,7 +409,8 @@ func ComputeActiveSources(sessions []state.SessionState, live []state.LiveSessio
 }
 
 // ResolveAppName returns the Discord activity name:
-//   - "Antigravity & Claude" when both agents are active
+//   - config.AgentName(st.Source) for standalone agents (OpenCode, Codex, Copilot, jcode)
+//   - "Antigravity & Claude" when both Antigravity and Claude Code are active
 //   - "Claude Code" when only Claude Code is active
 //   - cfg.AppName (default "Antigravity") when only Antigravity is active (or dynamicAppName is off)
 func ResolveAppName(st state.SessionState, cfg config.Config) string {
@@ -407,7 +421,7 @@ func ResolveAppName(st state.SessionState, cfg config.Config) string {
 	if !cfg.IsDynamicAppName() {
 		return base
 	}
-	if st.Source == "opencode" || st.Source == "codex" || st.Source == "copilot" {
+	if isStandaloneSource(st.Source) {
 		return config.AgentName(st.Source)
 	}
 	agyOn := st.AntigravityActive
@@ -418,7 +432,7 @@ func ResolveAppName(st state.SessionState, cfg config.Config) string {
 				if cfg.ShowOnDiscord("claude") {
 					claudeOn = true
 				}
-			} else if cfg.ShowOnDiscord("antigravity") {
+			} else if !isStandaloneSource(ls.Source) && cfg.ShowOnDiscord("antigravity") {
 				agyOn = true
 			}
 		}

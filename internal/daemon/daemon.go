@@ -486,7 +486,7 @@ func (r *Runner) resolvePresence() (state.SessionState, config.Config, *scanner.
 		if ls.Source == "claude" && agents.Claude != nil && !*agents.Claude {
 			continue
 		}
-		if ls.Source != "claude" && agents.Antigravity != nil && !*agents.Antigravity {
+		if (ls.Source == "" || ls.Source == "antigravity") && agents.Antigravity != nil && !*agents.Antigravity {
 			continue
 		}
 		filteredLive = append(filteredLive, ls)
@@ -511,7 +511,7 @@ func (r *Runner) resolvePresence() (state.SessionState, config.Config, *scanner.
 				st.Model = mdl
 				if st.Source == "claude" && st.ClaudeSession != nil {
 					st.ClaudeSession.Model = mdl
-				} else if st.Source != "claude" && st.AgySession != nil {
+				} else if (st.Source == "" || st.Source == "antigravity") && st.AgySession != nil {
 					st.AgySession.Model = mdl
 				}
 			}
@@ -671,13 +671,14 @@ func (r *Runner) pushNow() {
 	r.mu.Unlock()
 
 	if prev != "" && prev != st.Status {
+		appName := presence.ResolveAppName(st, cfg)
 		proj := notify.SanitizeLabel(format.HumanProject(st.Cwd))
 		if proj == "" {
-			proj = cfg.AppName
+			proj = appName
 		}
 		// With VibeNotch up, prompts show in the notch instead of a banner.
 		if notify.ShouldNotify(cfg.Notify, prev, st.Status) && !(cfg.Notch.Enabled && notch.Running()) {
-			notify.Desktop(cfg.AppName+" · Waiting on you", "Input needed in "+proj)
+			notify.Desktop(appName+" · Waiting on you", "Input needed in "+proj)
 		}
 		if notify.ShouldWebhook(cfg.Webhook, prev, st.Status) {
 			notify.PostWebhook(cfg.Webhook.URL, map[string]any{

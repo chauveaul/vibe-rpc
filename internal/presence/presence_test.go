@@ -35,6 +35,29 @@ func TestResolveAppName(t *testing.T) {
 	if got := ResolveAppName(both, cfgStatic); got != "Custom Name" {
 		t.Fatalf("expected Custom Name when dynamicAppName=false, got %q", got)
 	}
+
+	// Standalone agents always resolve to their own display name when dynamicAppName=true,
+	// even if Antigravity / Claude Code are also active in the background.
+	for _, tc := range []struct {
+		source string
+		want   string
+	}{
+		{"opencode", "OpenCode"},
+		{"codex", "Codex"},
+		{"copilot", "Copilot"},
+		{"jcode", "jcode"},
+	} {
+		st := state.SessionState{
+			Source:            tc.source,
+			Status:            "working",
+			AntigravityActive: true,
+			ClaudeActive:      true,
+			SourcesComputed:   true,
+		}
+		if got := ResolveAppName(st, cfg); got != tc.want {
+			t.Fatalf("ResolveAppName(source=%q) = %q, want %q", tc.source, got, tc.want)
+		}
+	}
 }
 
 func TestComputeActiveSources(t *testing.T) {
@@ -86,6 +109,22 @@ func TestComputeActiveSources(t *testing.T) {
 	if got := ResolveAppName(st, cfg); got != "Antigravity" {
 		t.Fatalf("expected Antigravity after Claude closes, got %q", got)
 	}
+
+	// Standalone agents (including jcode) must not mark Antigravity active.
+	standalone := []state.SessionState{
+		{Source: "jcode", Status: "working", LastActivity: now - 2_000},
+		{Source: "copilot", Status: "working", LastActivity: now - 2_000},
+		{Source: "codex", Status: "working", LastActivity: now - 2_000},
+		{Source: "opencode", Status: "working", LastActivity: now - 2_000},
+	}
+	standaloneLive := []state.LiveSession{
+		{Source: "jcode", Mtime: now - 2_000},
+		{Source: "opencode", Mtime: now - 2_000},
+	}
+	agy, cc = ComputeActiveSources(standalone, standaloneLive, nil, nil, cfg, now)
+	if agy || cc {
+		t.Fatalf("standalone sessions should not activate agy/cc, got agy=%v cc=%v", agy, cc)
+	}
 }
 
 func TestResolveDiscordImageKey(t *testing.T) {
@@ -106,6 +145,12 @@ func TestResolveDiscordImageKey(t *testing.T) {
 	wantDual := config.DefaultGifBaseURL + "/agy-dual.gif?v=" + config.GifAssetVersion
 	if gotDual != wantDual {
 		t.Fatalf("expected Dual Wielding GIF (%q), got %q", wantDual, gotDual)
+	}
+
+	gotJcode := ResolveDiscordImageKey(cfg, "jcode", "working", "claude-opus-5-5")
+	wantJcode := config.DefaultGifBaseURL + "/jcode-working.gif?v=" + config.GifAssetVersion
+	if gotJcode != wantJcode {
+		t.Fatalf("expected jcode GIF (%q), got %q", wantJcode, gotJcode)
 	}
 }
 
@@ -133,6 +178,23 @@ func TestDualWieldingDetection(t *testing.T) {
 	}
 	if !IsDualWorking(st) {
 		t.Fatal("expected IsDualWorking=true when both agents are active & working")
+	}
+
+	// Standalone sessions (e.g. jcode) must not be picked as AgySession or trigger dual mode.
+	jcodeOnly := []state.SessionState{
+		{Source: "jcode", Status: "working", Cwd: "/tmp/portfolio", Model: "claude-opus-5-5", LastActivity: now - 1_000},
+	}
+	if agySnap, ccSnap := PickDualSnapshots(jcodeOnly, nil, cfg, now); agySnap != nil || ccSnap != nil {
+		t.Fatalf("expected nil dual snapshots for jcode-only, got agy=%+v cc=%+v", agySnap, ccSnap)
+	}
+	jcodeSt := state.SessionState{
+		Source:            "jcode",
+		Status:            "working",
+		AntigravityActive: true,
+		ClaudeActive:      true,
+	}
+	if IsDualWorking(jcodeSt) {
+		t.Fatal("expected IsDualWorking=false for standalone jcode session")
 	}
 }
 

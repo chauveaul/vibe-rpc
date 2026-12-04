@@ -286,7 +286,7 @@ func SessionFromState(st state.SessionState, now time.Time) SessionData {
 		}
 	}
 	src := "ANTIGRAVITY"
-	if st.AntigravityActive && st.ClaudeActive || st.Status == "dual" {
+	if st.Status == "dual" || (st.AntigravityActive && st.ClaudeActive && (st.Source == "" || st.Source == "antigravity" || st.Source == "claude")) {
 		src = "ANTIGRAVITY + CLAUDE"
 	} else if st.Source == "claude" {
 		src = "CLAUDE CODE"

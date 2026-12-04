@@ -232,7 +232,7 @@ func BuildNotchFeed() NotchFeed {
 	agyModel := ""
 	if st.AgySession != nil && st.AgySession.Model != "" {
 		agyModel = st.AgySession.Model
-	} else if st.Source != "claude" && st.Model != "" {
+	} else if (st.Source == "" || st.Source == "antigravity") && st.Model != "" {
 		agyModel = st.Model
 	}
 	ccLim := limits.LoadFor(cfg)

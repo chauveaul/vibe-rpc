@@ -495,15 +495,12 @@ func HeatmapSVG(agg *scanner.Aggregate, days int) string {
 }
 
 func SessionCardSVG(st state.SessionState) string {
+	src := config.AgentName(st.Source)
 	proj := format.HumanProject(st.Cwd)
 	if proj == "" {
-		proj = "Antigravity"
+		proj = src
 	}
 	tok := st.Tokens.Input + st.Tokens.Output + st.Tokens.CacheRead + st.Tokens.CacheWrite
-	src := "Antigravity"
-	if st.Source == "claude" {
-		src = "Claude Code"
-	}
 	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="460" height="174" viewBox="0 0 460 174">
   <defs><linearGradient id="scBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%%" stop-color="#1b2236"/><stop offset="100%%" stop-color="#10131e"/></linearGradient></defs>
   <rect width="460" height="174" rx="20" fill="url(#scBg)" stroke="#38496d" stroke-width="1.5"/>

@@ -115,6 +115,7 @@ Start a session in one of your agents and it appears on your Discord profile. Ru
 | `vibe-rpc recap [today\|yesterday\|week\|7d]`              | Print a standup recap (Markdown, or `--json`)                           |
 | `vibe-rpc insights`                                        | Print habits such as peak hour and best day                             |
 | `vibe-rpc statcards [badge\|card\|calendar\|session-card]` | Render a shareable SVG, or a PNG with `--png`                           |
+| `vibe-rpc readme-sync [setup <owner/repo>\|status\|off]`   | Auto-sync rendered activity PNGs to an orphan GitHub README branch      |
 | `vibe-rpc export [--csv]`                                  | Export your stats as JSON or CSV                                        |
 | `vibe-rpc scan [--force]`                                  | Rescan transcripts (incremental by default)                             |
 | `vibe-rpc backfill <dir>`                                  | Import transcripts from an archive directory                            |

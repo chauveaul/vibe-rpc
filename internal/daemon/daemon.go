@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -32,6 +33,7 @@ import (
 	"github.com/chauveaul/vibe-rpc/internal/presence"
 	"github.com/chauveaul/vibe-rpc/internal/privacy"
 	"github.com/chauveaul/vibe-rpc/internal/proc"
+	"github.com/chauveaul/vibe-rpc/internal/readmesync"
 	"github.com/chauveaul/vibe-rpc/internal/scanner"
 	"github.com/chauveaul/vibe-rpc/internal/state"
 )
@@ -100,6 +102,8 @@ type Runner struct {
 	mobileSrv   *http.Server
 	mobilePort  int
 	mobileToken string
+
+	readmeSyncing atomic.Bool
 }
 
 func Run() error {
@@ -155,6 +159,7 @@ func Run() error {
 			r.agg = res.Aggregate
 			r.mu.Unlock()
 			r.triggerPush()
+			r.maybeSyncReadme(res.Aggregate)
 		}
 	}()
 
@@ -229,6 +234,7 @@ func Run() error {
 			r.pushNow()
 			r.ensureNotch()
 			r.ensureMobileServer()
+			r.maybeSyncReadme(nil)
 		case <-scanTicker.C:
 			go func() {
 				res := scanner.Scan(scanner.ScanOptions{})
@@ -237,6 +243,7 @@ func Run() error {
 					r.agg = res.Aggregate
 					r.mu.Unlock()
 					r.triggerPush()
+					r.maybeSyncReadme(res.Aggregate)
 				}
 			}()
 		case <-beatTicker.C:
@@ -268,6 +275,38 @@ func (r *Runner) triggerPush() {
 	case r.wakePushCh <- struct{}{}:
 	default:
 	}
+}
+
+func (r *Runner) maybeSyncReadme(agg *scanner.Aggregate) {
+	r.mu.Lock()
+	cfg := r.cfg.ReadmeSync
+	if agg == nil {
+		agg = r.agg
+	}
+	r.mu.Unlock()
+	if !cfg.Enabled || cfg.ResolveRemote() == "" {
+		return
+	}
+	if !readmesync.ShouldSync(cfg, readmesync.LoadState(""), time.Now()) {
+		return
+	}
+	if !r.readmeSyncing.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer r.readmeSyncing.Store(false)
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		res, err := readmesync.Sync(ctx, agg, cfg, readmesync.Options{})
+		if err != nil {
+			r.log.Log("readme-sync failed (%s@%s): %v", cfg.Remote, cfg.EffectiveBranch(), err)
+			return
+		}
+		if res.Skipped {
+			return
+		}
+		r.log.Log("readme-sync pushed %s (%d B) -> %s@%s", strings.Join(res.Files, ","), res.Bytes, cfg.Remote, res.Branch)
+	}()
 }
 
 func (r *Runner) startWatcher() *fsnotify.Watcher {

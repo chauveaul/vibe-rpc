@@ -214,6 +214,117 @@ func GenerateMobileToken() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
+// DefaultReadmeSyncBranch is the orphan branch used for GitHub README widgets
+// so main branch history and contribution graphs stay clean.
+const (
+	DefaultReadmeSyncBranch      = "vibe-rpc-stats"
+	DefaultReadmeSyncIntervalMin = 60
+	MinReadmeSyncIntervalMin     = 5
+	DefaultReadmeSyncScale       = 2.0
+)
+
+// ReadmeSyncConfig controls automatic GitHub README stats image syncing.
+// When enabled, the daemon periodically renders configured PNG cards and
+// force-pushes them to a single-commit orphan branch.
+type ReadmeSyncConfig struct {
+	Enabled     bool     `json:"enabled"`
+	Remote      string   `json:"remote,omitempty"`
+	Branch      string   `json:"branch,omitempty"`
+	IntervalMin int      `json:"intervalMin,omitempty"`
+	Scale       float64  `json:"scale,omitempty"`
+	Cards       []string `json:"cards,omitempty"`
+}
+
+func (r ReadmeSyncConfig) EffectiveBranch() string {
+	b := strings.TrimSpace(r.Branch)
+	if b == "" {
+		return DefaultReadmeSyncBranch
+	}
+	return b
+}
+
+func (r ReadmeSyncConfig) EffectiveIntervalMin() int {
+	if r.IntervalMin <= 0 {
+		return DefaultReadmeSyncIntervalMin
+	}
+	if r.IntervalMin < MinReadmeSyncIntervalMin {
+		return MinReadmeSyncIntervalMin
+	}
+	return r.IntervalMin
+}
+
+func (r ReadmeSyncConfig) EffectiveScale() float64 {
+	if r.Scale < 1 || r.Scale > 4 || math.IsNaN(r.Scale) {
+		return DefaultReadmeSyncScale
+	}
+	return r.Scale
+}
+
+func (r ReadmeSyncConfig) EffectiveCards() []string {
+	if len(r.Cards) == 0 {
+		return []string{"activity"}
+	}
+	out := make([]string, 0, len(r.Cards))
+	for _, c := range r.Cards {
+		c = strings.ToLower(strings.TrimSpace(c))
+		if c != "" {
+			out = append(out, c)
+		}
+	}
+	if len(out) == 0 {
+		return []string{"activity"}
+	}
+	return out
+}
+
+var githubSlugRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// ResolveRemote expands an "owner/repo" shorthand into an SSH GitHub URL, or
+// returns the trimmed remote URL/path as-is.
+func (r ReadmeSyncConfig) ResolveRemote() string {
+	rem := strings.TrimSpace(r.Remote)
+	if rem == "" {
+		return ""
+	}
+	if githubSlugRe.MatchString(rem) {
+		return "git@github.com:" + rem + ".git"
+	}
+	return rem
+}
+
+// GitHubSlug extracts "owner/repo" when Remote points at GitHub (or uses
+// owner/repo shorthand), returning "" for non-GitHub remotes.
+func (r ReadmeSyncConfig) GitHubSlug() string {
+	rem := strings.TrimSpace(r.Remote)
+	if rem == "" {
+		return ""
+	}
+	if githubSlugRe.MatchString(rem) {
+		return rem
+	}
+	for _, prefix := range []string{"git@github.com:", "https://github.com/", "http://github.com/", "ssh://git@github.com/"} {
+		if strings.HasPrefix(rem, prefix) {
+			slug := strings.TrimPrefix(rem, prefix)
+			slug = strings.TrimSuffix(slug, ".git")
+			slug = strings.TrimSuffix(slug, "/")
+			if githubSlugRe.MatchString(slug) {
+				return slug
+			}
+		}
+	}
+	return ""
+}
+
+// RawURL returns the raw.githubusercontent.com URL for a synced file if Remote
+// points at GitHub, or "" otherwise.
+func (r ReadmeSyncConfig) RawURL(filename string) string {
+	slug := r.GitHubSlug()
+	if slug == "" {
+		return ""
+	}
+	return fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s", slug, r.EffectiveBranch(), filename)
+}
+
 // NotchEdges are the screen edges VibeNotch can dock to on Linux.
 var NotchEdges = []string{"top", "bottom", "left", "right"}
 
@@ -342,6 +453,7 @@ type Config struct {
 	Privacy                 PrivacyConfig        `json:"privacy"`
 	Notch                   NotchConfig          `json:"notch"`
 	Mobile                  MobileConfig         `json:"mobile"`
+	ReadmeSync              ReadmeSyncConfig     `json:"readmeSync,omitempty"`
 	ShowElapsed             *bool                `json:"showElapsed,omitempty"`
 	ShowPartySize           *bool                `json:"showPartySize,omitempty"`
 	ActivityType            int                  `json:"activityType"`
@@ -704,6 +816,18 @@ func Validate(cfg Config) error {
 	}
 	if o := cfg.Notch.Offset; o != nil && (math.IsNaN(*o) || *o < 0 || *o > 1) {
 		return errors.New("VibeNotch position must be between 0 and 1")
+	}
+	if cfg.ReadmeSync.Enabled && strings.TrimSpace(cfg.ReadmeSync.Remote) == "" {
+		return errors.New("README sync needs a remote repository (e.g. owner/repo or git URL)")
+	}
+	if b := strings.TrimSpace(cfg.ReadmeSync.Branch); b != "" && (strings.HasPrefix(b, "-") || strings.ContainsAny(b, " \t\n\r")) {
+		return errors.New("README sync branch name is invalid")
+	}
+	if cfg.ReadmeSync.Scale != 0 && (math.IsNaN(cfg.ReadmeSync.Scale) || cfg.ReadmeSync.Scale < 1 || cfg.ReadmeSync.Scale > 4) {
+		return errors.New("README sync scale must be between 1 and 4")
+	}
+	if cfg.ReadmeSync.IntervalMin < 0 {
+		return errors.New("README sync interval must be 0 or greater")
 	}
 	for i, t := range cfg.Triggers {
 		if strings.TrimSpace(t.Match) == "" {

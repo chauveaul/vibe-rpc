@@ -114,3 +114,45 @@ func TestParseJcodeSessionSkipsDebug(t *testing.T) {
 		t.Fatalf("expected (nil, nil) for debug session, got (%+v, %v)", s, err)
 	}
 }
+
+func TestJcodeNormalizeUsagePromptTokens(t *testing.T) {
+	p := func(v int64) *int64 { return &v }
+	cases := []struct {
+		name string
+		raw  jcodeTokenUsage
+		want int64
+	}{
+		// Anthropic: input is fresh only; prompt = input + cache read + cache write.
+		{"disjoint", jcodeTokenUsage{PromptTokens: p(5500), InputTokens: 1000, CacheReadInputTokens: 4000, CacheCreationInputTokens: 500}, 1000},
+		// Gemini/OpenAI-style: input already counts cache reads, even on a Claude session.
+		{"inclusive", jcodeTokenUsage{PromptTokens: p(18872), InputTokens: 18872, CacheReadInputTokens: 16431}, 2441},
+		// No prompt_tokens: keep the input as-is unless the provider is known to include cache reads.
+		{"legacy", jcodeTokenUsage{InputTokens: 700, CacheReadInputTokens: 300}, 700},
+	}
+	for _, c := range cases {
+		u := jcodeNormalizeUsage(&c.raw, false)
+		if u.InputTokens != c.want || u.CacheReadTokens != c.raw.CacheReadInputTokens {
+			t.Errorf("%s: got %+v, want input %d", c.name, u, c.want)
+		}
+	}
+}
+
+func TestJcodeIsUserPrompt(t *testing.T) {
+	cases := []struct {
+		blocks []jcodeBlock
+		want   bool
+	}{
+		{[]jcodeBlock{{Type: "text", Text: "Fix the build"}}, true},
+		{[]jcodeBlock{{Type: "image"}, {Type: "text", Text: "[image 1]"}}, true},
+		{[]jcodeBlock{{Type: "tool_result"}}, false},
+		{[]jcodeBlock{{Type: "tool_result"}, {Type: "image"}, {Type: "text", Text: "[Attached image associated with the preceding tool result: /tmp/shot.png]"}}, false},
+		{[]jcodeBlock{{Type: "text", Text: "You have 3 incomplete todos. Continue working, or update the todo tool.\nActionable todos:"}}, false},
+		{[]jcodeBlock{{Type: "text", Text: "You have 1 incomplete todo. Continue working, or update the todo tool."}}, false},
+		{[]jcodeBlock{{Type: "text", Text: "  "}}, false},
+	}
+	for i, c := range cases {
+		if got := jcodeIsUserPrompt(c.blocks); got != c.want {
+			t.Errorf("case %d: got %v, want %v", i, got, c.want)
+		}
+	}
+}

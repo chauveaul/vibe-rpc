@@ -1049,7 +1049,7 @@ func ApplyIdle(st state.SessionState, cfg config.Config) state.SessionState {
 		return st
 	}
 	if ageMs > idleMs {
-		if liveAgeMs <= idleMs {
+		if liveAgeMs <= idleMs || state.ToolRunning(st, now) {
 			return st
 		}
 		if len(st.LiveSessions) == 0 && !cfg.IdleWhenOpen && !procAlive {

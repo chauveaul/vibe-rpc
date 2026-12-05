@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -44,10 +45,16 @@ func jcodeJournalPath(snapshotPath string) string {
 	return filepath.Join(filepath.Dir(snapshotPath), stem+".journal.jsonl")
 }
 
+// jcodeParseVersion is part of every jcode cache signature: bump it when
+// ParseJcodeSession's output changes so cached jcode sessions are re-parsed
+// without invalidating every other source's cache.
+// v2: token counts from prompt_tokens; tool results and auto-pokes aren't prompts.
+const jcodeParseVersion = "j2"
+
 // jcodeSessionSig combines the snapshot and optional sibling journal stat into
 // one cache signature so live sessions rescan whenever the journal grows.
 func jcodeSessionSig(fp string, st os.FileInfo) string {
-	sig := fmt.Sprintf("%d:%d", st.ModTime().UnixMilli(), st.Size())
+	sig := fmt.Sprintf("%s:%d:%d", jcodeParseVersion, st.ModTime().UnixMilli(), st.Size())
 	if jst, err := os.Stat(jcodeJournalPath(fp)); err == nil {
 		sig += fmt.Sprintf("+%d:%d", jst.ModTime().UnixMilli(), jst.Size())
 	}
@@ -275,14 +282,7 @@ func ParseJcodeSession(fp string) (*TranscriptSummary, error) {
 			if jcodeIsInternalDisplayRole(m.DisplayRole) {
 				continue
 			}
-			hasUserText := false
-			for _, blk := range m.Content {
-				if blk.Type == "text" && strings.TrimSpace(blk.Text) != "" {
-					hasUserText = true
-					break
-				}
-			}
-			if hasUserText {
+			if jcodeIsUserPrompt(m.Content) {
 				s.UserMessages++
 				if ts > 0 {
 					ensureDay(s.ByDay, DayKey(ts)).UserMessages++
@@ -410,6 +410,31 @@ func ParseJcodeSession(fp string) (*TranscriptSummary, error) {
 	return s, nil
 }
 
+// jcodeIsUserPrompt reports whether a user-role message is a real prompt
+// typed by the user. Tool results (and the image placeholders jcode attaches
+// to them) and the auto-poke jcode sends when todos remain are not.
+func jcodeIsUserPrompt(content []jcodeBlock) bool {
+	hasText := false
+	for _, blk := range content {
+		switch blk.Type {
+		case "tool_result", "tool_reference":
+			return false
+		case "text":
+			t := strings.TrimSpace(blk.Text)
+			if t == "" {
+				continue
+			}
+			if jcodeAutoPokeRe.MatchString(t) || strings.HasPrefix(t, "[Attached image associated with the preceding tool result") {
+				return false
+			}
+			hasText = true
+		}
+	}
+	return hasText
+}
+
+var jcodeAutoPokeRe = regexp.MustCompile(`^You have \d+ incomplete todos?\. Continue working`)
+
 func jcodeIsInternalDisplayRole(role string) bool {
 	switch role {
 	case "system", "background_task", "file_activity":
@@ -420,6 +445,12 @@ func jcodeIsInternalDisplayRole(role string) bool {
 
 // jcodeNormalizeUsage converts jcode's provider-raw StoredTokenUsage into
 // disjoint (fresh input, output, cache read, cache write) counts.
+//
+// prompt_tokens is always the whole prompt, but input_tokens means different
+// things per message: Anthropic reports fresh input only, while other paths
+// (Gemini, OpenAI, some Claude routes) report the whole prompt there too.
+// When prompt_tokens is present, fresh input is prompt − cache read − cache
+// write; otherwise fall back to the provider guess.
 func jcodeNormalizeUsage(raw *jcodeTokenUsage, inputIncludesCacheRead bool) pricing.Usage {
 	if raw == nil {
 		return pricing.Usage{}
@@ -427,7 +458,12 @@ func jcodeNormalizeUsage(raw *jcodeTokenUsage, inputIncludesCacheRead bool) pric
 	in := raw.InputTokens
 	cr := raw.CacheReadInputTokens
 	cw := raw.CacheCreationInputTokens
-	if inputIncludesCacheRead && cr > 0 {
+	if raw.PromptTokens != nil && *raw.PromptTokens > 0 {
+		in = *raw.PromptTokens - cr - cw
+		if in < 0 {
+			in = 0
+		}
+	} else if inputIncludesCacheRead && cr > 0 {
 		if in >= cr {
 			in -= cr
 		} else {

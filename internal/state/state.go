@@ -113,6 +113,18 @@ type SessionSnapshot struct {
 	CurrentFile string `json:"currentFile,omitempty"`
 }
 
+// ToolRunWindowMs is how long a tool still in progress counts as activity.
+// Hooks fire only when a tool starts and ends, so a long build or test run
+// would otherwise look idle after IdleThresholdSec.
+const ToolRunWindowMs = 5 * 60_000
+
+// ToolRunning reports whether s is mid-tool (PreToolUse seen, no PostToolUse
+// yet) and the tool started within ToolRunWindowMs.
+func ToolRunning(s SessionState, nowMs int64) bool {
+	return s.Status == "working" && s.CurrentTool != "" && s.ToolStartedAt > 0 &&
+		nowMs-s.ToolStartedAt <= ToolRunWindowMs
+}
+
 func DefaultState() SessionState {
 	cwd, _ := os.Getwd()
 	return SessionState{

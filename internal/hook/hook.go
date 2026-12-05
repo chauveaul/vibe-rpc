@@ -325,21 +325,37 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			})
 			return
 		}
-		_, _ = state.Reset(sid, func(s *state.SessionState) {
+		_, _ = state.Update(sid, func(s *state.SessionState) {
+			// jcode runs session_start and turn_start as detached observers in
+			// the same millisecond, so the turn can land first. Merge into a
+			// session that is already live instead of wiping its turn.
+			if !sessionJustActive(s, nowMs) {
+				*s = state.DefaultState()
+				s.SessionID = sid
+				s.SessionStart = nowMs
+				s.Status = "idle"
+				s.TranscriptPath = tpath
+			} else if s.SessionStart == 0 || s.SessionStart > nowMs {
+				s.SessionStart = nowMs
+			}
 			s.Source = source
-			s.LastEventAt = nowMs
-			s.SessionStart = nowMs
-			s.LastActivity = nowMs
+			if nowMs > s.LastEventAt {
+				s.LastEventAt = nowMs
+			}
+			if nowMs > s.LastActivity {
+				s.LastActivity = nowMs
+			}
 			if cwd != "" {
 				s.Cwd = cwd
 			}
+			if tpath != "" {
+				s.TranscriptPath = tpath
+			}
 			if model != "" {
 				s.Model = model
-			} else {
+			} else if s.Model == "" || s.Model == "gemini" {
 				s.Model = placeholderModel(source)
 			}
-			s.TranscriptPath = tpath
-			s.Status = "idle"
 		})
 		maybeAutostart()
 
@@ -368,7 +384,10 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 		maybeAutostart()
 
 	case "PostInvocation", "SubagentStop":
-		update(func(s *state.SessionState, _ bool) {
+		update(func(s *state.SessionState, stale bool) {
+			if stale || closedJustNow(s, nowMs) {
+				return
+			}
 			s.LastActivity = nowMs
 			s.AgentClosed = false
 			s.ClaudeClosed = false
@@ -521,7 +540,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 		}
 		fileTok := state.FileToken(file)
 		update(func(s *state.SessionState, stale bool) {
-			if !stale {
+			if !stale && !closedJustNow(s, nowMs) {
 				s.CurrentTool = ""
 				s.ToolStartedAt = 0
 				s.LastActivity = nowMs
@@ -683,7 +702,13 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 		})
 
 	default: // Stop, StopFailure
-		update(func(s *state.SessionState, _ bool) {
+		update(func(s *state.SessionState, stale bool) {
+			// Detached observers (jcode) can arrive out of order: a Stop older
+			// than the latest event belongs to a turn that already moved on
+			// (an auto-poke started the next one, or the session ended).
+			if stale || closedJustNow(s, nowMs) {
+				return
+			}
 			// A turn that was in progress just ended: remember when and how
 			// long it ran, for the notch's "finished" banner. Repeated Stops
 			// on an idle session don't count again.
@@ -720,6 +745,21 @@ func placeholderModel(source string) string {
 		return source
 	}
 	return "gemini"
+}
+
+// sessionJustActive reports whether a session's state was touched moments
+// ago and is still open: a SessionStart racing a turn should merge, not reset.
+func sessionJustActive(s *state.SessionState, nowMs int64) bool {
+	if s.AgentClosed || s.ClaudeClosed || s.LastEventAt == 0 {
+		return false
+	}
+	return s.LastEventAt > nowMs || nowMs-s.LastEventAt < 10_000
+}
+
+// closedJustNow reports whether SessionEnd closed this session moments ago,
+// so a straggling observer event must not reopen it as an idle zombie.
+func closedJustNow(s *state.SessionState, nowMs int64) bool {
+	return (s.AgentClosed || s.ClaudeClosed) && nowMs-s.LastActivity < 10_000
 }
 
 // busyStatus reports whether a session was mid-turn.

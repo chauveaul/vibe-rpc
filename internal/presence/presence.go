@@ -73,7 +73,7 @@ func PickActiveSession(sessions []state.SessionState, displayedID string, now, i
 		return PickedSession{}
 	}
 	isLive := func(s state.SessionState) bool {
-		return !s.AgentClosed && !s.ClaudeClosed && now-s.LastActivity <= idleMs
+		return !s.AgentClosed && !s.ClaudeClosed && (now-s.LastActivity <= idleMs || state.ToolRunning(s, now))
 	}
 	liveCount := 0
 	for _, s := range list {

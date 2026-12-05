@@ -545,3 +545,44 @@ func TestPermissionConfirmationAlerts(t *testing.T) {
 		t.Fatalf("copilot confirmation state = %+v", st)
 	}
 }
+
+// jcode runs its observers detached, so events can be processed out of order.
+func TestJcodeOutOfOrderObservers(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("VIBE_RPC_STATE_DIR", tmp)
+	t.Setenv("VIBE_RPC_DATA_DIR", filepath.Join(tmp, "data"))
+	t.Setenv("VIBE_RPC_NO_AUTOSTART", "1")
+
+	const sid = "session_dromedary_1"
+	in := Payload{SessionIDSnake: sid, Cwd: "/w/app", ModelName: "claude-opus-5-5"}
+	t0 := int64(1_796_462_887_471)
+
+	// turn_start lands before session_start (same millisecond): keep the turn.
+	ProcessEvent("UserPromptSubmit", in, t0, "jcode")
+	ProcessEvent("SessionStart", in, t0, "jcode")
+	s := state.Read(sid)
+	if s.Status != "thinking" || s.Messages != 1 || s.SessionStart != t0 || s.Model != "claude-opus-5-5" {
+		t.Fatalf("SessionStart wiped the racing turn: %+v", s)
+	}
+
+	// A late Stop from before the next (auto-poke) turn must not idle it.
+	ProcessEvent("UserPromptSubmit", in, t0+5_000, "jcode")
+	ProcessEvent("Stop", in, t0+4_999, "jcode")
+	if s = state.Read(sid); s.Status != "thinking" || s.LastStop != 0 {
+		t.Fatalf("stale Stop idled a newer turn: %+v", s)
+	}
+
+	// SessionEnd then a straggling Stop/PostToolUse: stay closed, no zombie.
+	ProcessEvent("SessionEnd", in, t0+9_000, "jcode")
+	ProcessEvent("Stop", in, t0+9_001, "jcode")
+	ProcessEvent("PostToolUse", Payload{SessionIDSnake: sid, ToolNameSnake: "bash"}, t0+9_002, "jcode")
+	if s = state.Read(sid); !s.AgentClosed || s.Status != "stale" {
+		t.Fatalf("straggler reopened a closed session: %+v", s)
+	}
+
+	// A real new session start later still resets cleanly.
+	ProcessEvent("SessionStart", in, t0+60_000, "jcode")
+	if s = state.Read(sid); s.AgentClosed || s.Status != "idle" || s.Messages != 0 || s.SessionStart != t0+60_000 {
+		t.Fatalf("resume after close did not reset: %+v", s)
+	}
+}

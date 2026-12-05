@@ -315,7 +315,7 @@ func listRunning(cfg config.Config, discordID string) []runningView {
 			continue
 		}
 		status := s.Status
-		if status == "" || status == "stale" || now-s.LastActivity > idleMs {
+		if status == "" || status == "stale" || (now-s.LastActivity > idleMs && !state.ToolRunning(s, now)) {
 			status = "idle"
 		}
 		v := runningView{

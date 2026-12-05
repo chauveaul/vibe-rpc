@@ -60,10 +60,14 @@ func TestBuildDashboardQuotasAndGoals(t *testing.T) {
 
 func TestDashboardRendersQuotasAndAPIQuotas(t *testing.T) {
 	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
 	t.Setenv("VIBE_RPC_CONFIG", filepath.Join(tmp, "config.json"))
 	t.Setenv("VIBE_RPC_STATE_DIR", filepath.Join(tmp, "state"))
 	t.Setenv("VIBE_RPC_DATA_DIR", filepath.Join(tmp, "data"))
 	t.Setenv("CLAUDE_RPC_STATE_DIR", filepath.Join(tmp, "none"))
+	t.Setenv("VIBE_RPC_CLAUDE_CONFIG", filepath.Join(tmp, ".claude.json"))
+	t.Setenv("JCODE_HOME", filepath.Join(tmp, ".jcode"))
+	t.Setenv("VIBE_RPC_JCODE_AGY_CACHE", filepath.Join(tmp, "antigravity_models_cache.json"))
 
 	now := time.Now()
 	_, _ = limits.SaveFromStatusLine([]byte(`{"product":"antigravity","plan_tier":"Google AI Pro","quota":{"gemini-5h":{"remaining_fraction":0.85,"reset_in_seconds":3600},"gemini-weekly":{"remaining_fraction":0.7,"reset_in_seconds":86400}}}`), now)

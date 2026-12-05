@@ -406,10 +406,108 @@ func TestLimitsRespectTrackedAgents(t *testing.T) {
 		t.Fatalf("expected nil Antigravity limits when agent disabled, got %+v", got)
 	}
 
-	// Enabling only jcode reads jcode's cache without touching ~/.claude.json.
+	// Enabling only jcode reads jcode's caches without touching ~/.claude.json or agy-limits.json.
 	cfg.Sources.Jcode = config.BoolPtr(true)
 	got := LoadFor(cfg)
 	if got == nil || got.FiveHour == nil || math.Abs(got.FiveHour.UsedPct-77) > 0.01 {
 		t.Fatalf("expected 77%% from jcode only, got %+v", got)
+	}
+	if gotAgy := LoadAntigravityFor(cfg); gotAgy != nil {
+		t.Fatalf("expected nil Antigravity limits without jcode agy cache, got %+v", gotAgy)
+	}
+	_ = os.WriteFile(filepath.Join(jcodeHome, "antigravity_models_cache.json"), []byte(`{
+		"models": [
+			{"id": "gemini-4-neon-high", "reset_time": "`+reset5h.Format(time.RFC3339)+`", "model_provider": "MODEL_PROVIDER_GOOGLE", "recommended": true, "remaining_fraction_milli": 640}
+		],
+		"fetched_at_rfc3339": "`+now.Format(time.RFC3339)+`",
+		"default_model_id": "gemini-4-neon-high"
+	}`), 0o600)
+	gotAgy := LoadAntigravityFor(cfg)
+	if gotAgy == nil || gotAgy.GeminiFiveHour == nil || math.Abs(gotAgy.GeminiFiveHour.UsedPct-36) > 0.01 {
+		t.Fatalf("expected 36%% from jcode agy cache only, got %+v", gotAgy)
+	}
+}
+
+func TestLoadAntigravityMergesJcodeModelsCache(t *testing.T) {
+	t.Setenv("VIBE_RPC_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	t.Setenv("VIBE_RPC_DATA_DIR", t.TempDir())
+	t.Setenv("VIBE_RPC_CLAUDE_CONFIG", filepath.Join(t.TempDir(), "none.json"))
+	jcodeHome := t.TempDir()
+	t.Setenv("JCODE_HOME", jcodeHome)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	reset5h := now.Add(2 * time.Hour)
+	reset7d := now.Add(72 * time.Hour)
+	synth3pReset := now.Add(5 * time.Hour)
+
+	// Earlier Antigravity CLI statusline reading: 47.2% 5h, 67.7% 7d, 0% 3P.
+	agyPayload := []byte(`{
+		"product": "antigravity",
+		"plan_tier": "Google AI Pro",
+		"model": {"id": "gemini-4-neon-high"},
+		"quota": {
+			"gemini-5h": {"remaining_fraction": 0.528, "reset_time": "` + reset5h.Format(time.RFC3339) + `"},
+			"gemini-weekly": {"remaining_fraction": 0.323, "reset_time": "` + reset7d.Format(time.RFC3339) + `"},
+			"3p-5h": {"remaining_fraction": 1.0},
+			"3p-weekly": {"remaining_fraction": 1.0}
+		}
+	}`)
+	if ok, err := SaveFromStatusLine(agyPayload, now.Add(-20*time.Minute)); !ok || err != nil {
+		t.Fatalf("save agy = %v, %v", ok, err)
+	}
+
+	// Stale jcode cache (44.9% used) must NOT regress the fresher 47.2% reading,
+	// and tab_* autocomplete models (rem=1000, no reset_time) must be ignored.
+	cachePath := filepath.Join(jcodeHome, "antigravity_models_cache.json")
+	staleCache := `{
+		"models": [
+			{"id": "gemini-4-neon-high", "reset_time": "` + reset5h.Format(time.RFC3339) + `", "model_provider": "MODEL_PROVIDER_GOOGLE", "recommended": true, "remaining_fraction_milli": 551},
+			{"id": "claude-opus-5-5-high", "reset_time": "` + synth3pReset.Format(time.RFC3339) + `", "model_provider": "MODEL_PROVIDER_ANTHROPIC", "recommended": true, "remaining_fraction_milli": 1000},
+			{"id": "tab_flash_lite_preview", "model_provider": "MODEL_PROVIDER_GOOGLE", "recommended": false, "remaining_fraction_milli": 1000}
+		],
+		"fetched_at_rfc3339": "` + now.Add(-30*time.Minute).Format(time.RFC3339) + `",
+		"default_model_id": "gemini-4-neon-high"
+	}`
+	if err := os.WriteFile(cachePath, []byte(staleCache), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := LoadAntigravity()
+	if got == nil || got.GeminiFiveHour == nil || got.GeminiSevenDay == nil {
+		t.Fatalf("loaded = %+v", got)
+	}
+	if math.Abs(got.GeminiFiveHour.UsedPct-47.2) > 0.05 {
+		t.Fatalf("stale jcode cache regressed 5h: got %.2f%%, want 47.2%%", got.GeminiFiveHour.UsedPct)
+	}
+	if got.ThirdPartyFiveHour == nil || got.ThirdPartyFiveHour.UsedPct != 0 || got.ThirdPartyFiveHour.ResetsAt != 0 {
+		t.Fatalf("0%% 3P pool should normalize synthetic reset_time to 0, got %+v", got.ThirdPartyFiveHour)
+	}
+
+	// Fresher jcode cache advances Gemini 5h to 68.0% and 3P 5h to 21.5% while
+	// preserving agy-limits.json's 7d weekly window and PlanTier.
+	reset3p := now.Add(3 * time.Hour)
+	freshCache := `{
+		"models": [
+			{"id": "gemini-4-neon-high", "reset_time": "` + reset5h.Format(time.RFC3339) + `", "model_provider": "MODEL_PROVIDER_GOOGLE", "recommended": true, "remaining_fraction_milli": 320},
+			{"id": "claude-opus-5-5-high", "reset_time": "` + reset3p.Format(time.RFC3339) + `", "model_provider": "MODEL_PROVIDER_ANTHROPIC", "recommended": true, "remaining_fraction_milli": 785},
+			{"id": "tab_flash_lite_preview", "model_provider": "MODEL_PROVIDER_GOOGLE", "recommended": false, "remaining_fraction_milli": 1000}
+		],
+		"fetched_at_rfc3339": "` + now.Format(time.RFC3339) + `",
+		"default_model_id": "gemini-4-neon-high"
+	}`
+	if err := os.WriteFile(cachePath, []byte(freshCache), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got = LoadAntigravity()
+	if math.Abs(got.GeminiFiveHour.UsedPct-68.0) > 0.05 || got.GeminiFiveHour.ResetsAt != reset5h.Unix() {
+		t.Fatalf("expected updated Gemini 5h 68.0%%, got %+v", got.GeminiFiveHour)
+	}
+	if math.Abs(got.GeminiSevenDay.UsedPct-67.7) > 0.05 {
+		t.Fatalf("expected preserved Gemini 7d 67.7%%, got %+v", got.GeminiSevenDay)
+	}
+	if got.PlanTier != "Google AI Pro" {
+		t.Fatalf("expected preserved PlanTier, got %q", got.PlanTier)
+	}
+	if got.ThirdPartyFiveHour == nil || math.Abs(got.ThirdPartyFiveHour.UsedPct-21.5) > 0.05 || got.ThirdPartyFiveHour.ResetsAt != reset3p.Unix() {
+		t.Fatalf("expected updated 3P 5h 21.5%%, got %+v", got.ThirdPartyFiveHour)
 	}
 }

@@ -343,6 +343,8 @@ func (m model) viewNow() string {
 			agyModel = m.st.AgySession.Model
 		} else if m.st.Source == "" || m.st.Source == "antigravity" {
 			agyModel = m.st.Model
+		} else if m.st.Source == "jcode" && strings.Contains(strings.ToLower(m.st.Model), "gemini") {
+			agyModel = m.st.Model
 		}
 		if pool, s, w := m.agyLimits.PickPool(agyModel); s != nil || w != nil {
 			hasAnyQuota = true

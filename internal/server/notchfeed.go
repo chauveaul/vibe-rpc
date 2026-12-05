@@ -234,6 +234,8 @@ func BuildNotchFeed() NotchFeed {
 		agyModel = st.AgySession.Model
 	} else if (st.Source == "" || st.Source == "antigravity") && st.Model != "" {
 		agyModel = st.Model
+	} else if st.Source == "jcode" && strings.Contains(strings.ToLower(st.Model), "gemini") {
+		agyModel = st.Model
 	}
 	ccLim := limits.LoadFor(cfg)
 	agyLim := limits.LoadAntigravityFor(cfg)
@@ -368,7 +370,7 @@ func listLimitResets(cfg config.Config, ccLim *limits.Claude, agyLim *limits.Ant
 		add("claude", "", "5h", ccLim.FiveHour)
 		add("claude", "", "7d", ccLim.SevenDay)
 	}
-	if cfg.Sources.WantAntigravity() && agyLim != nil {
+	if (cfg.Sources.WantAntigravity() || jcodeTracked) && agyLim != nil {
 		add("antigravity", "gemini", "5h", agyLim.GeminiFiveHour)
 		add("antigravity", "gemini", "7d", agyLim.GeminiSevenDay)
 		add("antigravity", "3p", "5h", agyLim.ThirdPartyFiveHour)

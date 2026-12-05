@@ -294,11 +294,16 @@ func TestListLimitResets(t *testing.T) {
 		t.Fatalf("expected only antigravity resets, got %+v", onlyAgy)
 	}
 
-	// Explicitly tracking jcode still reports Claude subscription limit resets.
+	// Explicitly tracking jcode still reports Claude and Antigravity subscription limit resets.
 	cfg.Sources.Jcode = config.BoolPtr(true)
 	withJcode := listLimitResets(cfg, ccLim, agyLim, now)
 	if len(withJcode) != 3 {
 		t.Fatalf("expected claude resets when jcode is tracked, got %+v", withJcode)
+	}
+	cfg.Sources.Antigravity = config.BoolPtr(false)
+	jcodeOnly := listLimitResets(cfg, ccLim, agyLim, now)
+	if len(jcodeOnly) != 3 {
+		t.Fatalf("expected claude + antigravity resets when only jcode is tracked, got %+v", jcodeOnly)
 	}
 
 	// Config default and opt-out.

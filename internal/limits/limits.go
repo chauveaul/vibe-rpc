@@ -278,6 +278,21 @@ func cloneClaude(c *Claude) *Claude {
 	}
 }
 
+func cloneAntigravity(a *Antigravity) *Antigravity {
+	if a == nil {
+		return nil
+	}
+	return &Antigravity{
+		GeminiFiveHour:     cloneWindow(a.GeminiFiveHour),
+		GeminiSevenDay:     cloneWindow(a.GeminiSevenDay),
+		ThirdPartyFiveHour: cloneWindow(a.ThirdPartyFiveHour),
+		ThirdPartySevenDay: cloneWindow(a.ThirdPartySevenDay),
+		PlanTier:           a.PlanTier,
+		ActivePool:         a.ActivePool,
+		UpdatedAt:          a.UpdatedAt,
+	}
+}
+
 func recordRollover(prev, next *Window) *Window {
 	out := cloneWindow(next)
 	if out == nil {
@@ -392,8 +407,17 @@ func pickWindow(a, b *Window, aAt, bAt int64, now time.Time) (*Window, bool) {
 		}
 		return preservePrevReset(a, b), false
 	}
-	if a.ResetsAt > 0 && b.ResetsAt == 0 && b.UsedPct == 0 && a.UsedPct > 0 && now.Unix() >= a.ResetsAt-sameWindowSlackSec {
-		return recordRollover(a, b), true
+	if a.ResetsAt > 0 && b.ResetsAt == 0 && b.UsedPct == 0 && a.UsedPct > 0 {
+		if now.Unix() >= a.ResetsAt-sameWindowSlackSec {
+			return recordRollover(a, b), true
+		}
+		return preservePrevReset(a, b), false
+	}
+	if b.ResetsAt > 0 && a.ResetsAt == 0 && a.UsedPct == 0 && b.UsedPct > 0 {
+		if now.Unix() >= b.ResetsAt-sameWindowSlackSec {
+			return recordRollover(b, a), false
+		}
+		return preservePrevReset(b, a), true
 	}
 	if bAt >= aAt {
 		return preservePrevReset(b, a), true
@@ -686,8 +710,8 @@ func parseJcodeAnthropicUsageFile(path string, fallbackMs int64) *Claude {
 	return best
 }
 
-// LoadAntigravity returns the last saved Antigravity CLI limits when
-// Antigravity is tracked, or nil otherwise.
+// LoadAntigravity returns the freshest Antigravity limits for tracked agents,
+// or nil if neither Antigravity nor jcode is tracked or no limits were recorded.
 func LoadAntigravity() *Antigravity {
 	return LoadAntigravityFor(config.Load())
 }
@@ -704,10 +728,220 @@ func loadSavedAntigravity() *Antigravity {
 	return &a
 }
 
-// LoadAntigravityFor returns the last saved Antigravity CLI limits allowed by cfg.Sources.
-func LoadAntigravityFor(cfg config.Config) *Antigravity {
-	if !cfg.Sources.WantAntigravity() {
+// mergeAntigravityReadings merges two Antigravity quota snapshots (e.g.
+// agy-limits.json from Antigravity CLI and jcode's antigravity_models_cache.json),
+// preferring newer reset windows and higher monotonic usage within the same window.
+func mergeAntigravityReadings(a, b *Antigravity, now time.Time) *Antigravity {
+	if b == nil {
+		return cloneAntigravity(a)
+	}
+	if a == nil {
+		return cloneAntigravity(b)
+	}
+	g5, g5B := pickWindow(a.GeminiFiveHour, b.GeminiFiveHour, a.UpdatedAt, b.UpdatedAt, now)
+	g7, g7B := pickWindow(a.GeminiSevenDay, b.GeminiSevenDay, a.UpdatedAt, b.UpdatedAt, now)
+	p5, p5B := pickWindow(a.ThirdPartyFiveHour, b.ThirdPartyFiveHour, a.UpdatedAt, b.UpdatedAt, now)
+	p7, p7B := pickWindow(a.ThirdPartySevenDay, b.ThirdPartySevenDay, a.UpdatedAt, b.UpdatedAt, now)
+
+	updatedAt := a.UpdatedAt
+	if (g5B || g7B || p5B || p7B) && b.UpdatedAt > updatedAt {
+		updatedAt = b.UpdatedAt
+	}
+	planTier := a.PlanTier
+	if b.PlanTier != "" && (planTier == "" || b.UpdatedAt >= a.UpdatedAt) {
+		planTier = b.PlanTier
+	}
+	activePool := a.ActivePool
+	if b.ActivePool != "" && (activePool == "" || b.UpdatedAt > a.UpdatedAt) {
+		activePool = b.ActivePool
+	}
+	return &Antigravity{
+		GeminiFiveHour:     g5,
+		GeminiSevenDay:     g7,
+		ThirdPartyFiveHour: p5,
+		ThirdPartySevenDay: p7,
+		PlanTier:           planTier,
+		ActivePool:         activePool,
+		UpdatedAt:          updatedAt,
+	}
+}
+
+type jcodeAgyModelsCache struct {
+	Models         []jcodeAgyModel `json:"models"`
+	FetchedAt      string          `json:"fetched_at_rfc3339"`
+	DefaultModelID string          `json:"default_model_id"`
+}
+
+type jcodeAgyModel struct {
+	ID                     string `json:"id"`
+	ResetTime              string `json:"reset_time"`
+	ModelProvider          string `json:"model_provider"`
+	Recommended            bool   `json:"recommended"`
+	RemainingFractionMilli *int   `json:"remaining_fraction_milli"`
+}
+
+func jcodeAgyModelPool(id, provider string) string {
+	switch strings.ToUpper(strings.TrimSpace(provider)) {
+	case "MODEL_PROVIDER_GOOGLE":
+		return "gemini"
+	case "MODEL_PROVIDER_ANTHROPIC", "MODEL_PROVIDER_OPENAI":
+		return "3p"
+	}
+	return PoolForModel(id)
+}
+
+func parseRFC3339Ms(s string) int64 {
+	if s == "" {
+		return 0
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t.UnixMilli()
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.UnixMilli()
+	}
+	return 0
+}
+
+var jcodeAgyCache struct {
+	mu      sync.Mutex
+	path    string
+	modNano int64
+	size    int64
+	limits  *Antigravity
+}
+
+// loadJcodeAntigravityCache reads jcode's persisted Antigravity model catalog
+// cache (antigravity_models_cache.json), which carries per-model 5-hour quota
+// readings from /v1internal:fetchAvailableModels.
+func loadJcodeAntigravityCache() *Antigravity {
+	p := paths.JcodeAntigravityModelsCachePath()
+	fi, err := os.Stat(p)
+	if err != nil {
 		return nil
 	}
-	return loadSavedAntigravity()
+	modNano := fi.ModTime().UnixNano()
+	size := fi.Size()
+
+	jcodeAgyCache.mu.Lock()
+	var prevCached *Antigravity
+	if jcodeAgyCache.path == p {
+		if jcodeAgyCache.modNano == modNano && jcodeAgyCache.size == size {
+			cached := cloneAntigravity(jcodeAgyCache.limits)
+			jcodeAgyCache.mu.Unlock()
+			return cached
+		}
+		prevCached = cloneAntigravity(jcodeAgyCache.limits)
+	}
+	jcodeAgyCache.mu.Unlock()
+
+	parsed := parseJcodeAntigravityModelsFile(p, fi.ModTime().UnixMilli())
+	if prevCached != nil && parsed != nil {
+		parsed = mergeAntigravityReadings(prevCached, parsed, time.Now())
+	}
+
+	jcodeAgyCache.mu.Lock()
+	jcodeAgyCache.path = p
+	jcodeAgyCache.modNano = modNano
+	jcodeAgyCache.size = size
+	jcodeAgyCache.limits = cloneAntigravity(parsed)
+	jcodeAgyCache.mu.Unlock()
+
+	return parsed
+}
+
+func parseJcodeAntigravityModelsFile(path string, fallbackMs int64) *Antigravity {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var cache jcodeAgyModelsCache
+	if json.Unmarshal(b, &cache) != nil || len(cache.Models) == 0 {
+		return nil
+	}
+
+	pickPoolWindow := func(wantPool string) *Window {
+		hasRec := false
+		for _, m := range cache.Models {
+			if m.RemainingFractionMilli == nil || strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.ID)), "tab_") {
+				continue
+			}
+			if jcodeAgyModelPool(m.ID, m.ModelProvider) == wantPool && m.Recommended {
+				hasRec = true
+				break
+			}
+		}
+		var best *Window
+		for _, m := range cache.Models {
+			if m.RemainingFractionMilli == nil || strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.ID)), "tab_") {
+				continue
+			}
+			if jcodeAgyModelPool(m.ID, m.ModelProvider) != wantPool {
+				continue
+			}
+			if hasRec && !m.Recommended {
+				continue
+			}
+			milli := *m.RemainingFractionMilli
+			if milli < 0 {
+				milli = 0
+			} else if milli > 1000 {
+				milli = 1000
+			}
+			usedPct := float64(1000-milli) / 10.0
+			resetsAt := parseResetTime(m.ResetTime)
+			if usedPct == 0 {
+				// Google's fetchAvailableModels returns a synthetic now+5h
+				// reset_time for untouched pools; match agy CLI's 0-reset form.
+				resetsAt = 0
+			}
+			cand := &Window{UsedPct: usedPct, ResetsAt: resetsAt}
+			if best == nil ||
+				cand.UsedPct > best.UsedPct ||
+				(cand.UsedPct == best.UsedPct && cand.ResetsAt > 0 && (best.ResetsAt == 0 || cand.ResetsAt < best.ResetsAt)) {
+				best = cand
+			}
+		}
+		return best
+	}
+
+	g5 := pickPoolWindow("gemini")
+	p5 := pickPoolWindow("3p")
+	if g5 == nil && p5 == nil {
+		return nil
+	}
+	updatedAt := parseRFC3339Ms(cache.FetchedAt)
+	if updatedAt <= 0 {
+		updatedAt = fallbackMs
+	}
+	activePool := ""
+	if strings.TrimSpace(cache.DefaultModelID) != "" {
+		activePool = PoolForModel(cache.DefaultModelID)
+	}
+	return &Antigravity{
+		GeminiFiveHour:     g5,
+		ThirdPartyFiveHour: p5,
+		ActivePool:         activePool,
+		UpdatedAt:          updatedAt,
+	}
+}
+
+// LoadAntigravityFor returns the freshest Antigravity limits allowed by
+// cfg.Sources, merging Antigravity CLI's saved statusline quotas with jcode's
+// Antigravity model catalog cache when jcode is tracked.
+func LoadAntigravityFor(cfg config.Config) *Antigravity {
+	wantAgy := cfg.Sources.WantAntigravity()
+	wantJcode := cfg.Sources.WantJcode()
+	if !wantAgy && !wantJcode {
+		return nil
+	}
+	now := time.Now()
+	var merged *Antigravity
+	if wantAgy {
+		merged = loadSavedAntigravity()
+	}
+	if wantJcode {
+		merged = mergeAntigravityReadings(merged, loadJcodeAntigravityCache(), now)
+	}
+	return merged
 }

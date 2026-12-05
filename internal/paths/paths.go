@@ -157,6 +157,19 @@ func JcodeAnthropicUsageCachePath() string {
 	return filepath.Join(JcodeHome(), "anthropic_usage_cache.json")
 }
 
+// JcodeAntigravityModelsCachePath is jcode's persisted Antigravity model
+// catalog cache, which records per-model 5-hour quota readings from
+// /v1internal:fetchAvailableModels.
+func JcodeAntigravityModelsCachePath() string {
+	if p := os.Getenv("VIBE_RPC_JCODE_AGY_CACHE"); p != "" {
+		return p
+	}
+	if d := os.Getenv("JCODE_HOME"); d != "" {
+		return filepath.Join(d, "antigravity_models_cache.json")
+	}
+	return filepath.Join(userConfigDirFor("jcode"), "antigravity_models_cache.json")
+}
+
 func CanonicalExeName() string {
 	if runtime.GOOS == "windows" {
 		return "vibe-rpc.exe"

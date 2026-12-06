@@ -9,25 +9,36 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import dev.viberpc.android.model.MobileHeatmapView
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Renders the monochrome Last-12-Months activity heatmap and legend to crisp
- * high-DPI Bitmaps for the Android Home Screen Widget, matching dashboard.css:
+ * Renders the monochrome activity heatmap and legend to crisp high-DPI Bitmaps
+ * for the Android Home Screen Widget, matching dashboard.css:
  *   l0: rgba(255,255,255,0.06)
  *   l1: rgba(255,255,255,0.20)
  *   l2: rgba(255,255,255,0.42)
  *   l3: rgba(255,255,255,0.68)
  *   l4: #F5F5F7 (+ subtle white glow)
+ *
+ * Cells automatically size to fill the widget's full height and edge-to-edge
+ * width so squares stay large and readable on phone home screens (showing the
+ * most recent weeks that fit cleanly, up to all 53 weeks on wide layouts).
  */
 object HeatmapRenderer {
     private val levelColors = intArrayOf(
-        Color.argb(18, 255, 255, 255),  // 0: empty
-        Color.argb(54, 255, 255, 255),  // 1: l1
-        Color.argb(110, 255, 255, 255), // 2: l2
-        Color.argb(176, 255, 255, 255), // 3: l3
+        Color.argb(20, 255, 255, 255),  // 0: empty
+        Color.argb(56, 255, 255, 255),  // 1: l1
+        Color.argb(114, 255, 255, 255), // 2: l2
+        Color.argb(180, 255, 255, 255), // 3: l3
         Color.rgb(245, 245, 247),       // 4: l4 (#F5F5F7)
+    )
+
+    data class RenderedHeatmap(
+        val bitmap: Bitmap,
+        val visibleWeeks: Int,
+        val totalWeeks: Int,
     )
 
     fun renderGrid(
@@ -35,42 +46,42 @@ object HeatmapRenderer {
         heatmap: MobileHeatmapView?,
         widthDp: Int,
         heightDp: Int,
-    ): Bitmap {
-        val density = context.resources.displayMetrics.density.coerceIn(1.5f, 3.0f)
-        val wPx = (widthDp.coerceIn(220, 560) * density).toInt()
-        val hPx = (heightDp.coerceIn(66, 220) * density).toInt()
+    ): RenderedHeatmap {
+        val density = context.resources.displayMetrics.density.coerceIn(2.0f, 3.0f)
+        val wPx = (widthDp.coerceIn(240, 640) * density).toInt()
+        val hPx = (heightDp.coerceIn(72, 260) * density).toInt()
 
         val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
 
-        val totalWeeks = heatmap?.weeks?.size ?: 53
         val weeks = if (heatmap != null && heatmap.weeks.isNotEmpty()) {
             heatmap.weeks
         } else {
             List(53) { List(7) { 0 } }
         }
+        val totalWeeks = weeks.size
 
         val leftLabelW = 24f * density
-        val topLabelH = 14f * density
-        val padRight = 3f * density
+        val topLabelH = 16f * density
+        val padRight = 2f * density
         val padBottom = 2f * density
 
-        val availW = (wPx - leftLabelW - padRight).coerceAtLeast(100f)
-        val availH = (hPx - topLabelH - padBottom).coerceAtLeast(42f)
+        val availW = (wPx - leftLabelW - padRight).coerceAtLeast(120f)
+        val availH = (hPx - topLabelH - padBottom).coerceAtLeast(48f)
 
-        // Fit all 53 weeks cleanly when width allows; if the widget is narrow,
-        // keep cells crisp (>= 4.5dp) and show the most recent trailing weeks.
-        val minPitch = 4.6f * density
-        val maxVisibleCols = max(16, (availW / minPitch).toInt())
-        val visibleCount = min(totalWeeks, maxVisibleCols)
+        // Fill vertical space with crisp, chunky squares (9dp–15dp pitch) and
+        // show as many trailing weeks as fit edge-to-edge across availW.
+        val heightPitch = (availH / 7f).coerceIn(8.5f * density, 15.5f * density)
+        val colsByHeight = max(12, floor(availW / heightPitch).toInt())
+        val visibleCount = min(totalWeeks, colsByHeight)
         val startCol = totalWeeks - visibleCount
 
-        val pitchX = availW / visibleCount
-        val pitchY = availH / 7f
-        val pitch = min(pitchX, pitchY)
-        val gap = (pitch * 0.22f).coerceIn(1.2f * density, 3.2f * density)
-        val cellSize = (pitch - gap).coerceAtLeast(2.5f * density)
-        val radius = (cellSize * 0.25f).coerceIn(1.5f * density, 3.5f * density)
+        // Recompute exact pitch so the visible columns span 100% of availW
+        // without exceeding availH.
+        val pitch = min(availW / visibleCount, availH / 7f)
+        val gap = (pitch * 0.20f).coerceIn(1.8f * density, 3.4f * density)
+        val cellSize = (pitch - gap).coerceAtLeast(4f * density)
+        val radius = (cellSize * 0.26f).coerceIn(2f * density, 4f * density)
 
         val gridW = visibleCount * pitch - gap
         val gridH = 7f * pitch - gap
@@ -79,8 +90,8 @@ object HeatmapRenderer {
 
         // Month labels across top
         val monthPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(140, 144, 153) // #8C9099
-            textSize = (8.5f * density).coerceAtMost(topLabelH * 0.78f)
+            color = Color.rgb(156, 160, 170)
+            textSize = (10f * density).coerceAtMost(topLabelH * 0.78f)
             typeface = Typeface.MONOSPACE
         }
         var lastLabelEndX = -100f
@@ -89,16 +100,16 @@ object HeatmapRenderer {
             val relCol = m.col - startCol
             val x = originX + relCol * pitch
             val textW = monthPaint.measureText(m.name)
-            if (x > lastLabelEndX + 4f * density && x + textW <= wPx) {
-                canvas.drawText(m.name, x, originY - 4f * density, monthPaint)
+            if (x > lastLabelEndX + 5f * density && x + textW <= wPx) {
+                canvas.drawText(m.name, x, originY - 5f * density, monthPaint)
                 lastLabelEndX = x + textW
             }
         }
 
         // Weekday labels on left (Mon=1, Wed=3, Fri=5)
         val dayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(104, 108, 118)
-            textSize = (8f * density).coerceAtMost(cellSize * 1.15f)
+            color = Color.rgb(120, 124, 134)
+            textSize = (9.5f * density).coerceAtMost(cellSize * 1.05f)
             typeface = Typeface.MONOSPACE
             textAlign = Paint.Align.RIGHT
         }
@@ -106,14 +117,14 @@ object HeatmapRenderer {
         val textCenterOffset = -(fm.ascent + fm.descent) / 2f
         listOf(1 to "Mon", 3 to "Wed", 5 to "Fri").forEach { (row, label) ->
             val cy = originY + row * pitch + cellSize / 2f
-            canvas.drawText(label, originX - 4f * density, cy + textCenterOffset, dayPaint)
+            canvas.drawText(label, originX - 5f * density, cy + textCenterOffset, dayPaint)
         }
 
         val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.argb(110, 255, 255, 255)
-            maskFilter = BlurMaskFilter(3f * density, BlurMaskFilter.Blur.NORMAL)
+            color = Color.argb(120, 255, 255, 255)
+            maskFilter = BlurMaskFilter(3.5f * density, BlurMaskFilter.Blur.NORMAL)
         }
         val rect = RectF()
 
@@ -134,23 +145,23 @@ object HeatmapRenderer {
             }
         }
 
-        return bmp
+        return RenderedHeatmap(bitmap = bmp, visibleWeeks = visibleCount, totalWeeks = totalWeeks)
     }
 
     fun renderLegend(context: Context): Bitmap {
-        val density = context.resources.displayMetrics.density.coerceIn(1.5f, 3.0f)
+        val density = context.resources.displayMetrics.density.coerceIn(2.0f, 3.0f)
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(140, 144, 153)
-            textSize = 9f * density
+            textSize = 9.5f * density
             typeface = Typeface.MONOSPACE
         }
         val lessW = textPaint.measureText("Less")
         val moreW = textPaint.measureText("More")
-        val sq = 7.5f * density
+        val sq = 8.5f * density
         val gap = 2.5f * density
-        val sideGap = 4.5f * density
+        val sideGap = 5f * density
         val totalW = (lessW + sideGap + 5 * sq + 4 * gap + sideGap + moreW + 2f * density).toInt()
-        val totalH = (12f * density).toInt()
+        val totalH = (13f * density).toInt()
 
         val bmp = Bitmap.createBitmap(totalW, totalH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -160,7 +171,7 @@ object HeatmapRenderer {
         canvas.drawText("Less", 0f, baseline, textPaint)
         var x = lessW + sideGap
         val top = (totalH - sq) / 2f
-        val r = 2f * density
+        val r = 2.2f * density
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         val rect = RectF()
         for (lvl in 0..4) {

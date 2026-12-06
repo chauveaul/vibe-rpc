@@ -274,20 +274,32 @@ object WidgetUpdater {
             append(hoursStr)
             setSpan(ForegroundColorSpan(Color.WHITE), s2, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             setSpan(StyleSpan(Typeface.BOLD), s2, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            append(" in the last 12 months")
         }
 
         for (id in ids) {
             val opts = mgr.getAppWidgetOptions(id)
+            // On Android phones in portrait: MIN_WIDTH is portrait width, MAX_HEIGHT is portrait height.
             val widthDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 340)
                 .coerceAtLeast(240)
-            val heightDp = (opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 120) - 44)
-                .coerceIn(66, 200)
+            val portraitH = opts.getInt(
+                AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT,
+                opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 145),
+            )
+            val heightDp = (portraitH - 46).coerceIn(82, 220)
+
+            val rendered = HeatmapRenderer.renderGrid(context, heatmap, widthDp - 20, heightDp)
+            val title = if (rendered.visibleWeeks >= rendered.totalWeeks) {
+                "Last 12 months"
+            } else {
+                val approxMonths = ((rendered.visibleWeeks * 7f) / 30.4f).toInt().coerceIn(1, 11)
+                "Last $approxMonths months"
+            }
 
             val views = RemoteViews(context.packageName, R.layout.widget_heatmap)
             views.setOnClickPendingIntent(R.id.widget_root, openAppPendingIntent(context))
             views.setOnClickPendingIntent(R.id.heatmap_refresh, refreshPendingIntent(context, HeatmapWidgetProvider::class.java))
-            views.setImageViewBitmap(R.id.heatmap_image, HeatmapRenderer.renderGrid(context, heatmap, widthDp - 24, heightDp))
+            views.setTextViewText(R.id.heatmap_title, title)
+            views.setImageViewBitmap(R.id.heatmap_image, rendered.bitmap)
             views.setImageViewBitmap(R.id.heatmap_legend, legendBmp)
             views.setTextViewText(R.id.heatmap_summary, summary)
             mgr.updateAppWidget(id, views)

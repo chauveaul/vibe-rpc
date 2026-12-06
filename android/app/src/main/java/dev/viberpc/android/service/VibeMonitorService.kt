@@ -33,6 +33,7 @@ class VibeMonitorService : Service() {
     private var streamJob: Job? = null
     private val reconnectSignal = Channel<Unit>(Channel.CONFLATED)
     private var lastDashboardFetchMs = 0L
+    private var foregroundFailed = false
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -48,14 +49,28 @@ class VibeMonitorService : Service() {
         app.notifier.ensureChannels()
         val cfg = app.store.config.value
         val notif = app.notifier.buildLiveNotification(app.store.feed.value, false, cfg.pcName)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NotchNotifier.LIVE_NOTIFICATION_ID,
-                notif,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
-        } else {
-            startForeground(NotchNotifier.LIVE_NOTIFICATION_ID, notif)
+        val started = runCatching {
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> startForeground(
+                    NotchNotifier.LIVE_NOTIFICATION_ID,
+                    notif,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> startForeground(
+                    NotchNotifier.LIVE_NOTIFICATION_ID,
+                    notif,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                )
+                else -> startForeground(NotchNotifier.LIVE_NOTIFICATION_ID, notif)
+            }
+        }.isSuccess
+        if (!started) {
+            // The OS refused the foreground start (e.g. background/boot restrictions).
+            // Bail out quietly instead of crashing the whole app.
+            foregroundFailed = true
+            app.store.setConnected(false)
+            stopSelf()
+            return
         }
 
         runCatching {
@@ -67,12 +82,17 @@ class VibeMonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
+        if (foregroundFailed || intent?.action == ACTION_STOP) {
             stopSelf()
             return START_NOT_STICKY
         }
         reconnectSignal.trySend(Unit)
         return START_STICKY
+    }
+
+    /** Android 15+: called if a time-limited FGS type hits its daily cap. Stop gracefully. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelf()
     }
 
     override fun onDestroy() {

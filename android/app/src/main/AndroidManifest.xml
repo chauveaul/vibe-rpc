@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
@@ -39,10 +40,19 @@
             </intent-filter>
         </activity>
 
+        <!--
+            specialUse (API 34+): a persistent local SSE connection to the user's own PC.
+            dataSync is kept only for API 29-33. On Android 15+ dataSync can neither start
+            from BOOT_COMPLETED nor run longer than 6h/day, which crashed the app on reboot.
+        -->
         <service
             android:name=".service.VibeMonitorService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="dataSync|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Persistent connection to the user's own PC on the local network for real-time coding agent status alerts and live home screen widgets." />
+        </service>
 
         <receiver
             android:name=".service.BootReceiver"

@@ -49,14 +49,14 @@ import dev.viberpc.android.model.MobileDayPoint
 import dev.viberpc.android.model.MobileHeatmapView
 import dev.viberpc.android.model.MobileRankRow
 import dev.viberpc.android.model.NotchAttention
+import dev.viberpc.android.model.NotchCopy
 import dev.viberpc.android.model.NotchFeed
 import dev.viberpc.android.model.NotchSession
 import dev.viberpc.android.model.QuotaBarView
-import dev.viberpc.android.model.NotchCopy
 import dev.viberpc.android.model.agentDisplayName
+import dev.viberpc.android.ui.theme.ControlRadius
 import dev.viberpc.android.ui.theme.GlassCard
 import dev.viberpc.android.ui.theme.StatusDot
-import dev.viberpc.android.ui.theme.ControlRadius
 import dev.viberpc.android.ui.theme.VibeColors
 import dev.viberpc.android.ui.theme.VibeMono
 import dev.viberpc.android.ui.theme.quotaColor
@@ -231,7 +231,8 @@ private fun EmptyPairingPrompt(onOpenConnect: () -> Unit) {
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Direct PC companion for your AI coding agents — zero cloud servers, live VibeNotch alerts, and home screen widgets.",
+                text = "Direct PC companion for your AI coding agents — zero cloud servers, " +
+                    "live VibeNotch alerts, and home screen widgets.",
                 color = VibeColors.TextSoft,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
@@ -1022,7 +1023,13 @@ private fun RankCard(title: String, subtitle: String, rows: List<MobileRankRow>)
 private fun AchievementsCard(dash: MobileDashboard) {
     GlassCard {
         Row(modifier = Modifier.fillMaxWidth()) {
-            Text("Achievements", color = VibeColors.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(
+                "Achievements",
+                color = VibeColors.Text,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
             Text(
                 text = "${dash.achievements.unlocked} / ${dash.achievements.total}",
                 color = VibeColors.TextMute,

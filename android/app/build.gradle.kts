@@ -2,6 +2,13 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+    id("org.jlleitschuh.gradle.ktlint")
+}
+
+// Kotlin style: ./gradlew :app:ktlintCheck (or ktlintFormat). Rules and
+// their exceptions are in android/.editorconfig.
+ktlint {
+    version.set("1.8.0")
 }
 
 // Release builds take their version from the tag: CI passes

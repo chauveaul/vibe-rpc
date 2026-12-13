@@ -41,7 +41,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Build, lint and unit test
-        run: ./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest --stacktrace
+        # ktlintCheck: Kotlin style, configured in android/.editorconfig.
+        run: ./gradlew :app:ktlintCheck :app:assembleDebug :app:lintDebug :app:testDebugUnitTest --stacktrace
 
       - name: Upload lint and test reports
         if: failure()

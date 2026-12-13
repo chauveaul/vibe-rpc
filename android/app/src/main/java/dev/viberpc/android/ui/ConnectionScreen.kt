@@ -35,9 +35,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.viberpc.android.ui.theme.ControlRadius
 import dev.viberpc.android.ui.theme.GlassCard
 import dev.viberpc.android.ui.theme.StatusDot
-import dev.viberpc.android.ui.theme.ControlRadius
 import dev.viberpc.android.ui.theme.VibeColors
 import dev.viberpc.android.ui.theme.VibeMono
 import dev.viberpc.android.widget.HeatmapWidgetProvider
@@ -91,7 +91,11 @@ fun ConnectionScreen(controller: VibeController) {
                 ) {
                     StatusDot(color = if (connected) VibeColors.Green else VibeColors.TextMute, size = 8.dp)
                     Text(
-                        text = if (connected) "Connected directly to ${cfg.pcName.ifBlank { cfg.host }}:${cfg.port}" else "Not connected · direct LAN / Tailscale / USB only",
+                        text = if (connected) {
+                            "Connected directly to ${cfg.pcName.ifBlank { cfg.host }}:${cfg.port}"
+                        } else {
+                            "Not connected · direct LAN / Tailscale / USB only"
+                        },
                         color = VibeColors.TextMute,
                         fontSize = 12.sp,
                     )
@@ -262,7 +266,8 @@ fun ConnectionScreen(controller: VibeController) {
                 Text("Home screen widgets", color = VibeColors.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Pin any dashboard component directly to your Android home screen, or long-press your home screen → Widgets → vibe-rpc.",
+                    text = "Pin any dashboard component directly to your Android home screen, " +
+                        "or long-press your home screen → Widgets → vibe-rpc.",
                     color = VibeColors.TextMute,
                     fontSize = 12.sp,
                 )

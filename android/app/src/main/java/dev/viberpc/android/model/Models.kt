@@ -96,7 +96,7 @@ data class NotchFinished(
 data class NotchLimitReset(
     val id: String = "",
     val source: String = "", // claude | antigravity
-    val pool: String = "",   // "" | gemini | 3p
+    val pool: String = "", // "" | gemini | 3p
     val window: String = "", // 5h | 7d
     val resetAt: Long = 0L,
     val prevPct: Int = 0,

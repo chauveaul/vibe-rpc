@@ -1430,7 +1430,7 @@ func parseSettingsForm(r *http.Request, base config.Config) (config.Config, stri
 		edited.Notch.FinishAlerts = &finish
 		limitReset := r.FormValue("notchLimitResetAlerts") == "on"
 		edited.Notch.LimitResetAlerts = &limitReset
-		if runtime.GOOS != "linux" { // the Linux page has no Focus checkbox
+		if runtime.GOOS == "darwin" { // only macOS has Focus; other pages have no checkbox
 			quiet := r.FormValue("notchQuietFocus") == "on"
 			edited.Notch.QuietDuringFocus = &quiet
 		}

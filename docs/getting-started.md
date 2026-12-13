@@ -92,6 +92,11 @@ command. vibe-rpc won't replace a custom status line you already have; for the A
 is stacked below the built-in status bar. jcode users on a Claude subscription get limits from
 jcode's quota cache automatically ([Agents](agents.md#jcode)).
 
+Codex limits need no setup: vibe-rpc reads them from Codex's session logs. For Copilot CLI it
+counts this month's premium requests; set your plan's allowance (**Settings → Copilot premium
+requests**, e.g. 300 on Pro) to see a percentage. All of them show in the dashboard, VibeNotch
+and the waybar/noren module ([Usage limits](vibenotch.md#usage-limits)).
+
 ## Update
 
 Run `vibe-rpc upgrade`, or use your package manager (`brew upgrade vibe-rpc`, `nix profile upgrade

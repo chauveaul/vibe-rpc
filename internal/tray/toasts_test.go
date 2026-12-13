@@ -192,3 +192,19 @@ func TestLimitWindowKey(t *testing.T) {
 		}
 	}
 }
+
+func TestLimitToastsFromLimitsList(t *testing.T) {
+	p := NewPlanner("")
+	reset := time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local)
+	f := feed(t, fmt.Sprintf(`{"limits":[
+		{"id":"codex-week","agent":"codex","window":"week","label":"Codex wk","pct":0.93,"resetsAt":%d},
+		{"id":"copilot-month","agent":"copilot","window":"month","label":"Copilot mo","pct":1,"resetsAt":%d},
+		{"id":"copilot-count","agent":"copilot","window":"month","label":"Copilot mo","pct":5,"noPct":true}],
+		"usage":{"claude":{"source":"statusline","session":{"pct":0.99}}}}`, ms(reset), ms(reset)))
+	got := p.Plan(f, now)
+	// The list wins over usage, and a count with no allowance never warns.
+	wantTitles(t, "limits list", got, "Codex weekly limit at 93%", "Copilot monthly limit reached")
+	if got[1].Body != "Monthly · resets Jan 1" {
+		t.Errorf("body %q", got[1].Body)
+	}
+}

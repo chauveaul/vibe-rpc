@@ -5,6 +5,28 @@ alerts as VibeNotch (permission and question prompts, finished turns, usage-limi
 5 home-screen widgets: **Last 12 Months** (heatmap), **Live Status**, **Usage Quotas**, **Today &
 Streak** and **Running Sessions**. It needs Android 8.0 (API 26) or later.
 
+Its notifications are worded like VibeNotch's banners ("Claude Code finished", "vibe-rpc · ready
+for your next prompt"), so an alert reads the same on the computer and the phone. On Android 12
+and later the app takes its colours from your wallpaper (Material You); on older versions it uses
+VibeNotch's monochrome palette. The widgets are styled like the notch's islands. Usage bars show
+Claude Code and Antigravity limits; Codex and Copilot aren't in the app yet.
+
+## Install
+
+Download `vibe-rpc-android-<version>.apk` from the
+[latest release](https://github.com/chauveaul/vibe-rpc/releases/latest) on your phone and open it.
+Android asks you to allow installs from your browser or file manager the first time. Each release
+also has a `.sha256` file to check the download against:
+
+```bash
+shasum -a 256 -c vibe-rpc-android-<version>.apk.sha256
+```
+
+Releases are signed with the same key, so a newer APK installs over the old one. A debug build you made
+yourself has a different key: uninstall it first. Prereleases have
+no APK, and releases before the APK job existed (v2.11.2 and earlier) have none either; build it
+yourself ([below](#build-it)) for those.
+
 The phone talks **directly to your computer**: over the same Wi-Fi, over Tailscale/WireGuard, or
 over USB with `adb reverse`. There is no cloud server, no Firebase/FCM and no push relay
 ([ADR 0004](adr/0004-mobile-direct-lan.md)). The computer serves a read-only feed that needs a
@@ -49,7 +71,9 @@ Wi-Fi. More in [Privacy and security](privacy.md#the-mobile-listener).
 
 ## Build it
 
-There is no published APK yet. Build and install it from `android/` (JDK 17 and the Android SDK):
+CI builds, lints and unit-tests the app on every change to `android/` (the `Android` workflow), and
+the release workflow attaches a signed APK to each stable release. To build and install a debug
+copy yourself from `android/` (JDK 17 or later and the Android SDK):
 
 ```bash
 cd android

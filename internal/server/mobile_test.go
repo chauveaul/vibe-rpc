@@ -142,3 +142,12 @@ func TestMobilePairingURI(t *testing.T) {
 		t.Fatalf("unexpected pairing URI: %s", u)
 	}
 }
+
+func TestMobileFeedDropsDecisionOffer(t *testing.T) {
+	f := NotchFeed{Attention: []notchAttention{{ID: "a", Decidable: true, RequestID: "r", Tool: "Bash", Detail: "rm -rf x", DecideBy: 1}}}
+	stripDecisions(&f)
+	a := f.Attention[0]
+	if a.Decidable || a.RequestID != "" || a.Tool != "" || a.Detail != "" || a.DecideBy != 0 {
+		t.Errorf("decision offer leaked to the phone: %+v", a)
+	}
+}

@@ -535,7 +535,7 @@ func handleAPIMobilePing(w http.ResponseWriter, _ *http.Request) {
 
 func handleAPIMobileFeed(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, BuildNotchFeed())
+	writeJSON(w, mobileNotchFeed())
 }
 
 func handleAPIMobileDashboard(w http.ResponseWriter, r *http.Request) {
@@ -558,7 +558,7 @@ func handleAPIMobileStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 
 	sendFeed := func(prev string) (string, bool) {
-		b, err := json.Marshal(BuildNotchFeed())
+		b, err := json.Marshal(mobileNotchFeed())
 		if err != nil {
 			return prev, true
 		}
@@ -663,4 +663,21 @@ func MobilePairingURI(host string, port int, token, name string) string {
 		q.Set("name", name)
 	}
 	return "viberpc://pair?" + q.Encode()
+}
+
+// mobileNotchFeed is the notch feed as the phone gets it: without the
+// Allow/Deny offer. The phone can't answer a decision (that needs the
+// local socket), and the exact command an agent wants to run shouldn't
+// cross the LAN, which is plain HTTP.
+func mobileNotchFeed() NotchFeed {
+	f := BuildNotchFeed()
+	stripDecisions(&f)
+	return f
+}
+
+func stripDecisions(f *NotchFeed) {
+	for i := range f.Attention {
+		a := &f.Attention[i]
+		a.Decidable, a.RequestID, a.Tool, a.Detail, a.DecideBy = false, "", "", "", 0
+	}
 }

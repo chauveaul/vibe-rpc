@@ -49,7 +49,10 @@ Code). `vibe-rpc <command> --help` lists every flag of a command.
 
 | Command | What it does |
 | --- | --- |
-| `vibe-rpc notch [on\|off\|install\|move <edge> [offset]]` | Turn VibeNotch on or off, install it, or move it on Linux ([VibeNotch](vibenotch.md)) |
+| `vibe-rpc notch [on\|off\|install]` | Turn VibeNotch on or off. `install` downloads it on macOS and checks its Python and GTK on Linux; on Windows it's a built-in tray icon with nothing to install ([VibeNotch](vibenotch.md)) |
+| `vibe-rpc notch toggle` / `notch jump` | Open or close the panel, or focus the agent that has waited longest. For hotkeys; macOS only for now ([Hotkeys](vibenotch.md#hotkeys)) |
+| `vibe-rpc notch sign` | macOS: sign VibeNotch.app with a local certificate so it keeps its permissions across upgrades ([Signing](vibenotch.md#signing)) |
+| `vibe-rpc notch move <edge> [offset]` | Linux: dock VibeNotch to `top`, `bottom`, `left` or `right`, at 0–1 along the edge |
 | `vibe-rpc mobile [pair\|status\|rotate-token\|off]` | Pair and manage the Android app. `--port`, `--host` ([Android app](android.md)) |
 | `vibe-rpc mcp [install\|uninstall]` | Run the MCP server on stdio, or register it with Antigravity |
 
@@ -64,12 +67,19 @@ Code). `vibe-rpc <command> --help` lists every flag of a command.
 
 | Command | What it does |
 | --- | --- |
-| `vibe-rpc doctor` | Check hooks, config, daemon and Discord. `--fix` repairs what it can ([Troubleshooting](troubleshooting.md)) |
+| `vibe-rpc doctor` | Check hooks, config, daemon and Discord, and on macOS makiwm and noren. `--fix` repairs what it can ([Troubleshooting](troubleshooting.md)) |
 | `vibe-rpc scan` (alias `rescan`) | Re-read transcripts into your stats, incrementally. `--force` re-parses everything |
 | `vibe-rpc backfill <dir>` | Import transcripts from an archive folder |
 
 ## Internal
 
-These are hidden from the help screen: `vibe-rpc hook <event> --source <agent>` (what the agents'
-hooks run), `vibe-rpc daemon` (the daemon in the foreground) and `vibe-rpc notch-feed` (the JSON
-lines VibeNotch reads, [ADR 0002](adr/0002-notch-feed.md)).
+These are hidden from the help screen:
+
+- `vibe-rpc hook <event> --source <agent>`: what the agents' hooks run.
+- `vibe-rpc daemon`: the daemon in the foreground.
+- `vibe-rpc notch-feed`: the JSON lines VibeNotch reads ([ADR 0002](adr/0002-notch-feed.md)).
+- `vibe-rpc notch-tray`: VibeNotch on Windows, the tray icon. `vibe-rpc notch` and the daemon
+  start it.
+- `vibe-rpc decide <request-id> allow|deny`: answers a permission prompt a hook is holding for
+  VibeNotch ([Allow or deny from the notch](vibenotch.md#allow-or-deny-from-the-notch)).
+  VibeNotch runs it for its buttons.

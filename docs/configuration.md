@@ -114,6 +114,7 @@ the session went away; `trigger` is a matched [command trigger](#command-trigger
 | `goals.weeklyHours` | off | A weekly active-time goal |
 | `budget.monthly` | off | A monthly API-equivalent spend budget, shown as `{budgetLabel}` |
 | `budget.warnAtPct` | `80` | Highlight the budget meter from this percentage |
+| `budget.copilotPremiumRequests` | off | Your Copilot plan's monthly premium requests (e.g. `300` on Pro). Without it the Copilot limit shows a count, with no percentage or alerts ([Usage limits](vibenotch.md#usage-limits)) |
 
 ## Alerts
 
@@ -167,9 +168,13 @@ folder to a list in the data dir instead. The order of precedence is in
 | `notch.enabled` | `false` | Keep VibeNotch running (`vibe-rpc notch` / `notch off` set it) |
 | `notch.finishAlerts` | `true` | A short banner when an agent finishes a turn of 10 seconds or more |
 | `notch.limitResetAlerts` | `true` | A banner when a 5-hour or weekly limit resets after use |
-| `notch.theme` | `"auto"` | macOS: `auto` (noren's palette when set up, else monochrome) or `mono` |
+| `notch.theme` | `"auto"` | `auto`: the `@define-color` palette of noren's style sheet on macOS, or waybar's on Linux, when there is one, else monochrome. `mono`: always the built-in palette. The dashboard pages follow it too ([Look](vibenotch.md#look)) |
+| `notch.display` | `"builtin"` | macOS: `builtin` (the notched display), `main` (the one with the menu bar) or `focused` (follows makiwm) ([Which display](vibenotch.md#which-display)) |
+| `notch.quietDuringFocus` | `true` | macOS: hold "finished" and "limit reset" banners while a Focus is on ([Quiet during Focus](vibenotch.md#quiet-during-focus)) |
 | `notch.edge` | `"top"` | Linux: `top`, `bottom`, `left` or `right` |
 | `notch.offset` | centred (`0.5`) | Linux: position along the edge, 0 (left or top) to 1 (right or bottom) |
+| `decisions.enabled` | `false` | macOS, Claude Code: answer permission prompts from VibeNotch with Allow once / Deny ([details](vibenotch.md#allow-or-deny-from-the-notch)) |
+| `decisions.timeoutSec` | `30` | How long the hook holds a prompt for your click before Claude Code asks in the terminal, 5–120 |
 
 ## Android app
 

@@ -1,6 +1,7 @@
 package paths
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -70,7 +71,40 @@ func StateDir() string {
 	if d := os.Getenv("VIBE_RPC_STATE_DIR"); d != "" {
 		return d
 	}
-	return filepath.Join(os.TempDir(), "vibe-rpc")
+	stateDirOnce.Do(func() { stateDir = defaultStateDir(os.TempDir()) })
+	return stateDir
+}
+
+var (
+	stateDirOnce sync.Once
+	stateDir     string
+)
+
+// defaultStateDir picks where live state, sockets and logs go. macOS and
+// Windows give each user a private temp dir, so <temp>/vibe-rpc is safe
+// there (and VibeNotch's Swift code computes the same path). On Linux the
+// temp dir is usually /tmp, which every user can write: anyone could create
+// /tmp/vibe-rpc first, read our state and plant files we'd trust. There the
+// folder gets the user's id in its name and must be ours; if someone else
+// already holds that name, state moves under the home folder instead.
+func defaultStateDir(base string) string {
+	if !sharedDir(base) {
+		return filepath.Join(base, "vibe-rpc")
+	}
+	dir := filepath.Join(base, fmt.Sprintf("vibe-rpc-%d", os.Getuid()))
+	if EnsurePrivateDir(dir) == nil {
+		return dir
+	}
+	return filepath.Join(HomeDir(), ".cache", "vibe-rpc", "state")
+}
+
+// sharedDir reports whether other users can create entries in dir.
+func sharedDir(dir string) bool {
+	if runtime.GOOS == "windows" {
+		return false // per-user %TEMP%; Unix mode bits mean nothing there
+	}
+	fi, err := os.Stat(dir)
+	return err == nil && fi.Mode().Perm()&0o002 != 0
 }
 
 func StatePath() string      { return filepath.Join(StateDir(), "state.json") }
@@ -183,9 +217,22 @@ func CanonicalExePath() string    { return filepath.Join(CanonicalInstallDir(), 
 // EnsurePrivateDir creates dir (and any missing parents) with owner-only
 // permissions (0700). Existing directories outside vibe-rpc's own paths are
 // left untouched; dir itself is tightened to 0700 when possible.
+//
+// It fails when dir is a symlink, not a directory, or owned by another user:
+// a folder someone else made (say in /tmp) is not private, whatever its mode.
 func EnsurePrivateDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", dir)
+	}
+	if !ownedByMe(fi) {
+		return fmt.Errorf("%s belongs to another user", dir)
 	}
 	_ = os.Chmod(dir, 0o700) //nolint:gosec // G302: dir is a directory and 0700 is owner-only
 	return nil
@@ -196,11 +243,25 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, perm); err != nil {
+	// A fresh, randomly named temp file (created with O_EXCL) rather than a
+	// fixed "<path>.tmp": a predictable name could already be a symlink.
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
 		return err
 	}
-	_ = os.Chmod(tmp, perm)
+	tmp := f.Name()
+	_, werr := f.Write(data)
+	cerr := f.Close()
+	if werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Chmod(tmp, perm)
+	}
+	if werr != nil {
+		_ = os.Remove(tmp)
+		return werr
+	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		return err

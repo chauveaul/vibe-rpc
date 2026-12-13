@@ -1,6 +1,7 @@
 package paths
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -251,5 +252,72 @@ func TestWriteFileAtomicFailsWhenParentIsFile(t *testing.T) {
 	}
 	if err := WriteFileAtomic(filepath.Join(parent, "child"), []byte("x"), 0o600); err == nil {
 		t.Fatal("expected error writing below a regular file")
+	}
+}
+
+func TestDefaultStateDirPrivateTemp(t *testing.T) {
+	base := t.TempDir()
+	if err := os.Chmod(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := defaultStateDir(base), filepath.Join(base, "vibe-rpc"); got != want {
+		t.Errorf("private temp: %q, want %q", got, want)
+	}
+}
+
+func TestDefaultStateDirSharedTemp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no shared temp dir on Windows")
+	}
+	base := t.TempDir()
+	if err := os.Chmod(base, 0o1777); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(base, fmt.Sprintf("vibe-rpc-%d", os.Getuid()))
+	if got := defaultStateDir(base); got != want {
+		t.Fatalf("shared temp: %q, want %q", got, want)
+	}
+	if fi, err := os.Stat(want); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("state dir not created private: %v %v", fi, err)
+	}
+
+	// Someone planted that name as a symlink: state moves under home.
+	base2 := t.TempDir()
+	if err := os.Chmod(base2, 0o1777); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	planted := filepath.Join(base2, fmt.Sprintf("vibe-rpc-%d", os.Getuid()))
+	if err := os.Symlink(t.TempDir(), planted); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := defaultStateDir(base2), filepath.Join(home, ".cache", "vibe-rpc", "state"); got != want {
+		t.Errorf("planted symlink: %q, want %q", got, want)
+	}
+}
+
+func TestWriteFileAtomicIgnoresPlantedTemp(t *testing.T) {
+	dir := t.TempDir()
+	victim := filepath.Join(dir, "victim")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "state.json")
+	if err := os.Symlink(victim, path+".tmp"); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	if err := WriteFileAtomic(path, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "keep" {
+		t.Errorf("write followed the planted symlink: victim = %q", b)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "new" {
+		t.Errorf("state.json = %q", b)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 3 { // victim, the planted link, state.json
+		t.Errorf("leftover temp files: %v", entries)
 	}
 }

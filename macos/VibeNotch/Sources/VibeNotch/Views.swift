@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import VibeNotchCore
 
 // VibeNotch's look: a black silhouette that grows out of the hardware notch
 // (it has to stay black to melt into it), holding islands drawn like noren's:
@@ -1071,16 +1072,7 @@ struct AgentLogo: View {
 
     private static var cache: [String: NSImage] = [:]
 
-    static func name(for source: String) -> String {
-        switch source {
-        case "claude": return "Claude Code"
-        case "opencode": return "OpenCode"
-        case "codex": return "Codex"
-        case "copilot": return "Copilot"
-        case "jcode": return "jcode"
-        default: return "Antigravity"
-        }
-    }
+    static func name(for source: String) -> String { Agents.name(for: source) }
 
     static func image(for source: String) -> NSImage {
         if let img = cache[source] { return img }

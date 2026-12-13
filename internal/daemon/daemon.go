@@ -83,6 +83,7 @@ type Runner struct {
 	client          *discord.Client
 	connected       bool
 	notchErr        string // last VibeNotch launch error, logged once
+	notchSignFailed string // app@version that couldn't be re-signed, not retried
 	usingBridge     bool
 	reconnectDelay  int64
 	lastSentHash    string
@@ -908,6 +909,7 @@ func (r *Runner) ensureNotch() {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
+	r.keepNotchSigned(exe)
 	app, err := notch.Launch(exe)
 	if err == nil {
 		r.notchErr = ""
@@ -915,6 +917,36 @@ func (r *Runner) ensureNotch() {
 	} else if err.Error() != r.notchErr {
 		r.notchErr = err.Error()
 		r.log.Log("couldn't launch VibeNotch: %v", err)
+	}
+}
+
+// keepNotchSigned re-signs an upgraded (ad-hoc signed) VibeNotch.app with
+// vibe-rpc-cert before it's launched, so macOS keeps its permissions. It only
+// acts once the user has created that identity with `vibe-rpc notch sign`.
+// A failure is logged and VibeNotch launches anyway with its ad-hoc
+// signature; the same version isn't retried, so a keychain prompt nobody
+// answers can't stall the loop every tick.
+func (r *Runner) keepNotchSigned(exe string) {
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	app := notch.Find(exe)
+	if app == "" {
+		return
+	}
+	key := app + "@" + notch.AppVersion(app)
+	if key == r.notchSignFailed {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	signed, err := notch.Signer{}.KeepSigned(ctx, app)
+	switch {
+	case err != nil:
+		r.notchSignFailed = key
+		r.log.Log("couldn't re-sign VibeNotch with %s (run `vibe-rpc notch sign`): %v", notch.CertName, err)
+	case signed:
+		r.log.Log("re-signed %s with %s so macOS keeps its permissions", app, notch.CertName)
 	}
 }
 

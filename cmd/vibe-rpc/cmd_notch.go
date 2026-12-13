@@ -19,17 +19,22 @@ import (
 	"github.com/chauveaul/vibe-rpc/internal/server"
 )
 
-// newNotchCmd turns the VibeNotch companion app on or off, installs it, or
-// docks it to a screen edge on Linux.
+// newNotchCmd turns the VibeNotch companion app on or off, installs it, signs
+// it with a stable local identity on macOS, or docks it to a screen edge on
+// Linux.
 func newNotchCmd() *cobra.Command {
 	notchCmd := &cobra.Command{
-		Use:   "notch [on|off|install|move <edge> [offset]]",
+		Use:   "notch [on|off|install|sign|move <edge> [offset]]",
 		Short: "Live status panel in the MacBook notch, or on a screen edge on Linux",
 		Long: `VibeNotch shows live agent status, usage bars and prompts. On macOS it lives
 in the MacBook notch. On Linux it docks to a screen edge: drag it to move it,
-or use ` + "`vibe-rpc notch move <top|bottom|left|right> [0-1]`" + `.`,
+or use ` + "`vibe-rpc notch move <top|bottom|left|right> [0-1]`" + `.
+
+On macOS, ` + "`vibe-rpc notch sign`" + ` signs VibeNotch.app with a local certificate
+(vibe-rpc-cert, created once in your login keychain) so macOS keeps its
+permissions across upgrades. Upgrades are then re-signed automatically.`,
 		Args:      cobra.MaximumNArgs(3),
-		ValidArgs: []string{"on", "off", "install", "move"},
+		ValidArgs: []string{"on", "off", "install", "sign", "move"},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !notch.Supported() {
 				return fmt.Errorf("VibeNotch runs on macOS and Linux only")
@@ -38,7 +43,10 @@ or use ` + "`vibe-rpc notch move <top|bottom|left|right> [0-1]`" + `.`,
 				return runNotchMove(args[1:])
 			}
 			if len(args) > 1 {
-				return fmt.Errorf("use `vibe-rpc notch on`, `off`, `install` or `move <edge> [offset]`")
+				return fmt.Errorf("use `vibe-rpc notch on`, `off`, `install`, `sign` or `move <edge> [offset]`")
+			}
+			if len(args) == 1 && args[0] == "sign" {
+				return runNotchSign(cmd.Context())
 			}
 			if len(args) == 1 && args[0] == "install" {
 				if runtime.GOOS == "linux" {
@@ -66,6 +74,7 @@ or use ` + "`vibe-rpc notch move <top|bottom|left|right> [0-1]`" + `.`,
 					fmt.Println("Checksum verified.")
 				}
 				fmt.Printf("Installed VibeNotch %s to %s\n", res.Version, res.AppPath)
+				keepNotchSigned(cmd.Context(), res.AppPath)
 				if wasRunning || config.Load().Notch.Enabled {
 					if exe, err := os.Executable(); err == nil {
 						if _, err := notch.Launch(install.StableBinaryPath(exe)); err == nil {
@@ -79,7 +88,7 @@ or use ` + "`vibe-rpc notch move <top|bottom|left|right> [0-1]`" + `.`,
 			}
 			on := len(args) == 0 || args[0] == "on"
 			if len(args) == 1 && args[0] != "on" && args[0] != "off" {
-				return fmt.Errorf("use `vibe-rpc notch on`, `off`, `install` or `move <edge> [offset]`")
+				return fmt.Errorf("use `vibe-rpc notch on`, `off`, `install`, `sign` or `move <edge> [offset]`")
 			}
 			if err := setNotchEnabled(on); err != nil {
 				return err
@@ -100,6 +109,9 @@ or use ` + "`vibe-rpc notch move <top|bottom|left|right> [0-1]`" + `.`,
 				for i := 0; i < 20 && notch.Running(); i++ {
 					time.Sleep(100 * time.Millisecond)
 				}
+			}
+			if runtime.GOOS == "darwin" {
+				keepNotchSigned(cmd.Context(), notch.Find(install.StableBinaryPath(exe)))
 			}
 			app, err := notch.Launch(install.StableBinaryPath(exe))
 			if err != nil {
@@ -195,4 +207,69 @@ func runNotchInstallLinux() error {
 	}
 	fmt.Println("Dependencies found. Turn it on with `vibe-rpc notch`.")
 	return nil
+}
+
+// runNotchSign is `vibe-rpc notch sign`: it signs the installed VibeNotch.app
+// with vibe-rpc-cert, creating that certificate in the login keychain the
+// first time, so macOS keeps VibeNotch's permissions across upgrades.
+func runNotchSign(ctx context.Context) error {
+	if runtime.GOOS != "darwin" {
+		return fmt.Errorf("signing is only needed on macOS; the Linux VibeNotch keeps its settings across upgrades")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	exe = install.StableBinaryPath(exe)
+	app := notch.Find(exe)
+	if app == "" {
+		return notch.ErrNotInstalled
+	}
+	s := notch.Signer{Out: os.Stdout}
+	// Re-signing rewrites the app on disk, so stop a running copy first and
+	// bring it back afterwards.
+	wasRunning := notch.Running() && s.Authority(ctx, app) != notch.CertName
+	if wasRunning {
+		notch.Quit()
+	}
+	res, err := s.SignApp(ctx, app)
+	if wasRunning {
+		defer func() {
+			if _, err := notch.Launch(exe); err == nil {
+				fmt.Println("VibeNotch relaunched.")
+			}
+		}()
+	}
+	if errors.Is(err, notch.ErrDeveloperID) {
+		fmt.Printf("%s is signed by %s, which already keeps its permissions across upgrades. Nothing to do.\n", app, res.Before)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !res.Changed {
+		fmt.Printf("%s is already signed with %q. Nothing to do: macOS keeps its permissions.\n", app, notch.CertName)
+		return nil
+	}
+	fmt.Printf("Signed %s with %q.\n", app, notch.CertName)
+	fmt.Println("The signature changed, so macOS may ask for VibeNotch's permissions one last time.")
+	fmt.Printf("From now on vibe-rpc re-signs new versions with %q before launching them, so they stick.\n", notch.CertName)
+	return nil
+}
+
+// keepNotchSigned re-signs a freshly installed or upgraded VibeNotch.app with
+// vibe-rpc-cert when the user has set that up with `vibe-rpc notch sign`. It
+// never creates the certificate, and a failure only costs the stable
+// identity, so it warns instead of failing the command.
+func keepNotchSigned(ctx context.Context, app string) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	signed, err := notch.Signer{}.KeepSigned(ctx, app)
+	switch {
+	case err != nil:
+		fmt.Printf("Couldn't re-sign VibeNotch with %q: %v\n", notch.CertName, err)
+		fmt.Println("macOS may ask for its permissions again; run `vibe-rpc notch sign` to retry.")
+	case signed:
+		fmt.Printf("Signed VibeNotch with %q, so macOS keeps its permissions.\n", notch.CertName)
+	}
 }

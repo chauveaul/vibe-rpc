@@ -124,7 +124,9 @@ func fullNotchFeed() NotchFeed {
 		Attention: []notchAttention{
 			{ID: "sess-a1:" + itoa(fixtureMs(-30*time.Second)), Source: "claude", Project: "demo-app",
 				Kind: "permission", Text: "Run go test ./...", Since: fixtureMs(-30 * time.Second),
-				HostApp: "/Applications/Terminal.app", HostAppPID: 4242},
+				HostApp: "/Applications/Terminal.app", HostAppPID: 4242,
+				Decidable: true, RequestID: "abcdefghijklmnopqrstuvwx23", Tool: "Bash",
+				Detail: "go test ./...", DecideBy: fixtureMs(30 * time.Second)},
 			{ID: "sess-b2:" + itoa(fixtureMs(-90*time.Second)), Source: "antigravity", Project: "sample-api",
 				Kind: "question", Text: "Which database should I use?", Since: fixtureMs(-90 * time.Second)},
 		},

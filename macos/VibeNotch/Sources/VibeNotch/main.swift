@@ -6,12 +6,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let feed = FeedClient(binary: BinaryLocator.locate())
-        let controller = NotchController(feed: feed)
+        let controller = NotchController(feed: feed, maki: MakiClient(), noren: NorenBridge())
         controller.start()
         self.controller = controller
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        controller?.cleanup()
         controller?.feed.stop()
     }
 }

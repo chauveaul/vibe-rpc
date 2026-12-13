@@ -37,6 +37,8 @@ type NotchFeed struct {
 	// Where VibeNotch docks on Linux (macOS always uses the notch).
 	Edge   string  `json:"edge"`   // top|bottom|left|right
 	Offset float64 `json:"offset"` // 0–1 along the edge
+	// VibeNotch's palette on macOS: auto (noren's when set up) | mono.
+	Theme string `json:"theme"`
 
 	// The live Discord card.
 	Status       string `json:"status"` // working|thinking|compacting|notification|shipped|idle|dual|stale|trigger
@@ -223,6 +225,7 @@ func BuildNotchFeed() NotchFeed {
 	now := time.Now()
 	f.Enabled = cfg.Notch.Enabled
 	f.Edge, f.Offset = cfg.Notch.DockEdge(), cfg.Notch.DockOffset()
+	f.Theme = cfg.Notch.ThemeName()
 	f.Today = notchTodayFrom(agg, cfg.Goals.DailyHours, format.BuildVars(st, cfg, agg))
 	f.Attention = listAttention(cfg, now)
 	f.Finished = []notchFinished{}

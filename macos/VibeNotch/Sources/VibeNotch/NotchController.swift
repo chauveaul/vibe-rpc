@@ -101,6 +101,11 @@ final class NotchController: ObservableObject {
     private static let maxVisibleLimitAlerts = 3
 
     let feed: FeedClient
+    let maki: MakiClient
+    let noren: NorenBridge
+    /// makiwm window ids VibeNotch marked urgent, per attention prompt id.
+    private var urgentMarks: [String: UInt64] = [:]
+    private var ecosystemObservers: [AnyCancellable] = []
     private let panel = NotchPanel()
     private var monitors: [Any] = []
     private var collapseWork: DispatchWorkItem?
@@ -131,8 +136,10 @@ final class NotchController: ObservableObject {
         }
     }()
 
-    init(feed: FeedClient) {
+    init(feed: FeedClient, maki: MakiClient, noren: NorenBridge) {
         self.feed = feed
+        self.maki = maki
+        self.noren = noren
     }
 
     func start() {
@@ -143,6 +150,15 @@ final class NotchController: ObservableObject {
         if (Self.previewArg == "reset" || Self.previewArg == "limitReset") && pinned != nil {
             limitAlerts = [Self.limitResetAlert(id: "preview-reset", source: "claude", pool: nil,
                                                 window: "5h", resetAtMs: 0, isPreview: true)]
+        }
+        if (Self.previewArg == "alert" || Self.previewArg == "alert2") && pinned != nil {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            alerts = [
+                NotchFeed.Attention(id: "preview-a1", source: "claude", project: "vibe-rpc", kind: "permission",
+                                    text: "Run go test ./internal/server/", since: now - 12_000),
+                NotchFeed.Attention(id: "preview-a2", source: "codex", project: "makiwm", kind: "question",
+                                    text: "Keep the old seam behaviour?", since: now - 95_000),
+            ].prefix(Self.previewArg == "alert" ? 1 : 2).map { $0 }
         }
         if let t = previewLimitThreshold {
             limitAlerts = [LimitAlert(
@@ -155,7 +171,7 @@ final class NotchController: ObservableObject {
                 isPreview: true
             )]
         }
-        let root = NotchRootView(controller: self, feed: feed)
+        let root = NotchRootView(controller: self, feed: feed, noren: noren)
         let hosting = FirstClickHostingView(rootView: root)
         hosting.visibleSize = { [weak self] in
             guard let self else { return .zero }
@@ -229,16 +245,50 @@ final class NotchController: ObservableObject {
                     NSApp.terminate(nil)
                     return
                 }
+                self.noren.mode = f?.theme ?? "auto"
                 self.refreshResting()
             }
         }
+        // makiwm: focus moves and window lists change which alerts are "seen"
+        // and which windows to flag; Overview collapses the notch.
+        ecosystemObservers = [
+            maki.$focusedId.removeDuplicates().sink { [weak self] _ in
+                Task { @MainActor in self?.refreshResting() }
+            },
+            maki.$windows.sink { [weak self] _ in
+                Task { @MainActor in self?.updateUrgency() }
+            },
+            maki.$overviewOpen.removeDuplicates().sink { [weak self] open in
+                Task { @MainActor in
+                    guard let self, self.pinned == nil else { return }
+                    if open, self.mode == .expanded { self.setMode(self.restingMode) } else { self.refreshResting() }
+                }
+            },
+            noren.$earWidth.removeDuplicates().sink { [weak self] _ in
+                Task { @MainActor in self?.layoutPanel() }
+            },
+        ]
+        maki.start()
+        noren.start()
         feed.start()
+    }
+
+    /// Clears every urgency flag VibeNotch set, before quitting.
+    func cleanup() {
+        let path = maki.socketPath
+        for id in Set(urgentMarks.values) {
+            _ = MakiClient.sendAction(path: path, name: "UnsetWindowUrgent", id: id)
+        }
+        urgentMarks.removeAll()
     }
 
     /// Pins the panel to the top center of the notch's screen.
     private func layoutPanel() {
-        geometry = NotchGeometry.current()
-        let size = NotchMode.expandedSize
+        var g = NotchGeometry.current()
+        // noren's margin only ever narrows the ears; it never widens them.
+        g.earWidth = min(noren.earWidth ?? NotchMode.defaultEarWidth, NotchMode.defaultEarWidth)
+        geometry = g
+        let size = NotchMode.panelSize
         let frame = CGRect(x: geometry.notch.midX - size.width / 2,
                            y: geometry.screenFrame.maxY - size.height,
                            width: size.width, height: size.height)
@@ -249,6 +299,8 @@ final class NotchController: ObservableObject {
     /// usage-limit notifications, then live ears.
     private var restingMode: NotchMode {
         if !alerts.isEmpty { return .alert(alerts.count) }
+        // makiwm's Overview: step aside, but keep prompts that need you.
+        if maki.overviewOpen { return .hidden }
         if !limitAlerts.isEmpty { return .limitAlert(limitAlerts.count) }
         guard let f = feed.feed, f.active, !f.paused else { return .hidden }
         return .live
@@ -361,7 +413,7 @@ final class NotchController: ObservableObject {
         }
         guard !newlyAdded.isEmpty else { return }
 
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+        withAnimation(Motion.standard) {
             for item in newlyAdded {
                 // Replace any lower-tier active toast for the same window.
                 let prefix = item.id.split(separator: ":").dropLast().joined(separator: ":") + ":"
@@ -440,7 +492,7 @@ final class NotchController: ObservableObject {
         }
         guard !added.isEmpty else { return }
 
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+        withAnimation(Motion.standard) {
             for entry in added {
                 let warnPrefix = "\(entry.windowKey):"
                 for old in limitAlerts where old.kind == .limit && old.id.hasPrefix(warnPrefix) {
@@ -522,7 +574,7 @@ final class NotchController: ObservableObject {
         }
         if seenFinished.count > 200 { seenFinished = Set(list.map(\.id)) }
         guard !added.isEmpty else { return }
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+        withAnimation(Motion.standard) {
             limitAlerts.insert(contentsOf: added, at: 0)
             if limitAlerts.count > Self.maxVisibleLimitAlerts {
                 for dropped in limitAlerts.dropFirst(Self.maxVisibleLimitAlerts) {
@@ -564,7 +616,7 @@ final class NotchController: ObservableObject {
     func dismissLimitAlert(id: String) {
         limitTimers.removeValue(forKey: id)?.cancel()
         guard limitAlerts.contains(where: { $0.id == id }) else { return }
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+        withAnimation(Motion.standard) {
             limitAlerts.removeAll { $0.id == id }
         }
         checkLimitResets()
@@ -577,7 +629,7 @@ final class NotchController: ObservableObject {
         for (_, work) in limitTimers { work.cancel() }
         limitTimers.removeAll()
         guard !limitAlerts.isEmpty else { return }
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+        withAnimation(Motion.standard) {
             limitAlerts.removeAll()
         }
         if mode != .expanded && pinned == nil {
@@ -609,17 +661,45 @@ final class NotchController: ObservableObject {
     /// Hides alerts while their app is frontmost (they come back if you leave
     /// without answering) and ones dismissed with ×.
     private func updateAlerts() {
+        if pinned != nil, alerts.contains(where: { $0.id.hasPrefix("preview-") }) { return }
         let incoming = feed.feed?.attention ?? []
         let front = NSWorkspace.shared.frontmostApplication
         dismissed.formIntersection(incoming.map(\.id)) // forget answered prompts
         let visible = incoming.filter { !dismissed.contains($0.id) && !isFront($0, front) }
         if visible != alerts {
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { alerts = visible }
+            withAnimation(Motion.standard) { alerts = visible }
         }
+        updateUrgency()
     }
 
+    /// Seen = the agent's own window is focused (with makiwm), else its app is frontmost.
     private func isFront(_ a: NotchFeed.Attention, _ front: NSRunningApplication?) -> Bool {
-        isFrontApp(pid: a.hostAppPid, app: a.hostApp, front: front)
+        if let w = maki.window(pid: a.hostAppPid, project: a.project) {
+            return maki.focusedId == w.id
+        }
+        return isFrontApp(pid: a.hostAppPid, app: a.hostApp, front: front)
+    }
+
+    /// Marks each waiting agent's makiwm window urgent once per prompt, so its
+    /// workspace lights up in noren, and clears the flag once the prompt is
+    /// answered or dismissed. makiwm clears it by itself when you focus the window.
+    private func updateUrgency() {
+        guard pinned == nil else { return }
+        let waiting = (feed.feed?.attention ?? []).filter { !dismissed.contains($0.id) }
+        let live = Set(waiting.map(\.id))
+        for (id, window) in urgentMarks where !live.contains(id) {
+            urgentMarks.removeValue(forKey: id)
+            if !urgentMarks.values.contains(window) {
+                maki.action("UnsetWindowUrgent", id: window)
+            }
+        }
+        for a in waiting where urgentMarks[a.id] == nil {
+            guard let w = maki.window(pid: a.hostAppPid, project: a.project) else { continue }
+            urgentMarks[a.id] = w.id
+            if maki.focusedId != w.id && !w.isUrgent {
+                maki.action("SetWindowUrgent", id: w.id)
+            }
+        }
     }
 
     private func isFrontApp(pid: Int32?, app: String?, front: NSRunningApplication?) -> Bool {
@@ -632,6 +712,16 @@ final class NotchController: ObservableObject {
     /// Brings the agent's terminal/editor forward; the alert hides while it's
     /// frontmost and disappears for good once the prompt is answered.
     func focus(_ a: NotchFeed.Attention) {
+        // makiwm: focus the exact window, which scrolls its column into view
+        // and switches workspace; fall back to the app if makiwm refuses.
+        if let w = maki.window(pid: a.hostAppPid, project: a.project) {
+            let pid = a.hostAppPid
+            maki.action("FocusWindow", id: w.id) { ok in
+                guard !ok, let pid else { return }
+                Task { @MainActor in NSRunningApplication(processIdentifier: pid)?.activate() }
+            }
+            return
+        }
         if let pid = a.hostAppPid, pid > 0, let app = NSRunningApplication(processIdentifier: pid) {
             app.activate()
         } else if let host = a.hostApp {
@@ -716,7 +806,7 @@ final class NotchController: ObservableObject {
 
     func setMode(_ new: NotchMode) {
         guard new != mode else { return }
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { mode = new }
+        withAnimation(Motion.standard) { mode = new }
         if case .alert = new {
             panel.ignoresMouseEvents = false
         } else {

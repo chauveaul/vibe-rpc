@@ -1400,6 +1400,9 @@ func parseSettingsForm(r *http.Request, base config.Config) (config.Config, stri
 		if e := r.FormValue("notchEdge"); config.ValidNotchEdge(e) && e != edited.Notch.DockEdge() {
 			edited.Notch.Edge = e
 		}
+		if t := r.FormValue("notchTheme"); config.ValidNotchTheme(t) && t != edited.Notch.ThemeName() {
+			edited.Notch.Theme = t
+		}
 	}
 
 	return edited, selStatus

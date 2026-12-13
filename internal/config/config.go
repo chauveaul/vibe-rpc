@@ -182,6 +182,10 @@ type NotchConfig struct {
 	// Offset is where along that edge it sits, from 0 (left or top) to 1
 	// (right or bottom). Unset means centred.
 	Offset *float64 `json:"offset,omitempty"`
+	// Theme is VibeNotch's palette on macOS: "auto" (the default) uses
+	// noren's @define-color palette when noren is set up, else "mono";
+	// "mono" always uses the built-in monochrome glass.
+	Theme string `json:"theme,omitempty"`
 }
 
 // DefaultMobilePort is the LAN port the daemon listens on when the Android
@@ -336,6 +340,27 @@ func ValidNotchEdge(e string) bool {
 		}
 	}
 	return false
+}
+
+// NotchThemes are the palettes VibeNotch can use.
+var NotchThemes = []string{"auto", "mono"}
+
+// ValidNotchTheme reports whether t is one of NotchThemes.
+func ValidNotchTheme(t string) bool {
+	for _, x := range NotchThemes {
+		if t == x {
+			return true
+		}
+	}
+	return false
+}
+
+// ThemeName is VibeNotch's palette ("auto" unless set).
+func (n NotchConfig) ThemeName() string {
+	if ValidNotchTheme(n.Theme) {
+		return n.Theme
+	}
+	return "auto"
 }
 
 // DockEdge is the edge VibeNotch docks to on Linux ("top" unless set).
@@ -813,6 +838,9 @@ func Validate(cfg Config) error {
 	}
 	if cfg.Notch.Edge != "" && !ValidNotchEdge(cfg.Notch.Edge) {
 		return errors.New("VibeNotch edge must be top, bottom, left or right")
+	}
+	if cfg.Notch.Theme != "" && !ValidNotchTheme(cfg.Notch.Theme) {
+		return errors.New("VibeNotch theme must be auto or mono")
 	}
 	if o := cfg.Notch.Offset; o != nil && (math.IsNaN(*o) || *o < 0 || *o > 1) {
 		return errors.New("VibeNotch position must be between 0 and 1")

@@ -7,6 +7,8 @@ struct NotchFeed: Decodable, Equatable {
     var daemonUp: Bool = false
     var paused: Bool = false
     var pausedUntil: Int64?
+    /// VibeNotch palette: "auto" (noren's when set up) | "mono". Optional for older vibe-rpc.
+    var theme: String?
 
     var status: String = "stale"
     var statusLabel: String = ""

@@ -121,7 +121,7 @@ Start a session in one of your agents and it appears on your Discord profile. Ru
 | `vibe-rpc backfill <dir>`                                  | Import transcripts from an archive directory                            |
 | `vibe-rpc pause [30m\|2h\|off]`                            | Hide your Discord status for a while                                    |
 | `vibe-rpc private [on\|off\|name-only\|status]`            | Set Discord visibility for the current repository                       |
-| `vibe-rpc statusline`                                      | Print a one-line status for tmux, shell prompts or agent status bars    |
+| `vibe-rpc statusline [--format waybar] [--watch]`          | Print a one-line status for tmux, prompts or bars (noren, Waybar)       |
 | `vibe-rpc mcp [install\|uninstall]`                        | Run the MCP server, or register it with Antigravity                     |
 | `vibe-rpc notch [on\|off\|install\|move]`                  | Install, toggle or move VibeNotch                                       |
 | `vibe-rpc doctor [--fix]`                                  | Check hooks, config, daemon and Discord connection, and repair them     |
@@ -197,6 +197,58 @@ vibe-rpc notch off       # turn it off
 With Homebrew, VibeNotch is installed with vibe-rpc and `brew upgrade` updates both; you don't need `notch install`. Other installs keep VibeNotch in `~/Applications`, and `vibe-rpc upgrade` updates it along with the binary.
 
 The daemon keeps it running across logins. It needs no Accessibility or Screen Recording permission, and on Macs without a notch it sits at the top centre of the screen. To build it yourself (requires Xcode): `macos/VibeNotch/build-app.sh --install`.
+
+### Look
+
+VibeNotch draws its panel as rounded islands: a soft veil fill, a thin outline and a monospace font for numbers. You can pick the look in Settings → VibeNotch:
+
+- **Auto** (the default) uses [noren](#ecosystem-makiwm--noren)'s palette and font when you have it set up, and Monochrome otherwise.
+- **Monochrome** keeps the built-in palette.
+
+Both looks follow the Increase Contrast and Reduce Motion accessibility settings. With Reduce Motion, VibeNotch fades instead of springing, and the activity bars stop moving.
+
+## Ecosystem: makiwm & noren
+
+VibeNotch works with [makiwm](https://github.com/chauveaul/makiwm) (a scrolling window manager for macOS, like niri) and [noren](https://github.com/chauveaul/Noren) (a status bar for macOS, like Waybar). There is nothing to set up: VibeNotch finds their sockets by itself and works the same as before when they aren't running.
+
+| With | What happens |
+| ---- | ------------ |
+| noren | VibeNotch uses the colors and font in your noren style (`@define-color` names such as `fg`, `accent`, `red` and `green`), and recolors when you edit the style. Its side panels fit inside the `notch-margin` noren leaves free. |
+| makiwm | Clicking an alert focuses the agent's own window, including on another workspace. If the agent's app has several windows, VibeNotch picks the one whose title contains the project name. |
+| makiwm + noren | While an agent waits for you, its window is marked urgent, so its workspace button in noren turns red. The mark is cleared when you answer or focus the window. |
+| makiwm | The notch hides while the makiwm Overview is open, and VibeNotch notices when the agent's window is already focused. |
+
+### noren module
+
+`vibe-rpc statusline --format waybar --watch` prints a Waybar/noren JSON line each time your status changes. To add it as a noren module:
+
+```jsonc
+// ~/.config/noren/config.jsonc
+"modules-right": ["custom/vibe-rpc", "clock"],
+"custom/vibe-rpc": {
+  "exec": "vibe-rpc statusline --format waybar --watch",
+  "return-type": "json",
+  "on-click": "vibe-rpc serve"
+}
+```
+
+When an agent is working, the module shows the project and session time, for example `vibe-rpc · 12m`. When an agent is waiting for you, it shows `Claude Code needs you`. When nothing is running, it is hidden. The tooltip lists today's hours, tokens, cost and streak, and your plan limits. Each line also includes the highest plan-limit percentage as `percentage`, and these CSS classes:
+
+| Class | When |
+| ----- | ---- |
+| `working`, `thinking`, `compacting`, `waiting`, `dual`, `shipped` | The agent's status |
+| `attention` | An agent is asking for permission or a reply |
+| `idle`, `paused` | Nothing is running, or you paused vibe-rpc |
+| `claude`, `codex`, `antigravity`, … | Which agent is active |
+| `limit-high`, `limit-reached` | A plan limit is at 90 % or more, or at 100 % |
+
+```css
+/* ~/.config/noren/style.css */
+#custom-vibe-rpc.attention { color: @yellow; }
+#custom-vibe-rpc.limit-high { color: @red; }
+```
+
+The `--template` option works here too. It sets the module's text while an agent is working.
 
 ## VibeNotch on Linux
 

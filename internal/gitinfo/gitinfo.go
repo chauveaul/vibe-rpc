@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type info struct {
@@ -137,10 +138,7 @@ func LastCommitSubject(cwd string, maxLen int) string {
 			if t == "" || strings.HasPrefix(t, "#") {
 				continue
 			}
-			if len(t) > maxLen {
-				return t[:maxLen]
-			}
-			return t
+			return truncate(t, maxLen)
 		}
 	}
 	if b, err := os.ReadFile(filepath.Join(gitDir, "logs", "HEAD")); err == nil {
@@ -149,12 +147,21 @@ func LastCommitSubject(cwd string, maxLen int) string {
 			last := lines[len(lines)-1]
 			if tab := strings.IndexByte(last, '\t'); tab >= 0 {
 				msg := commitPfxRe.ReplaceAllString(strings.TrimSpace(last[tab+1:]), "")
-				if len(msg) > maxLen {
-					return msg[:maxLen]
-				}
-				return msg
+				return truncate(msg, maxLen)
 			}
 		}
 	}
 	return ""
+}
+
+// truncate cuts s to at most maxLen bytes without splitting a UTF-8 rune.
+func truncate(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	cut := maxLen
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }

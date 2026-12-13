@@ -233,6 +233,18 @@ func DayKey(tsMs int64) string {
 	return time.UnixMilli(tsMs).Local().Format("2006-01-02")
 }
 
+// streakNow is the clock for streak and day-count math; tests replace it.
+var streakNow = time.Now
+
+// calendarDays counts calendar days from a to b. Subtracting local
+// midnights and dividing by 24h is off by one across DST switches, where a
+// day lasts 23 or 25 hours.
+func calendarDays(a, b time.Time) int {
+	ay, am, ad := a.Date()
+	by, bm, bd := b.Date()
+	return int(time.Date(by, bm, bd, 0, 0, 0, 0, time.UTC).Sub(time.Date(ay, am, ad, 0, 0, 0, 0, time.UTC)).Hours() / 24)
+}
+
 func DayKeyAt(now time.Time, offsetDays int) string {
 	y, m, d := now.Local().Date()
 	t := time.Date(y, m, d-offsetDays, 0, 0, 0, 0, time.Local)
@@ -1410,9 +1422,9 @@ func AggregateFrom(cache *ScanCache) *Aggregate {
 		agg.BestDay = best
 
 		firstT, _ := time.ParseInLocation("2006-01-02", days[0], time.Local)
-		now := time.Now()
+		now := streakNow()
 		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
-		agg.DaysSinceFirst = int(today.Sub(firstT).Hours()/24) + 1
+		agg.DaysSinceFirst = calendarDays(firstT, today) + 1
 
 		offset := 0
 		if agg.ByDay[DayKeyAt(today, 0)] == nil {
@@ -1427,7 +1439,7 @@ func AggregateFrom(cache *ScanCache) *Aggregate {
 		var prevT time.Time
 		for i, k := range days {
 			curT, _ := time.ParseInLocation("2006-01-02", k, time.Local)
-			if i > 0 && int(curT.Sub(prevT).Hours()/24) == 1 {
+			if i > 0 && calendarDays(prevT, curT) == 1 {
 				run++
 			} else {
 				run = 1

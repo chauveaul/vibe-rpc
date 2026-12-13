@@ -109,6 +109,13 @@ func parseClaude(raw string) (key, tier string, ok bool) {
 }
 
 func parseGemini(raw string) (key, tier string, ok bool) {
+	return parseGeminiKey(raw, false)
+}
+
+// parseGeminiKey parses a Gemini model id. With keepZeroMinor an explicit
+// ".0" minor version stays in the key ("gemini-2-0-flash"), the form the
+// pricing table uses for x.0 models; otherwise it is dropped.
+func parseGeminiKey(raw string, keepZeroMinor bool) (key, tier string, ok bool) {
 	s := strings.ReplaceAll(bracketRe.ReplaceAllString(strings.ToLower(raw), ""), ".", "-")
 	rawParts := strings.Split(s, "-")
 	parts := make([]string, 0, len(rawParts))
@@ -141,13 +148,14 @@ func parseGemini(raw string) (key, tier string, ok bool) {
 	rest := parts[gIdx+1:]
 	i := 0
 	var major, minor int
-	hasMajor := false
+	hasMajor, hasMinor := false, false
 	if i < len(rest) && verRe.MatchString(rest[i]) {
 		major, _ = strconv.Atoi(rest[i])
 		hasMajor = true
 		i++
 		if i < len(rest) && verRe.MatchString(rest[i]) {
 			minor, _ = strconv.Atoi(rest[i])
+			hasMinor = true
 			i++
 		}
 	}
@@ -171,7 +179,7 @@ func parseGemini(raw string) (key, tier string, ok bool) {
 	if !hasMajor {
 		return "gemini-" + tier, tier, true
 	}
-	if minor > 0 {
+	if minor > 0 || (hasMinor && keepZeroMinor) {
 		return fmt.Sprintf("gemini-%d-%d-%s", major, minor, tier), tier, true
 	}
 	return fmt.Sprintf("gemini-%d-%s", major, tier), tier, true
@@ -190,9 +198,14 @@ func PricingKeyFor(modelID string) string {
 		}
 		return "sonnet"
 	}
-	if key, tier, ok := parseGemini(modelID); ok {
+	if key, tier, ok := parseGeminiKey(modelID, true); ok {
 		if _, exists := Table[key]; exists {
 			return key
+		}
+		if short, _, _ := parseGemini(modelID); short != key {
+			if _, exists := Table[short]; exists {
+				return short
+			}
 		}
 		if _, exists := Table["gemini-"+tier]; exists {
 			return "gemini-" + tier

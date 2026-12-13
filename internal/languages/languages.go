@@ -45,8 +45,9 @@ func Of(path string) string {
 		return lang
 	}
 	dot := strings.LastIndex(base, ".")
-	if dot <= 0 {
+	if dot < 0 {
 		return ""
 	}
+	// A dotfile's whole name is looked up too, so .env and .gitignore match.
 	return extToLang[strings.ToLower(base[dot:])]
 }

@@ -54,6 +54,7 @@ import dev.viberpc.android.model.NotchAttention
 import dev.viberpc.android.model.NotchFeed
 import dev.viberpc.android.model.NotchSession
 import dev.viberpc.android.model.QuotaBarView
+import dev.viberpc.android.model.NotchCopy
 import dev.viberpc.android.model.agentDisplayName
 import dev.viberpc.android.ui.theme.GlassCard
 import dev.viberpc.android.ui.theme.StatusDot
@@ -366,16 +367,15 @@ private fun AttentionCard(items: List<NotchAttention>) {
         Spacer(Modifier.height(8.dp))
         items.forEachIndexed { i, item ->
             if (i > 0) Spacer(Modifier.height(8.dp))
-            val tag = if (item.kind == "question") "Question" else "Permission"
+            val banner = NotchCopy.attention(item)
             Text(
-                text = "${agentDisplayName(item.source)} · $tag" +
-                    if (item.project.isNotBlank()) " (${item.project})" else "",
+                text = "${banner.subtitle} · ${banner.badge}",
                 color = VibeColors.Text,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = item.text,
+                text = banner.title,
                 color = VibeColors.TextSoft,
                 fontSize = 13.sp,
             )

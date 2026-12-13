@@ -94,9 +94,12 @@ func launchedVersion() string {
 // counts as stale once, then the record matches.
 func Stale(exe string) bool {
 	want := ""
-	if runtime.GOOS == "linux" {
+	switch runtime.GOOS {
+	case "linux":
 		want = linuxAppVersion(Find(exe))
-	} else {
+	case "windows":
+		want = windowsAppVersion(exe)
+	default:
 		want = AppVersion(Find(exe))
 	}
 	return want != "" && launchedVersion() != want

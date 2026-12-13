@@ -1,0 +1,26 @@
+name: Agent support
+description: A coding agent vibe-rpc doesn't track yet, or tracks wrongly
+labels: [agent]
+body:
+  - type: input
+    id: agent
+    attributes:
+      label: Agent and version
+      placeholder: "e.g. Codex CLI 0.80, or a new agent: link to it"
+    validations:
+      required: true
+  - type: textarea
+    id: hooks
+    attributes:
+      label: Hooks or plugins
+      description: Does the agent run commands on events (session start, tool use, stop)? Link its docs.
+  - type: textarea
+    id: transcripts
+    attributes:
+      label: Transcripts
+      description: Where does it write session history, and in what format? Don't paste real transcripts.
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What's wrong today?
+      description: For an agent vibe-rpc already supports, what it shows versus what the agent is doing.

@@ -194,7 +194,7 @@ func notchMarginCheck(conf *ecosystem.Config, state *ecosystem.NorenState, env e
 	switch {
 	case margin >= need:
 		c.Status = OK
-		c.Detail = fmt.Sprintf("bar %q: notch-margin %s fits %g pt ears with a %g pt gap", bar.Label, marginText, ecosystem.DefaultEarWidth, gap)
+		c.Detail = fmt.Sprintf("bar %q: notch-margin %s fits %g pt ears with %s %g pt gap", bar.Label, marginText, ecosystem.DefaultEarWidth, article(gap), gap)
 	case margin-gap >= 48:
 		c.Status = Warn
 		c.Detail = fmt.Sprintf("bar %q: notch-margin %s is under %g pt ears + %g pt gap, so VibeNotch narrows its ears to %g pt", bar.Label, marginText, ecosystem.DefaultEarWidth, gap, ear)
@@ -361,4 +361,13 @@ func quoteAll(ss []string) []string {
 		out[i] = fmt.Sprintf("%q", s)
 	}
 	return out
+}
+
+// article picks "a" or "an" for a number read aloud ("an 8 pt gap", "an 11 pt gap").
+func article(n float64) string {
+	s := fmt.Sprintf("%g", n)
+	if strings.HasPrefix(s, "8") || s == "11" || s == "18" || strings.HasPrefix(s, "11.") || strings.HasPrefix(s, "18.") {
+		return "an"
+	}
+	return "a"
 }

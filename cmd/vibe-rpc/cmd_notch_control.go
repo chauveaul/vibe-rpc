@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"runtime"
 
 	"github.com/spf13/cobra"
 
@@ -32,12 +33,26 @@ func newNotchControlCmds() []*cobra.Command {
 	}
 }
 
+// notchProcessRunning is notch.Running, swapped out in tests (the machine
+// running them may have a real VibeNotch open).
+var notchProcessRunning = notch.Running
+
 // runNotchControl forwards an action to the running VibeNotch.
 func runNotchControl(action string) error {
 	if !notch.Supported() {
-		return fmt.Errorf("VibeNotch runs on macOS and Linux only")
+		return fmt.Errorf("VibeNotch runs on macOS, Linux and Windows only")
+	}
+	if runtime.GOOS == "windows" {
+		return fmt.Errorf("`vibe-rpc notch %s` works with VibeNotch on macOS; the Windows tray has no panel to drive", action)
 	}
 	reply, err := notch.Control(action)
+	if errors.Is(err, notch.ErrNotRunning) && notchProcessRunning() {
+		// Running, but not listening: a VibeNotch without hotkey actions.
+		if runtime.GOOS == "linux" {
+			return fmt.Errorf("the Linux VibeNotch doesn't take hotkey actions yet")
+		}
+		return fmt.Errorf("this VibeNotch is too old for hotkey actions; update it with `vibe-rpc notch install` (or `vibe-rpc upgrade`)")
+	}
 	if err != nil {
 		return err
 	}

@@ -6,6 +6,8 @@
   "edge": "top",
   "offset": 0.5,
   "theme": "auto",
+  "display": "builtin",
+  "quietDuringFocus": true,
   "status": "idle",
   "statusLabel": "Idle",
   "active": false,

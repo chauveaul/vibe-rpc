@@ -44,23 +44,26 @@ func fixtureMs(d time.Duration) int64 { return fixtureNow.Add(d).UnixMilli() }
 func minimalNotchFeed() NotchFeed {
 	cfg := config.Default()
 	return NotchFeed{
-		Version:     "2.11.2",
-		Enabled:     true, // `vibe-rpc notch` turns it on
-		Edge:        cfg.Notch.DockEdge(),
-		Offset:      cfg.Notch.DockOffset(),
-		Theme:       cfg.Notch.ThemeName(),
-		Status:      "idle",
-		StatusLabel: "Idle",
-		AppName:     cfg.AppName,
-		Details:     "Away — no active session",
-		State:       "Open " + agentsOr(cfg) + " to start tracking",
-		Source:      "antigravity",
-		Today:       notchTodayFrom(nil, 0, nil),
-		Running:     []notchSession{},
-		Usage:       buildUsage(nil, nil, "", nil, "", "", fixtureNow),
-		Attention:   []notchAttention{},
-		Finished:    []notchFinished{},
-		LimitResets: []notchLimitReset{},
+		Version: "2.11.2",
+		Enabled: true, // `vibe-rpc notch` turns it on
+		Edge:    cfg.Notch.DockEdge(),
+		Offset:  cfg.Notch.DockOffset(),
+		Theme:   cfg.Notch.ThemeName(),
+		Display: cfg.Notch.DisplayName(),
+		// Quiet during Focus is on by default.
+		QuietDuringFocus: cfg.Notch.WantsQuietDuringFocus(),
+		Status:           "idle",
+		StatusLabel:      "Idle",
+		AppName:          cfg.AppName,
+		Details:          "Away — no active session",
+		State:            "Open " + agentsOr(cfg) + " to start tracking",
+		Source:           "antigravity",
+		Today:            notchTodayFrom(nil, 0, nil),
+		Running:          []notchSession{},
+		Usage:            buildUsage(nil, nil, "", nil, "", "", fixtureNow),
+		Attention:        []notchAttention{},
+		Finished:         []notchFinished{},
+		LimitResets:      []notchLimitReset{},
 	}
 }
 
@@ -77,6 +80,9 @@ func fullNotchFeed() NotchFeed {
 		Edge:        "left",
 		Offset:      0.25,
 		Theme:       "mono",
+		Display:     "focused",
+		// true is also the default; it's here so the key is checked.
+		QuietDuringFocus: true,
 
 		Status:       "working",
 		StatusLabel:  "Editing main.go",

@@ -46,7 +46,9 @@ Setup adds vibe-rpc's hooks to `~/.claude/settings.json` for `SessionStart`, `Us
 `PreCompact`, `PostCompact`, `Stop`, `StopFailure`, `SubagentStop` and `SessionEnd`, each marked
 `"_vibeRpc": true`. Your own hooks stay. `--no-claude` skips them.
 
-- For `PermissionRequest` the hook prints `{}`, so Claude Code always shows you its prompt.
+- For `PermissionRequest` the hook prints `{}`, so Claude Code shows you its prompt. On macOS you
+  can opt in to answering these prompts from VibeNotch instead (`decisions.enabled`,
+  [Allow or deny from the notch](vibenotch.md#allow-or-deny-from-the-notch)).
 - Claude Code's "waiting for your input" notification after every turn shows as **Waiting** on
   Discord but doesn't raise a VibeNotch alert. Permission prompts and `AskUserQuestion` do.
 - **Usage limits:** turn on **Claude Code usage limits** in Settings. vibe-rpc becomes the status
@@ -63,6 +65,8 @@ Setup merges vibe-rpc's hooks into `$CODEX_HOME/hooks.json` (default `~/.codex/h
 - The hook prints `{}`: an "allow" could skip Codex's own approval prompt.
 - `PermissionRequest` raises a VibeNotch alert; `apply_patch`'s target shows as the current file.
 - Codex doesn't record cost, so its API-equivalent cost shows as $0.
+- **Usage limits** need no setup: Codex writes its rate limits into its session logs, and vibe-rpc
+  reads the newest ones ([Usage limits](vibenotch.md#usage-limits)).
 
 ## OpenCode
 
@@ -89,6 +93,9 @@ Setup writes its own file, `$COPILOT_HOME/hooks/vibe-rpc.json` (default
 - History is read from `$COPILOT_HOME/session-state`. Copilot bills premium requests, not
   tokens, so cost shows as $0. Input and cache tokens are recorded only when a session exits
   normally; output tokens are always counted.
+- **Usage limits:** vibe-rpc counts the premium requests Copilot CLI on this computer used this
+  month. Set your plan's allowance in `budget.copilotPremiumRequests` to get a percentage and
+  alerts ([Usage limits](vibenotch.md#usage-limits)).
 - `~/.copilot` alone doesn't count as installed (Copilot in VS Code creates it too); setup looks
   for the `copilot` binary.
 

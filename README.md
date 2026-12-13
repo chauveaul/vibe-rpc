@@ -70,7 +70,11 @@ An overlay is also available as `inputs.vibe-rpc.overlays.default`.
 curl -fsSL https://raw.githubusercontent.com/chauveaul/vibe-rpc/main/install.sh | sh
 ```
 
-Set `VIBE_RPC_VERSION=2.4.1` to pin a version, or `VIBE_RPC_INSTALL_DIR=/usr/local/bin` to install somewhere else.
+To pin a version or install somewhere else, set `VIBE_RPC_VERSION` (a release number without the `v`) or `VIBE_RPC_INSTALL_DIR` for `sh`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/chauveaul/vibe-rpc/main/install.sh | VIBE_RPC_VERSION=X.Y.Z VIBE_RPC_INSTALL_DIR=/usr/local/bin sh
+```
 
 **Windows:** download the `.zip` for your CPU from [Releases](https://github.com/chauveaul/vibe-rpc/releases) and put `vibe-rpc.exe` on your `PATH`.
 
@@ -124,6 +128,8 @@ Start a session in one of your agents and it appears on your Discord profile. Ru
 | `vibe-rpc statusline [--format waybar] [--watch]`          | Print a one-line status for tmux, prompts or bars (noren, Waybar)       |
 | `vibe-rpc mcp [install\|uninstall]`                        | Run the MCP server, or register it with Antigravity                     |
 | `vibe-rpc notch [on\|off\|install\|move]`                  | Install, toggle or move VibeNotch                                       |
+| `vibe-rpc mobile [pair\|status\|rotate-token\|off]`         | Pair and manage the Android companion app                               |
+| `vibe-rpc assets export [dir]`                             | Save the built-in status GIFs, to upload to your own Discord app        |
 | `vibe-rpc doctor [--fix]`                                  | Check hooks, config, daemon and Discord connection, and repair them     |
 | `vibe-rpc upgrade [--check]`                               | Update to the latest release                                            |
 | `vibe-rpc uninstall`                                       | Stop the daemon and remove hooks, status lines, MCP entry and autostart |
@@ -196,6 +202,8 @@ vibe-rpc notch off       # turn it off
 
 With Homebrew, VibeNotch is installed with vibe-rpc and `brew upgrade` updates both; you don't need `notch install`. Other installs keep VibeNotch in `~/Applications`, and `vibe-rpc upgrade` updates it along with the binary.
 
+It has two looks, Auto (your [noren](#ecosystem-makiwm--noren) palette) and Monochrome ([Look](#look)), and works with [makiwm and noren](#ecosystem-makiwm--noren) when they run.
+
 The daemon keeps it running across logins. It needs no Accessibility or Screen Recording permission, and on Macs without a notch it sits at the top centre of the screen. To build it yourself (requires Xcode): `macos/VibeNotch/build-app.sh --install`.
 
 ### Look
@@ -262,6 +270,8 @@ vibe-rpc notch move left 0.3    # left edge, 30 % of the way down (0 is the top,
 vibe-rpc notch off              # turn it off
 ```
 
+The Linux VibeNotch uses its own dark palette; the Auto (noren) look and the makiwm integration are macOS only for now.
+
 VibeNotch comes inside the vibe-rpc binary, so it updates with it. It runs with your system's Python and GTK:
 
 | Distro          | Install                                                                                 |
@@ -304,7 +314,7 @@ cd android
 adb install app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Then open **vibe-rpc** on your phone, paste the `viberpc://pair?...` URI (or enter your PC's IP, port `47476`, and token manually), and pin any of the 4 widgets to your home screen. Over USB without Wi-Fi, run `adb reverse tcp:47476 tcp:47476` and use host `127.0.0.1`.
+Then open **vibe-rpc** on your phone, paste the `viberpc://pair?...` URI (or enter your PC's IP, port `47476`, and token manually), and pin any of the 5 widgets to your home screen. Over USB without Wi-Fi, run `adb reverse tcp:47476 tcp:47476` and use host `127.0.0.1`.
 
 ## Privacy
 
@@ -365,17 +375,20 @@ Where things live:
 | Path                                                       | Contents                                                          |
 | ---------------------------------------------------------- | ----------------------------------------------------------------- |
 | `cmd/vibe-rpc`                                             | CLI entry point and commands                                      |
+| `cmd/gen-gifs`                                             | Generator for the built-in status GIFs (`go run ./cmd/gen-gifs`)  |
 | `internal/daemon`, `internal/discord`, `internal/presence` | Background daemon, Discord IPC and card selection                 |
 | `internal/hook`, `internal/install`                        | Agent hook handler and hook installation                          |
 | `internal/scanner`, `internal/stats`, `internal/pricing`   | Transcript parsing, aggregation and cost estimates                |
 | `internal/server`                                          | Web dashboard, settings and Wrapped (HTML templates in `assets/`) |
 | `internal/tui`                                             | Terminal UI                                                       |
 | `internal/card`                                            | PNG card rendering                                                |
+| `internal/readmesync`                                      | `vibe-rpc readme-sync`: pushes PNG cards to a GitHub README branch |
 | `macos/VibeNotch`                                          | SwiftUI notch app                                                 |
 | `linux/vibenotch`                                          | Linux VibeNotch (Python + GTK 3), embedded in the binary          |
 | `android/`                                                 | Native Android companion app (Jetpack Compose + home widgets)     |
 | `nix/package.nix`, `flake.nix`                             | Nix package                                                       |
 | `scripts/`                                                 | Homebrew formula and AUR package generators                       |
+| `docs/`                                                    | Documentation site (mdBook), ADRs and release checklist           |
 
 ## License
 

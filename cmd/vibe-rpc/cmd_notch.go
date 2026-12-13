@@ -24,7 +24,7 @@ import (
 // Linux.
 func newNotchCmd() *cobra.Command {
 	notchCmd := &cobra.Command{
-		Use:   "notch [on|off|install|sign|move <edge> [offset]]",
+		Use:   "notch [on|off|install|sign|toggle|jump|move <edge> [offset]]",
 		Short: "Live status panel in the MacBook notch, or on a screen edge on Linux",
 		Long: `VibeNotch shows live agent status, usage bars and prompts. On macOS it lives
 in the MacBook notch. On Linux it docks to a screen edge: drag it to move it,
@@ -129,6 +129,7 @@ permissions across upgrades. Upgrades are then re-signed automatically.`,
 			return nil
 		},
 	}
+	notchCmd.AddCommand(newNotchControlCmds()...)
 	return notchCmd
 }
 

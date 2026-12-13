@@ -207,3 +207,14 @@ func TestArgumentValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestNotchControlNotRunning(t *testing.T) {
+	if !notch.Supported() {
+		t.Skip("VibeNotch is macOS and Linux only")
+	}
+	isolate(t)
+	for _, action := range []string{"toggle", "jump"} {
+		wantErr(t, execute(t, newNotchCmd(), action), "VibeNotch isn't running")
+	}
+	wantErr(t, execute(t, newNotchCmd(), "jump", "now"), "unknown command")
+}

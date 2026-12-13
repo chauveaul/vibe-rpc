@@ -40,7 +40,7 @@ var helpArgs = map[string]string{
 	"statcards":   "[kind]",
 	"readme-sync": "[setup|status|off]",
 	"assets":    "export [dir]",
-	"notch":     "[on|off|install|sign|move]",
+	"notch":     "[on|off|install|sign|toggle|jump|move]",
 	"mobile":    "[pair|status|rotate-token|off]",
 	"mcp":       "[install]",
 	"backfill":  "<dir>",

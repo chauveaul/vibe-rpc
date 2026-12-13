@@ -19,7 +19,9 @@ import (
 )
 
 var (
-	claudeModelRe = regexp.MustCompile(`(?i)(opus|sonnet|haiku|fable|mythos)[^\d]*(\d{1,2})(?:[-.](\d{1,2}))?`)
+	// The minor version must not run on into more digits, so a date
+	// suffix ("sonnet-4-20250514") isn't read as minor version 20.
+	claudeModelRe = regexp.MustCompile(`(?i)(opus|sonnet|haiku|fable|mythos)[^\d]*(\d{1,2})(?:[-.](\d{1,2})(?:\D|$))?`)
 	geminiModelRe = regexp.MustCompile(`(?i)^gemini[-_ ]?(?:(\d{1,2})(?:[.-](\d{1,2}))?[-_ ]?)?(.*)$`)
 	tplVarRe      = regexp.MustCompile(`\{(\w+)\}`)
 	dateDigitsRe  = regexp.MustCompile(`^\d{4,}$`)

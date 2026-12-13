@@ -146,6 +146,12 @@ func TestHumanModel(t *testing.T) {
 		// Claude.
 		{"claude-opus-4-5-20251101", "Opus 4.5"},
 		{"claude-opus-4-1", "Opus 4.1"},
+		{"claude-opus-4-1-20250805", "Opus 4.1"},
+		// A date suffix is not a minor version.
+		{"claude-sonnet-4-20250514", "Sonnet 4"},
+		{"claude-opus-4-20250514", "Opus 4"},
+		{"claude-opus-4-5-20251101[1m]", "Opus 4.5"},
+		{"claude-sonnet-4.5", "Sonnet 4.5"},
 		{"claude-haiku-4-5", "Haiku 4.5"},
 		{"claude-sonnet-4.6", "Sonnet 4.6"},
 		{"claude-opus-5", "Opus 5"},

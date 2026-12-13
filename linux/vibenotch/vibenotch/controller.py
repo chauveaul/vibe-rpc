@@ -6,17 +6,18 @@ import time
 
 from .alerts import (Banner, finished_banner, finished_banners, limit_reset_banner, limit_reset_banners,
                      usage_limit_banners, visible_alerts)
-from .compositor import Desktop
-from .drawing import edge_matrix, notch_path
-from .feed import fget, locate_binary
+from .compositor import Desktop, UrgencyMarks
+from .drawing import edge_matrix, notch_path, set_mono_family
+from .feed import all_limits, fget, locate_binary
 from .feedclient import FeedClient
-from .geometry import (ALERT, EDGES, EXPANDED, HIDDEN, LIMIT, LIVE, NOTCH_LEN, NOTCH_THICK, SHADOW_PAD, Rect,
-                       from_edge_frame, grow_inward, mode_size, shape_rect, to_edge_frame, vertical)
+from .geometry import (ALERT, ALERT_TOP_GAP, EDGES, EXPANDED, HIDDEN, LIMIT, LIVE, NOTCH_LEN, NOTCH_THICK, SHADOW_PAD,
+                       Rect, from_edge_frame, grow_inward, mode_size, radii, shape_rect, to_edge_frame, vertical)
 from .gtk import Gdk, GLib, GObject, Gtk, cairo
 from .images import AgentLogos, ArtLoader
 from .presence import Presence
 from .spring import Spring
 from .system import Store, pid_alive
+from .theme import ThemeWatcher
 from .views import UI
 from .window import Notch, layer_supported
 
@@ -56,7 +57,8 @@ class Controller:
 
         self.size_along, self.size_across = Spring(NOTCH_LEN), Spring(NOTCH_THICK)
         self.center = Spring(0)
-        self.top_r, self.bot_r, self.shadow = Spring(6), Spring(11), Spring(0)
+        self.top_r, self.bot_r = (Spring(v) for v in radii(HIDDEN))
+        self.shadow = Spring(0)
         self.fade = Spring(1)
         self.prev_content = None  # (kind, rect) fading out
         self.last_tick = None
@@ -73,6 +75,12 @@ class Controller:
         self.x11 = GObject.type_name(display.__gtype__) == "GdkX11Display"
         use_layer = not self.x11 and layer_supported()
         self.desktop = Desktop(self.x11)
+        self.urgent = UrgencyMarks()  # niri windows flagged for waiting agents
+        self.themes = ThemeWatcher()
+        settings = Gtk.Settings.get_default()
+        # GTK's "animations off" stands in for macOS's Reduce Motion: the
+        # activity bars hold still.
+        self.reduce_motion = settings is not None and not settings.get_property("gtk-enable-animations")
         self.win = Notch(self, use_layer)
         self.presence = Presence(self.on_presence)
 
@@ -86,9 +94,20 @@ class Controller:
         self.win.show_all()
         self.win.get_screen().connect("monitors-changed", lambda *a: self.relayout())
         self.relayout()
+        self.refresh_theme(force=True)
         self.refresh_resting()
         self.feed.start()
         GLib.timeout_add(1000, self._second)
+        GLib.timeout_add_seconds(3, lambda: (self.refresh_theme(), True)[1])
+
+    def refresh_theme(self, force=False):
+        """Picks up edits to waybar's style sheet (and its imports)."""
+        if self.themes.refresh(force) or force:
+            self.apply_theme()
+
+    def apply_theme(self):
+        set_mono_family(self.themes.theme.mono_family)
+        self.redraw(full=True)
 
     def _second(self):
         # Clocks, "12s ago" labels and limit subtitles tick once a second.
@@ -97,6 +116,9 @@ class Controller:
         return True
 
     def quit(self):
+        # Don't leave windows flagged for prompts nobody will clear now.
+        for wid in self.urgent.clear():
+            self.desktop.set_urgent(wid, False)
         self.feed.stop()
         Gtk.main_quit()
 
@@ -168,6 +190,8 @@ class Controller:
         if not f.get("enabled", True) and self.pinned is None:
             self.quit()  # turned off in Settings or with `vibe-rpc notch off`
             return
+        if self.themes.set_mode(f.get("theme") or "auto"):
+            self.apply_theme()
         pos = (f.get("edge") or "top", float(f.get("offset", 0.5)))
         if pos[0] not in EDGES:
             pos = ("top", pos[1])
@@ -237,8 +261,9 @@ class Controller:
         self.size_across.set(across, animate)
         dragging = bool(self.drag and self.drag.get("active"))
         self.center.set(er.x + er.w / 2, animate and not dragging)
-        self.top_r.set(14 if expanded else (10 if is_alert else 6), animate)
-        self.bot_r.set(30 if expanded else (22 if is_alert else 11), animate)
+        flare, radius = radii(self.kind)
+        self.top_r.set(flare, animate)
+        self.bot_r.set(radius, animate)
         self.shadow.set(0.55 if expanded else (0.4 if is_alert else 0), animate)
         if not animate:
             self.fade.set(1, animate=False)
@@ -277,8 +302,7 @@ class Controller:
         cr = cairo.Context(mask)
         cr.set_matrix(edge_matrix(self.edge, w, h))
         er = to_edge_frame(self.edge, self.target_rect(), w, h)
-        expanded, is_alert = self.kind == EXPANDED, self.kind in (ALERT, LIMIT)
-        notch_path(cr, er, 14 if expanded else (10 if is_alert else 6), 30 if expanded else (22 if is_alert else 11))
+        notch_path(cr, er, *radii(self.kind))
         cr.fill()
         region = Gdk.cairo_region_create_from_surface(mask)
         self.win.shape_combine_region(region)
@@ -500,13 +524,33 @@ class Controller:
         visible = visible_alerts(self.feed.feed, self.dismissed, self.is_front_app)
         if [a["id"] for a in visible] != [a["id"] for a in self.alerts] or visible != self.alerts:
             self.alerts = visible
+        self.update_urgency()
+
+    def update_urgency(self):
+        """On niri, flags each waiting agent's window urgent, so waybar's
+        niri/workspaces module lights its workspace up (`.urgent`), and
+        clears the flag once the prompt is answered or dismissed."""
+        if self.pinned is not None or self.desktop.kind != "niri":
+            return
+        waiting = [a for a in (fget(self.feed.feed, "attention") or [])
+                   if isinstance(a, dict) and a.get("id") and a["id"] not in self.dismissed]
+        if not waiting and not self.urgent.marks:
+            return
+        wins = self.desktop.niri_windows() if waiting else []
+        focused = next((w["id"] for w in wins if w.get("is_focused")), None)
+        to_set, to_unset = self.urgent.plan(waiting, wins, focused)
+        for wid in to_unset:
+            self.desktop.set_urgent(wid, False)
+        for wid in to_set:
+            self.desktop.set_urgent(wid, True)
 
     def check_usage_limits(self):
-        u = fget(self.feed.feed, "usage")
-        if not u:
+        f = self.feed.feed
+        if not f:
             return
-        added, changed = usage_limit_banners(u, self.notified_tiers, int(time.time() * 1000),
-                                             self.kind == EXPANDED)
+        # The feed's `limits` list covers every agent; an older vibe-rpc only sends `usage`.
+        added, changed = usage_limit_banners(fget(f, "usage") or {}, self.notified_tiers, int(time.time() * 1000),
+                                             self.kind == EXPANDED, limits=all_limits(f))
         if changed:
             self.store.set("notifiedLimitTiers", self.notified_tiers)
         for b in added:
@@ -592,7 +636,7 @@ class Controller:
         """Brings the agent's terminal/editor forward; the alert hides while
         it's in front and disappears once the prompt is answered."""
         pid = a.get("hostAppPid") or 0
-        if pid > 0 and pid_alive(pid) and self.desktop.focus(pid):
+        if pid > 0 and pid_alive(pid) and self.desktop.focus(pid, a.get("project") or ""):
             GLib.timeout_add(400, lambda: (self.refresh_resting(), False)[1])
             return
         self.dismiss_alert(a)  # nowhere to go: treat the click as "got it"
@@ -730,6 +774,25 @@ class Controller:
         cr.set_source_rgba(0, 0, 0, 1)
         cr.fill_preserve()
         cr.clip()
+
+        # The grown shapes get an island edge, fading in past the notch band
+        # so the part at the screen edge still reads as one with it. The
+        # stroke is 2 px wide and clipped to the shape, so 1 px shows.
+        strength = min(1.0, self.shadow.value / 0.4) if self.shadow.value > 0.01 else 0.0
+        if strength > 0:
+            e = self.themes.theme.edge
+            k = min(0.9, (NOTCH_THICK + ALERT_TOP_GAP) / max(er.h, 1.0))
+            cr.save()
+            cr.set_matrix(m)
+            notch_path(cr, er, self.top_r.value, self.bot_r.value)
+            g = cairo.LinearGradient(0, er.y, 0, er.maxy)
+            g.add_color_stop_rgba(0, e[0], e[1], e[2], 0)
+            g.add_color_stop_rgba(k, e[0], e[1], e[2], e[3] * strength)
+            g.add_color_stop_rgba(1, e[0], e[1], e[2], e[3] * strength)
+            cr.set_source(g)
+            cr.set_line_width(2)
+            cr.stroke()
+            cr.restore()
 
         self.hits = []
         fade = max(0.0, min(1.0, self.fade.value))

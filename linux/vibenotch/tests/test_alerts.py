@@ -1,7 +1,9 @@
 import time
 
-from vibenotch.alerts import (Banner, finished_banner, finished_banners, limit_reset_banner, limit_reset_banners,
-                              limit_subtitle, limit_tier, limit_window_key, usage_limit_banners, visible_alerts)
+from vibenotch.alerts import (Banner, finished_banner, finished_banners, limit_agent_name, limit_reset_banner,
+                              limit_reset_banners, limit_subtitle, limit_tier, limit_window_key, usage_limit_banners,
+                              visible_alerts, window_subtitle, window_word)
+from vibenotch.feed import all_limits, is_long_window, limits_from_usage
 from vibenotch.labels import agent_name, turn_length
 
 NOW_MS = 1_700_000_000_000
@@ -170,3 +172,55 @@ def test_finished_banner_text():
 def test_banner_born_now():
     before = time.monotonic()
     assert Banner("i", "claude", "t", "s").born >= before
+
+
+# -- the feed's `limits` list --------------------------------------------------------
+
+def lim(lid, agent, window, pct, resets=NOW_MS + 3_600_000, **kw):
+    return dict(id=lid, agent=agent, window=window, label=lid, pct=pct, resetsAt=resets, **kw)
+
+
+def test_all_limits_prefers_the_list_and_falls_back_to_usage():
+    listed = [lim("codex-5h", "codex", "5h", 0.5), {"no": "id"}, "junk"]
+    assert all_limits({"limits": listed, "usage": usage(0.9)}) == listed[:1]
+    assert all_limits({"limits": [], "usage": usage(0.9)}) == []  # an empty list is an answer too
+    rebuilt = all_limits({"usage": usage(0.9)})
+    assert [(x["id"], x["agent"], x["window"], x["label"]) for x in rebuilt] == [("claude-5h", "claude", "5h",
+                                                                                   "Claude 5h")]
+    agy = {"antigravity": {"source": "statusline", "pool": "3p", "session": {"pct": 0.1}, "week": {"pct": 0.2}}}
+    assert [x["id"] for x in limits_from_usage(agy)] == ["agy-3p-5h", "agy-3p-7d"]
+    assert limits_from_usage({"claude": {"source": "setup", "session": {"pct": 1}}}) == []
+
+
+def test_window_words_and_names():
+    assert [window_word(w) for w in ("5h", "week", "7d", "month", "30d")] == ["5h", "weekly", "weekly", "monthly",
+                                                                             "30d"]
+    assert [is_long_window(w) for w in ("5h", "week", "7d", "month", "30d", "")] == [False, True, True, True, True,
+                                                                                     False]
+    assert [limit_agent_name(a) for a in ("claude", "codex", "copilot", "antigravity")] == [
+        "Claude", "Codex", "Copilot", "Antigravity"]
+
+
+def test_window_subtitle():
+    assert window_subtitle(None, "5h", 0) == "5-hour window"
+    assert window_subtitle(None, "month", 0) == "Monthly"
+    assert window_subtitle(None, "30d", 0) == "30d window"
+    assert window_subtitle("3p", "week", 0) == "3P weekly"
+    assert window_subtitle("gemini", "5h", NOW_MS).startswith("Gemini pool · resets in ")
+    now = NOW_MS / 1000
+    far = time.localtime(now + 20 * 86400)
+    assert window_subtitle(None, "month", (now + 20 * 86400) * 1000, now=now) == \
+        "Monthly · resets %s %d" % (time.strftime("%b", far), far.tm_mday)
+
+
+def test_limit_banners_from_the_list_cover_any_agent():
+    tiers = {}
+    limits = [lim("codex-week", "codex", "week", 0.96), lim("copilot-month", "copilot", "month", 0, noPct=True,
+                                                            value="37 req"),
+              lim("claude-5h", "claude", "5h", 0.5)]
+    added, changed = usage_limit_banners({}, tiers, NOW_MS, False, limits=limits)
+    assert changed and [b.id for b in added] == ["codex-week:%d:95" % (NOW_MS + 3_600_000)]
+    assert added[0].title == "Codex weekly limit at 96%" and added[0].source == "codex"
+    assert added[0].subtitle.startswith("Weekly · resets ")
+    # The list replaces usage entirely: usage's Claude window at 91 % isn't read.
+    assert usage_limit_banners(usage(0.91), {}, NOW_MS, False, limits=[]) == ([], False)

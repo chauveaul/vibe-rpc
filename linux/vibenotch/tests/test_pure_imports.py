@@ -7,7 +7,7 @@ import sys
 
 from conftest import APP_DIR
 
-PURE = ["cli", "geometry", "theme", "labels", "alerts", "spring", "system", "feed", "compositor"]
+PURE = ["cli", "geometry", "palette", "theme", "labels", "alerts", "spring", "system", "feed", "compositor"]
 
 
 def test_pure_modules_import_without_gi_or_cairo():

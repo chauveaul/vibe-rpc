@@ -6,7 +6,7 @@ the controller calls them, then handles timers and redraws.
 
 import time
 
-from .feed import fget
+from .feed import is_long_window, limits_from_usage
 from .labels import agent_name, is_today, resets_label, turn_length
 
 
@@ -28,15 +28,40 @@ def limit_window_key(source, pool, window):
     return "agy-%s-%s" % (pool or "gemini", window)
 
 
-def limit_subtitle(pool, is_week, resets_at):
+def limit_agent_name(agent):
+    """An agent in limit banners: "Claude", else its usual name."""
+    return "Claude" if agent == "claude" else agent_name(agent)
+
+
+def window_word(window):
+    """A window in banner titles: "5h", "weekly", "monthly", or as sent ("30d")."""
+    return {"week": "weekly", "7d": "weekly", "month": "monthly"}.get(window, window)
+
+
+def window_subtitle(pool, window, resets_at, now=None):
+    """"5-hour window · resets in 2h 14m", "Gemini weekly · resets Fri",
+    "Monthly · resets Jul 1": windows spanning days give the reset's day (a
+    date past six days out, where a weekday would be ambiguous), shorter
+    ones a countdown (AlertModel.limitSubtitle)."""
+    long_ = is_long_window(window)
     if pool:
         name = "3P" if pool == "3p" else "Gemini"
-        prefix = "%s weekly" % name if is_week else "%s pool" % name
+        prefix = "%s weekly" % name if long_ else "%s pool" % name
     else:
-        prefix = "Weekly" if is_week else "5-hour window"
+        prefix = {"5h": "5-hour window", "week": "Weekly", "7d": "Weekly", "month": "Monthly"}.get(
+            window, "%s window" % window)
     if resets_at <= 0:
         return prefix
-    return resets_label(prefix, resets_at, is_week)
+    if long_:
+        now = time.time() if now is None else now
+        t = resets_at / 1000.0
+        fmt = "%H:%M" if is_today(t) else ("%b %-d" if t - now > 6 * 86400 else "%a")
+        return "%s · resets %s" % (prefix, time.strftime(fmt, time.localtime(t)))
+    return resets_label(prefix, resets_at, False)
+
+
+def limit_subtitle(pool, is_week, resets_at):
+    return window_subtitle(pool, "week" if is_week else "5h", resets_at)
 
 
 def limit_reset_subtitle(source, pool, window, reset_at_ms):
@@ -88,9 +113,10 @@ def limit_tier(pct):
     return 100 if pct >= 100 else 95 if pct >= 95 else 90 if pct >= 90 else 0
 
 
-def usage_limit_banners(usage, notified_tiers, now_ms, expanded):
+def usage_limit_banners(usage, notified_tiers, now_ms, expanded, limits=None):
     """Banners for usage windows that crossed 90, 95 or 100 % since the last
-    warning. notified_tiers maps "<window>:<resetsAt>" to the highest tier
+    warning: the feed's `limits` list when given (any agent), else the
+    windows `usage` implies. notified_tiers maps "<id>:<resetsAt>" to the highest tier
     already shown in that cycle; it's updated in place, and the second value
     returned says whether it changed (so it can be saved). While the panel is
     open the tiers are recorded but no banner is made: the Usage card shows it."""
@@ -103,22 +129,14 @@ def usage_limit_banners(usage, notified_tiers, now_ms, expanded):
         if 0 < reset_ms <= now_ms:
             del notified_tiers[key]
             changed = True
-    cands = []
-    if fget(usage, "claude", "source") == "statusline":
-        for win, wk in (("session", "5h"), ("week", "7d")):
-            w = fget(usage, "claude", win)
-            if w:
-                cands.append(("claude-%s" % wk, "claude", None, wk == "7d", w))
-    if fget(usage, "antigravity", "source") == "statusline":
-        pool = fget(usage, "antigravity", "pool") or "gemini"
-        for win, wk in (("session", "5h"), ("week", "7d")):
-            w = fget(usage, "antigravity", win)
-            if w:
-                cands.append(("agy-%s-%s" % (pool, wk), "antigravity", pool, wk == "7d", w))
+    lims = limits_from_usage(usage) if limits is None else limits
     added = []
-    for key, source, pool, is_week, w in cands:
-        pct = int(round(float(w.get("pct", 0)) * 100))
-        resets_at = int(w.get("resetsAt", 0) or 0)
+    for lim in lims:
+        if not isinstance(lim, dict) or not lim.get("id") or lim.get("noPct"):
+            continue  # a count without a known limit has nothing to warn about
+        key, source, pool, window = lim["id"], lim.get("agent") or "", lim.get("pool"), lim.get("window") or ""
+        pct = int(round(float(lim.get("pct") or 0) * 100))
+        resets_at = int(lim.get("resetsAt") or 0)
         cycle = "%s:%d" % (key, resets_at)
         if pct < 85 and resets_at == 0 and cycle in notified_tiers:
             del notified_tiers[cycle]
@@ -130,12 +148,11 @@ def usage_limit_banners(usage, notified_tiers, now_ms, expanded):
         changed = True
         if expanded:
             continue  # already looking at the Usage card
-        agent = "Claude" if source == "claude" else "Antigravity"
-        label = "weekly" if is_week else "5h"
+        agent, label = limit_agent_name(source), window_word(window)
         title = "%s %s limit reached" % (agent, label) if threshold >= 100 \
             else "%s %s limit at %d%%" % (agent, label, pct)
         added.append(Banner("%s:%d" % (cycle, threshold), source, title,
-                            limit_subtitle(pool, is_week, resets_at), threshold=threshold, pct=pct))
+                            window_subtitle(pool, window, resets_at), threshold=threshold, pct=pct))
     return added, changed
 
 

@@ -2,7 +2,8 @@ import json
 
 import pytest
 
-from vibenotch.compositor import Desktop, detect_backend, sway_focused_pid
+from vibenotch.compositor import (Desktop, UrgencyMarks, detect_backend, niri_action, niri_window_for, parse_niri_windows,
+                                  sway_focused_pid)
 
 
 def which_of(*tools):
@@ -118,3 +119,110 @@ def test_is_front_app_by_pid_or_executable():
     assert d.is_front_app(0, "/usr/bin/kitty", exe_of=exe)
     assert not d.is_front_app(51, "/usr/bin/foot", exe_of=exe)
     assert not desktop({}, (), FakeRun()).is_front_app(50, "/usr/bin/kitty", exe_of=exe)
+
+
+# -- niri: the exact window, urgency ------------------------------------------------
+
+NIRI = {"NIRI_SOCKET": "/n"}
+WINDOWS = [{"id": 3, "pid": 10, "title": "foot — vibe-rpc", "is_focused": False},
+           {"id": 4, "pid": 10, "title": "foot — makiwm", "is_focused": True, "is_urgent": False},
+           {"id": 5, "pid": 20, "title": "Code", "is_urgent": True},
+           {"id": 6, "pid": 30, "title": "vibe-rpc"}, {"id": 7, "pid": 30, "title": "vibe-rpc docs"}]
+
+
+def test_niri_action_commands():
+    # niri msg action <name> --id <id>, as niri-ipc's Action enum spells them.
+    assert niri_action("focus-window", 9) == ["niri", "msg", "action", "focus-window", "--id", "9"]
+    assert niri_action("set-window-urgent", 9)[3] == "set-window-urgent"
+    assert niri_action("unset-window-urgent", 9)[3] == "unset-window-urgent"
+
+
+def test_parse_niri_windows_drops_junk():
+    assert parse_niri_windows(json.dumps(WINDOWS + [{"title": "no id"}, 5])) == WINDOWS
+    for bad in (None, "", "not json", '{"Err": "x"}'):
+        assert parse_niri_windows(bad) == []
+
+
+@pytest.mark.parametrize("pid,project,want", [
+    (20, "", 5),  # the app's only window
+    (10, "vibe-rpc", 3),  # several: the one whose title names the project
+    (10, "VIBE-RPC", 3),
+    (10, "", None),  # several and no project: can't tell
+    (10, "noren", None),
+    (30, "vibe-rpc", None),  # two titles match: can't tell
+    (99, "x", None),
+    (0, "vibe-rpc", None),
+])
+def test_niri_window_for(pid, project, want):
+    w = niri_window_for(WINDOWS, pid, project)
+    assert (w["id"] if w else None) == want
+
+
+def test_focus_niri_prefers_the_projects_window():
+    run = FakeRun({("niri", "msg", "--json", "windows"): json.dumps(WINDOWS)})
+    assert desktop(NIRI, ("niri",), run).focus(10, "makiwm")
+    assert run.calls[-1] == ["niri", "msg", "action", "focus-window", "--id", "4"]
+    run = FakeRun({("niri", "msg", "--json", "windows"): json.dumps(WINDOWS)})
+    assert desktop(NIRI, ("niri",), run).focus(10)  # can't tell: the app's first window
+    assert run.calls[-1][-1] == "3"
+
+
+def test_set_urgent_runs_niri_and_only_on_niri():
+    run = FakeRun()
+    d = desktop(NIRI, ("niri",), run)
+    assert d.set_urgent(4, True) and d.set_urgent(4, False)
+    assert run.calls == [niri_action("set-window-urgent", 4), niri_action("unset-window-urgent", 4)]
+    run = FakeRun({tuple(niri_action("set-window-urgent", 4)): None})  # an older niri refuses
+    assert not desktop(NIRI, ("niri",), run).set_urgent(4, True)
+    run = FakeRun()
+    assert not desktop({"SWAYSOCK": "/s"}, ("swaymsg",), run).set_urgent(4, True)
+    assert run.calls == []
+
+
+def test_niri_windows_are_cached_briefly():
+    now = [100.0]
+    run = FakeRun({("niri", "msg", "--json", "windows"): json.dumps(WINDOWS)})
+    d = Desktop(env=NIRI, which=which_of("niri"), run=run, clock=lambda: now[0])
+    assert d.niri_windows() == WINDOWS and d.niri_windows() == WINDOWS
+    assert len(run.calls) == 1
+    now[0] += 1
+    d.niri_windows()
+    assert len(run.calls) == 2
+    assert Desktop(env={}, which=which_of(), run=run).niri_windows() == []
+
+
+def prompt(aid, pid, project=""):
+    return {"id": aid, "hostAppPid": pid, "project": project}
+
+
+def test_urgency_marks_flag_once_and_clear_when_answered():
+    m = UrgencyMarks()
+    # Waiting in Code (5, already urgent) and in the vibe-rpc terminal (3).
+    assert m.plan([prompt("a", 20), prompt("b", 10, "vibe-rpc")], WINDOWS, focused_id=4) == ([3], [])
+    assert m.marks == {"a": 5, "b": 3}
+    assert m.plan([prompt("a", 20), prompt("b", 10, "vibe-rpc")], WINDOWS, focused_id=4) == ([], [])  # once
+    # "b" answered: its window is unflagged; "a" is still waiting.
+    assert m.plan([prompt("a", 20)], WINDOWS, focused_id=4) == ([], [3])
+    assert m.plan([], WINDOWS) == ([], [5])
+    assert m.marks == {}
+
+
+def test_urgency_marks_skip_focused_unknown_and_shared_windows():
+    m = UrgencyMarks()
+    # The focused window isn't flagged (you're already there), but it's remembered.
+    assert m.plan([prompt("a", 10, "makiwm")], WINDOWS, focused_id=4) == ([], [])
+    assert m.marks == {"a": 4}
+    # Can't tell which window: nothing is flagged.
+    assert m.plan([prompt("a", 10, "makiwm"), prompt("x", 10)], WINDOWS) == ([], [])
+    # Two prompts in one window: it stays flagged until both are answered.
+    m = UrgencyMarks()
+    assert m.plan([prompt("p", 10, "vibe-rpc"), prompt("q", 10, "vibe-rpc")], WINDOWS) == ([3], [])
+    assert m.plan([prompt("q", 10, "vibe-rpc")], WINDOWS) == ([], [])
+    assert m.plan([], WINDOWS) == ([], [3])
+
+
+def test_urgency_marks_clear_for_quitting():
+    m = UrgencyMarks()
+    m.plan([prompt("a", 20), prompt("b", 10, "vibe-rpc")], WINDOWS)
+    assert m.clear() == [3, 5]
+    assert m.marks == {} and m.clear() == []

@@ -22,6 +22,6 @@ VIBENOTCH_DRYRUN=<file> logs button actions to <file> instead of running them.
 """
 
 # The modules that only do arithmetic, text and process plumbing (cli,
-# geometry, theme, labels, alerts, spring, system, feed, compositor) import
+# geometry, palette, theme, labels, alerts, spring, system, feed, compositor) import
 # without GTK, so their tests run anywhere. Everything that touches GTK, GLib
 # or cairo gets them through vibenotch.gtk.

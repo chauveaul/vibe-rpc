@@ -14,6 +14,7 @@ import (
 	"github.com/chauveaul/vibe-rpc/internal/config"
 	"github.com/chauveaul/vibe-rpc/internal/daemon"
 	"github.com/chauveaul/vibe-rpc/internal/discord"
+	"github.com/chauveaul/vibe-rpc/internal/ecosystem"
 	"github.com/chauveaul/vibe-rpc/internal/install"
 	"github.com/chauveaul/vibe-rpc/internal/paths"
 	"github.com/chauveaul/vibe-rpc/internal/privacy"
@@ -34,6 +35,8 @@ type Check struct {
 	Status Status `json:"status"`
 	Detail string `json:"detail"`
 	Fix    string `json:"fix,omitempty"`
+	// Section groups related checks ("Ecosystem"); empty for the core ones.
+	Section string `json:"section,omitempty"`
 }
 
 func IPCStateFromLog(logText string) (state, detail string) {
@@ -89,189 +92,33 @@ func checkClaudeRPCConflict() *Check {
 	return nil
 }
 
+// What Run and Fix look at beyond the files internal/paths points to, so
+// tests can fake a running daemon, a Discord socket, another OS, or makiwm
+// and noren without touching the real ones.
+var (
+	goos           = runtime.GOOS
+	alivePID       = daemon.AlivePID
+	discordSockets = discord.CandidatePaths
+	ecosystemEnv   = ecosystem.DefaultEnv
+)
+
 func Run() []Check {
 	var checks []Check
+	checks = append(checks, binaryCheck())
 
-	// 1. Native Go binary
-	exe, _ := os.Executable()
-	checks = append(checks, Check{
-		Name:   "Binary",
-		Status: OK,
-		Detail: fmt.Sprintf("vibe-rpc v%s (%s, %s/%s) at %s", paths.Version, runtime.Version(), runtime.GOOS, runtime.GOARCH, exe),
-	})
-
-	// 2. Config & Client ID
-	cfg := config.Load()
-	cidClass := config.ClassifyClientID(cfg.ClientID)
-	switch cidClass {
-	case "ok":
-		checks = append(checks, Check{
-			Name:   "Config",
-			Status: OK,
-			Detail: fmt.Sprintf("%s (clientId=%s, appName=%q, sources=agy:%v,claude:%v)",
-				paths.ConfigPath(), cfg.ClientID, cfg.AppName, cfg.Sources.WantAntigravity(), cfg.Sources.WantClaude()),
-		})
-	default:
-		checks = append(checks, Check{
-			Name:   "Config",
-			Status: Fail,
-			Detail: fmt.Sprintf("clientId is %s in %s", cidClass, paths.ConfigPath()),
-			Fix:    "Run `vibe-rpc settings` or edit config.json to set a valid 17–21 digit Discord Application ID",
-		})
-	}
-
-	// 3. Antigravity hooks
-	if b, err := os.ReadFile(paths.AgyHooksPath()); err != nil {
-		checks = append(checks, Check{
-			Name:   "Antigravity hooks",
-			Status: Fail,
-			Detail: fmt.Sprintf("%s not found", paths.AgyHooksPath()),
-			Fix:    "Run `vibe-rpc setup` or `vibe-rpc doctor --fix`",
-		})
-	} else {
-		var m map[string]any
-		if json.Unmarshal(b, &m) == nil && m[install.AgyHookGroupKey] != nil {
-			checks = append(checks, Check{
-				Name:   "Antigravity hooks",
-				Status: OK,
-				Detail: fmt.Sprintf("wired in %s", paths.AgyHooksPath()),
-			})
-		} else {
-			checks = append(checks, Check{
-				Name:   "Antigravity hooks",
-				Status: Fail,
-				Detail: fmt.Sprintf("%s exists but missing %q group", paths.AgyHooksPath(), install.AgyHookGroupKey),
-				Fix:    "Run `vibe-rpc setup` or `vibe-rpc doctor --fix`",
-			})
-		}
-	}
-
-	// 4. Claude Code hooks (if enabled)
+	var loadErr string
+	cfg := config.LoadFrom(paths.ConfigPath(), func(msg string) { loadErr = msg })
+	checks = append(checks, configCheck(cfg, loadErr), agyHooksCheck())
 	if cfg.Sources.WantClaude() {
-		if b, err := os.ReadFile(paths.ClaudeSettingsPath()); err != nil {
-			checks = append(checks, Check{
-				Name:   "Claude Code hooks",
-				Status: Warn,
-				Detail: fmt.Sprintf("%s not found (passive transcript & claude-rpc state tracking still active)", paths.ClaudeSettingsPath()),
-				Fix:    "Run `vibe-rpc setup` to wire live Claude Code hooks",
-			})
-		} else if strings.Contains(string(b), `"_vibeRpc"`) || strings.Contains(string(b), "vibe-rpc hook") {
-			checks = append(checks, Check{
-				Name:   "Claude Code hooks",
-				Status: OK,
-				Detail: fmt.Sprintf("wired in %s", paths.ClaudeSettingsPath()),
-			})
-		} else {
-			checks = append(checks, Check{
-				Name:   "Claude Code hooks",
-				Status: Warn,
-				Detail: fmt.Sprintf("%s exists without vibe-rpc hooks", paths.ClaudeSettingsPath()),
-				Fix:    "Run `vibe-rpc setup` or `vibe-rpc doctor --fix`",
-			})
-		}
+		checks = append(checks, claudeHooksCheck())
 	}
-
-	// 5. Daemon status & heartbeat
-	pid := daemon.AlivePID()
-	if pid > 0 {
-		info := daemon.ReadInfo("")
-		extra := ""
-		if info != nil && info.BeatAt > 0 {
-			age := time.Since(time.UnixMilli(info.BeatAt)).Round(time.Second)
-			extra = fmt.Sprintf(", heartbeat %s ago", age)
-		}
-		checks = append(checks, Check{
-			Name:   "Daemon",
-			Status: OK,
-			Detail: fmt.Sprintf("running (pid %d%s)", pid, extra),
-		})
-	} else {
-		checks = append(checks, Check{
-			Name:   "Daemon",
-			Status: Warn,
-			Detail: "not running",
-			Fix:    "Run `vibe-rpc start` or `vibe-rpc doctor --fix`",
-		})
-	}
-
-	// 6. Discord IPC socket & log
-	logBytes, _ := os.ReadFile(paths.LogPath())
-	ipcState, _ := IPCStateFromLog(string(logBytes))
-	bridge := BridgeFromLog(string(logBytes))
-	sockFound := ""
-	for _, p := range discord.CandidatePaths() {
-		if _, err := os.Stat(p); err == nil {
-			sockFound = p
-			break
-		}
-	}
-	switch {
-	case ipcState == "connected":
-		via := "desktop client"
-		if bridge {
-			via = "arRPC / Vesktop bridge"
-		}
-		checks = append(checks, Check{
-			Name:   "Discord IPC",
-			Status: OK,
-			Detail: fmt.Sprintf("connected (%s)", via),
-		})
-	case sockFound != "":
-		checks = append(checks, Check{
-			Name:   "Discord IPC",
-			Status: OK,
-			Detail: fmt.Sprintf("socket present at %s (log state: %s)", sockFound, ipcState),
-		})
-	default:
-		checks = append(checks, Check{
-			Name:   "Discord IPC",
-			Status: Warn,
-			Detail: "no Discord IPC socket found (is Discord open?)",
-		})
-	}
-
-	// 7. Concurrent claude-rpc daemon check
+	checks = append(checks, daemonCheck(), discordCheck())
 	if c := checkClaudeRPCConflict(); c != nil {
 		checks = append(checks, *c)
 	}
+	checks = append(checks, transcriptsCheck(), aggregateCheck())
 
-	// 8. Transcript directories & aggregate
-	agyDirs := scanner.DiscoverBrainDirs()
-	ccDirs := scanner.DiscoverClaudeProjectDirs()
-	if len(agyDirs) == 0 && len(ccDirs) == 0 {
-		checks = append(checks, Check{
-			Name:   "Transcripts",
-			Status: Warn,
-			Detail: "no Antigravity brain or Claude Code project directories found yet",
-		})
-	} else {
-		checks = append(checks, Check{
-			Name:   "Transcripts",
-			Status: OK,
-			Detail: fmt.Sprintf("%d Antigravity dir(s), %d Claude Code dir(s)", len(agyDirs), len(ccDirs)),
-		})
-	}
-
-	if agg := scanner.ReadAggregate(); agg != nil {
-		checks = append(checks, Check{
-			Name:   "Aggregate cache",
-			Status: OK,
-			Detail: fmt.Sprintf("%d sessions (%d agy, %d claude) in %s",
-				agg.Sessions,
-				agg.BySource["antigravity"].Sessions,
-				agg.BySource["claude"].Sessions,
-				paths.AggregatePath()),
-		})
-	} else {
-		checks = append(checks, Check{
-			Name:   "Aggregate cache",
-			Status: Warn,
-			Detail: "not built yet",
-			Fix:    "Run `vibe-rpc scan`",
-		})
-	}
-
-	// 9. Current directory privacy
+	// Current directory privacy
 	if cwd, err := os.Getwd(); err == nil {
 		res := privacy.Resolve(cwd, cfg)
 		checks = append(checks, Check{
@@ -281,7 +128,195 @@ func Run() []Check {
 		})
 	}
 
+	if goos == "darwin" {
+		checks = append(checks, ecosystemChecks(ecosystemEnv(), cfg)...)
+	}
 	return checks
+}
+
+func binaryCheck() Check {
+	exe, _ := os.Executable()
+	return Check{
+		Name:   "Binary",
+		Status: OK,
+		Detail: fmt.Sprintf("vibe-rpc v%s (%s, %s/%s) at %s", paths.Version, runtime.Version(), goos, runtime.GOARCH, exe),
+	}
+}
+
+// configCheck reports the Discord client ID, and a config.json that doesn't
+// parse: vibe-rpc then quietly runs on defaults, which is easy to miss.
+func configCheck(cfg config.Config, loadErr string) Check {
+	if loadErr != "" {
+		return Check{
+			Name:   "Config",
+			Status: Fail,
+			Detail: loadErr,
+			Fix:    "Fix the JSON in " + paths.ConfigPath() + " or run `vibe-rpc settings`",
+		}
+	}
+	if cidClass := config.ClassifyClientID(cfg.ClientID); cidClass != "ok" {
+		return Check{
+			Name:   "Config",
+			Status: Fail,
+			Detail: fmt.Sprintf("clientId is %s in %s", cidClass, paths.ConfigPath()),
+			Fix:    "Run `vibe-rpc settings` or edit config.json to set a valid 17–21 digit Discord Application ID",
+		}
+	}
+	return Check{
+		Name:   "Config",
+		Status: OK,
+		Detail: fmt.Sprintf("%s (clientId=%s, appName=%q, sources=agy:%v,claude:%v)",
+			paths.ConfigPath(), cfg.ClientID, cfg.AppName, cfg.Sources.WantAntigravity(), cfg.Sources.WantClaude()),
+	}
+}
+
+func agyHooksCheck() Check {
+	b, err := os.ReadFile(paths.AgyHooksPath())
+	if err != nil {
+		return Check{
+			Name:   "Antigravity hooks",
+			Status: Fail,
+			Detail: fmt.Sprintf("%s not found", paths.AgyHooksPath()),
+			Fix:    "Run `vibe-rpc setup` or `vibe-rpc doctor --fix`",
+		}
+	}
+	var m map[string]any
+	if json.Unmarshal(b, &m) == nil && m[install.AgyHookGroupKey] != nil {
+		return Check{
+			Name:   "Antigravity hooks",
+			Status: OK,
+			Detail: fmt.Sprintf("wired in %s", paths.AgyHooksPath()),
+		}
+	}
+	return Check{
+		Name:   "Antigravity hooks",
+		Status: Fail,
+		Detail: fmt.Sprintf("%s exists but missing %q group", paths.AgyHooksPath(), install.AgyHookGroupKey),
+		Fix:    "Run `vibe-rpc setup` or `vibe-rpc doctor --fix`",
+	}
+}
+
+func claudeHooksCheck() Check {
+	b, err := os.ReadFile(paths.ClaudeSettingsPath())
+	switch {
+	case err != nil:
+		return Check{
+			Name:   "Claude Code hooks",
+			Status: Warn,
+			Detail: fmt.Sprintf("%s not found (passive transcript & claude-rpc state tracking still active)", paths.ClaudeSettingsPath()),
+			Fix:    "Run `vibe-rpc setup` to wire live Claude Code hooks",
+		}
+	case strings.Contains(string(b), `"_vibeRpc"`) || strings.Contains(string(b), "vibe-rpc hook"):
+		return Check{
+			Name:   "Claude Code hooks",
+			Status: OK,
+			Detail: fmt.Sprintf("wired in %s", paths.ClaudeSettingsPath()),
+		}
+	default:
+		return Check{
+			Name:   "Claude Code hooks",
+			Status: Warn,
+			Detail: fmt.Sprintf("%s exists without vibe-rpc hooks", paths.ClaudeSettingsPath()),
+			Fix:    "Run `vibe-rpc setup` or `vibe-rpc doctor --fix`",
+		}
+	}
+}
+
+// daemonCheck reports whether the daemon runs and how fresh its heartbeat is.
+func daemonCheck() Check {
+	pid := alivePID()
+	if pid <= 0 {
+		return Check{
+			Name:   "Daemon",
+			Status: Warn,
+			Detail: "not running",
+			Fix:    "Run `vibe-rpc start` or `vibe-rpc doctor --fix`",
+		}
+	}
+	extra := ""
+	if info := daemon.ReadInfo(""); info != nil && info.BeatAt > 0 {
+		age := time.Since(time.UnixMilli(info.BeatAt)).Round(time.Second)
+		extra = fmt.Sprintf(", heartbeat %s ago", age)
+	}
+	return Check{
+		Name:   "Daemon",
+		Status: OK,
+		Detail: fmt.Sprintf("running (pid %d%s)", pid, extra),
+	}
+}
+
+// discordCheck reads the daemon log's last connection line, and falls back
+// to whether a Discord IPC socket exists.
+func discordCheck() Check {
+	logBytes, _ := os.ReadFile(paths.LogPath())
+	ipcState, _ := IPCStateFromLog(string(logBytes))
+	bridge := BridgeFromLog(string(logBytes))
+	sockFound := ""
+	if socks := discordSockets(); len(socks) > 0 {
+		sockFound = socks[0]
+	}
+	switch {
+	case ipcState == "connected":
+		via := "desktop client"
+		if bridge {
+			via = "arRPC / Vesktop bridge"
+		}
+		return Check{
+			Name:   "Discord IPC",
+			Status: OK,
+			Detail: fmt.Sprintf("connected (%s)", via),
+		}
+	case sockFound != "":
+		return Check{
+			Name:   "Discord IPC",
+			Status: OK,
+			Detail: fmt.Sprintf("socket present at %s (log state: %s)", sockFound, ipcState),
+		}
+	default:
+		return Check{
+			Name:   "Discord IPC",
+			Status: Warn,
+			Detail: "no Discord IPC socket found (is Discord open?)",
+		}
+	}
+}
+
+func transcriptsCheck() Check {
+	agyDirs := scanner.DiscoverBrainDirs()
+	ccDirs := scanner.DiscoverClaudeProjectDirs()
+	if len(agyDirs) == 0 && len(ccDirs) == 0 {
+		return Check{
+			Name:   "Transcripts",
+			Status: Warn,
+			Detail: "no Antigravity brain or Claude Code project directories found yet",
+		}
+	}
+	return Check{
+		Name:   "Transcripts",
+		Status: OK,
+		Detail: fmt.Sprintf("%d Antigravity dir(s), %d Claude Code dir(s)", len(agyDirs), len(ccDirs)),
+	}
+}
+
+func aggregateCheck() Check {
+	agg := scanner.ReadAggregate()
+	if agg == nil {
+		return Check{
+			Name:   "Aggregate cache",
+			Status: Warn,
+			Detail: "not built yet",
+			Fix:    "Run `vibe-rpc scan`",
+		}
+	}
+	return Check{
+		Name:   "Aggregate cache",
+		Status: OK,
+		Detail: fmt.Sprintf("%d sessions (%d agy, %d claude) in %s",
+			agg.Sessions,
+			agg.BySource["antigravity"].Sessions,
+			agg.BySource["claude"].Sessions,
+			paths.AggregatePath()),
+	}
 }
 
 // Fix repairs hooks, config seed, aggregate cache, and daemon liveness.
@@ -303,7 +338,10 @@ func Fix() []string {
 		res := scanner.Scan(scanner.ScanOptions{})
 		actions = append(actions, fmt.Sprintf("scanned %d transcripts", res.Total))
 	}
-	if daemon.AlivePID() == 0 {
+	if goos == "darwin" {
+		actions = append(actions, ecosystemFixes(ecosystemEnv())...)
+	}
+	if alivePID() == 0 {
 		daemon.ClearStopped()
 		if pid, err := daemon.SpawnDetached(); err == nil {
 			actions = append(actions, fmt.Sprintf("started daemon (pid %d)", pid))

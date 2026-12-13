@@ -187,9 +187,10 @@ type NotchConfig struct {
 	// Offset is where along that edge it sits, from 0 (left or top) to 1
 	// (right or bottom). Unset means centred.
 	Offset *float64 `json:"offset,omitempty"`
-	// Theme is VibeNotch's palette on macOS: "auto" (the default) uses
-	// noren's @define-color palette when noren is set up, else "mono";
-	// "mono" always uses the built-in monochrome glass.
+	// Theme is VibeNotch's palette: "auto" (the default) uses the
+	// @define-color palette of noren's sheet on macOS or waybar's on Linux
+	// when there is one, else "mono"; "mono" always uses the built-in
+	// monochrome glass.
 	Theme string `json:"theme,omitempty"`
 	// Display is the screen VibeNotch uses on macOS: "builtin" (the default:
 	// the notched built-in display, else the main one, e.g. with the lid

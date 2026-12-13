@@ -6,8 +6,10 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.os.Build
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -179,11 +181,26 @@ object WidgetUpdater {
                     views.setTextViewText(lblId, labelText)
                     views.setTextViewText(valBar.first, b.value)
                     views.setProgressBar(valBar.second, 100, b.pct.coerceIn(0, 100), false)
+                    tintMeter(context, views, valBar.second, b.pct, b.level)
                 }
             }
         }
 
         mgr.updateAppWidget(ids, views)
+    }
+
+    /**
+     * The notch's meter colors: neutral, yellow from 80 %, red from 95 % (or
+     * the dashboard's warn/crit level). RemoteViews can only retint on 12+.
+     */
+    private fun tintMeter(context: Context, views: RemoteViews, barId: Int, pct: Int, level: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val color = when {
+            level == "crit" || level == "over" || pct >= 95 -> R.color.vibe_coral
+            level == "warn" || pct >= 80 -> R.color.vibe_amber
+            else -> R.color.vibe_meter
+        }
+        views.setColorStateList(barId, "setProgressTintList", ColorStateList.valueOf(context.getColor(color)))
     }
 
     fun updateTodayStats(context: Context, mgr: AppWidgetManager, store: VibeStore) {

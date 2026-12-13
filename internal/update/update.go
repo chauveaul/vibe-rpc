@@ -371,7 +371,7 @@ func Install(bin []byte, exe, wantVersion string) error {
 		cleanup()
 		return err
 	}
-	if err := os.Chmod(tmpPath, 0o755); err != nil {
+	if err := os.Chmod(tmpPath, 0o755); err != nil { //nolint:gosec // G302: the new vibe-rpc binary has to be executable
 		cleanup()
 		return err
 	}

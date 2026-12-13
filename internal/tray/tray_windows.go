@@ -478,7 +478,7 @@ func (a *app) run(act Action) {
 	if len(args) == 0 {
 		return
 	}
-	cmd := exec.Command(a.exe, args...)
+	cmd := exec.Command(a.exe, args...) //nolint:gosec // G204: our own binary with a menu action's fixed arguments
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewProcessGroup | createNoWindow, HideWindow: true}
 	if err := cmd.Start(); err != nil {
 		log.Printf("tray: vibe-rpc %s: %v", strings.Join(args, " "), err)

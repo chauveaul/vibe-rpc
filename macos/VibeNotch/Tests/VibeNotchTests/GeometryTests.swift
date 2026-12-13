@@ -1,11 +1,13 @@
 import XCTest
+
 @testable import VibeNotchCore
 
 final class NotchModeSizeTests: XCTestCase {
     /// A 14" MacBook Pro: 1512 pt wide, a 185 x 32 pt notch.
-    private let macBook = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
-                                        notch: CGRect(x: 663.5, y: 950, width: 185, height: 32),
-                                        hasPhysicalNotch: true)
+    private let macBook = NotchGeometry(
+        screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+        notch: CGRect(x: 663.5, y: 950, width: 185, height: 32),
+        hasPhysicalNotch: true)
 
     func testSizes() {
         var narrowEars = macBook

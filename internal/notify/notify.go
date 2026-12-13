@@ -31,14 +31,14 @@ func Desktop(title, body string) {
 			tb, _ := json.Marshal(title)
 			bb, _ := json.Marshal(body)
 			script := fmt.Sprintf("display notification %s with title %s", string(bb), string(tb))
-			_ = exec.Command("osascript", "-e", script).Run()
+			_ = exec.Command("osascript", "-e", script).Run() //nolint:gosec // G204: the script quotes title and body as JSON strings, which AppleScript reads the same way
 		case "windows":
 			tb, _ := json.Marshal(title)
 			bb, _ := json.Marshal(body)
 			script := fmt.Sprintf("Add-Type -AssemblyName System.Windows.Forms;$n=New-Object System.Windows.Forms.NotifyIcon;$n.Icon=[System.Drawing.SystemIcons]::Information;$n.Visible=$true;$n.ShowBalloonTip(5000,%s,%s,'Info');Start-Sleep -Seconds 6;$n.Dispose()", string(tb), string(bb))
-			_ = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).Run()
+			_ = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).Run() //nolint:gosec // G204: title and body come from constants, the user's app name and SanitizeLabel'd project names; PowerShell would expand $() in them
 		default:
-			_ = exec.Command("notify-send", "-a", "Antigravity", title, body).Run()
+			_ = exec.Command("notify-send", "-a", "Antigravity", title, body).Run() //nolint:gosec // G204: title and body are passed as separate arguments, no shell
 		}
 	}()
 }

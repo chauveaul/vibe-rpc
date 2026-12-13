@@ -12,7 +12,8 @@ public enum NotchAction: String, Equatable {
     /// Parses one request line; nil for anything else.
     public init?(requestLine: Data) {
         guard let obj = try? JSONSerialization.jsonObject(with: requestLine) as? [String: Any],
-              let name = obj["action"] as? String, let action = NotchAction(rawValue: name) else { return nil }
+            let name = obj["action"] as? String, let action = NotchAction(rawValue: name)
+        else { return nil }
         self = action
     }
 }
@@ -43,8 +44,10 @@ public enum Waiting {
     /// The prompt `jump` goes to: the oldest one still showing as an alert,
     /// else (its window is already focused, so nothing shows) the oldest one
     /// not dismissed. nil when no agent waits.
-    public static func oldest(attention: [NotchFeed.Attention], showing: [NotchFeed.Attention],
-                              dismissed: Set<String>) -> NotchFeed.Attention? {
+    public static func oldest(
+        attention: [NotchFeed.Attention], showing: [NotchFeed.Attention],
+        dismissed: Set<String>
+    ) -> NotchFeed.Attention? {
         if let a = showing.min(by: { $0.since < $1.since }) { return a }
         return attention.filter { !dismissed.contains($0.id) }.min(by: { $0.since < $1.since })
     }

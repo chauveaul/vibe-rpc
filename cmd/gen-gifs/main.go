@@ -323,9 +323,10 @@ func renderFrame(spec themeSpec, frame int, pal color.Palette) *image.Paletted {
 			ox := cx + math.Cos(a)*82
 			oy := cy + math.Sin(a)*34
 			c := spec.accentA
-			if i == 1 {
+			switch i {
+			case 1:
 				c = spec.accentB
-			} else if i == 2 {
+			case 2:
 				c = spec.badge
 			}
 			orbs = append(orbs, orb{ox, oy, 5.0 + 1.4*math.Sin(a), c})

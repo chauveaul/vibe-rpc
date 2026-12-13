@@ -94,7 +94,6 @@ type Runner struct {
 	pendingActivity *discord.Activity
 	pendingClear    bool
 	pendingHash     string
-	stopped         bool
 	stopCh          chan struct{}
 	wakePushCh      chan struct{}
 	reconnectCh     chan bool // true if absent

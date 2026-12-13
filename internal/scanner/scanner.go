@@ -1205,9 +1205,10 @@ func readEventsByDay() (map[string]int, map[string]int) {
 				continue
 			}
 			dk := DayKey(e.Ts)
-			if e.Type == "notification" {
+			switch e.Type {
+			case "notification":
 				notifs[dk]++
-			} else if e.Type == "precompact" {
+			case "precompact":
 				compacts[dk]++
 			}
 		}

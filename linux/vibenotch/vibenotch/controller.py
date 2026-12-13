@@ -284,9 +284,9 @@ class Controller:
             region_rect = r
         else:
             region_rect = self.trigger_rect()
-        x0, y0 = max(0, int(math.floor(region_rect.x))), max(0, int(math.floor(region_rect.y)))
-        x1 = min(int(self.strip[0]), int(math.ceil(region_rect.maxx)))
-        y1 = min(int(self.strip[1]), int(math.ceil(region_rect.maxy)))
+        x0, y0 = max(0, math.floor(region_rect.x)), max(0, math.floor(region_rect.y))
+        x1 = min(int(self.strip[0]), math.ceil(region_rect.maxx))
+        y1 = min(int(self.strip[1]), math.ceil(region_rect.maxy))
         region = cairo.Region(cairo.RectangleInt(x0, y0, max(1, x1 - x0), max(1, y1 - y0)))
         self.win.input_shape_combine_region(region)
         if not self.win.composited:
@@ -666,7 +666,7 @@ class Controller:
     def needs_frames(self):
         if self.kind == LIVE or self.kind == LIMIT:
             return True  # pulse dot, GIF, banner countdown
-        if self.kind == EXPANDED:
+        if self.kind == EXPANDED:  # noqa: SIM103 - a branch per reason
             return True  # GIF
         return False
 
@@ -719,7 +719,7 @@ class Controller:
             area = cur if self.last_area is None else cur.union(self.last_area)
             self.last_area = cur
             x0, y0 = max(0, int(area.x)), max(0, int(area.y))
-            x1, y1 = min(int(w), int(math.ceil(area.maxx))), min(int(h), int(math.ceil(area.maxy)))
+            x1, y1 = min(int(w), math.ceil(area.maxx)), min(int(h), math.ceil(area.maxy))
             if x1 > x0 and y1 > y0:
                 self.win.queue_draw_area(x0, y0, x1 - x0, y1 - y0)
         self.ensure_anim_timer()

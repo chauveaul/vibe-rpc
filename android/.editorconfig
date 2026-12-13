@@ -1,0 +1,32 @@
+# Kotlin style for the Android app, read by ktlint (./gradlew :app:ktlintCheck,
+# or :app:ktlintFormat to fix) and by Android Studio.
+root = true
+
+[*.{kt,kts}]
+indent_style = space
+indent_size = 4
+# gradle.properties sets kotlin.code.style=official, which is IntelliJ's.
+ktlint_code_style = intellij_idea
+# Most lines stay near 100 columns; Compose calls with a modifier run longer.
+max_line_length = 140
+# Multi-line lists end with a trailing comma, so adding an item is a
+# one-line diff.
+ij_kotlin_allow_trailing_comma = true
+ij_kotlin_allow_trailing_comma_on_call_site = true
+# Composables are named like types (DashboardScreen), as Compose expects.
+ktlint_function_naming_ignore_when_annotated_with = Composable
+# Signatures are wrapped by hand: one parameter per line when the list is
+# long or likely to grow, on one line when short. ktlint would force one
+# rule on all of them.
+ktlint_standard_function-signature = disabled
+ktlint_standard_class-signature = disabled
+# Color tables and constants line up their values and comments in columns.
+ktlint_standard_no-multi-spaces = disabled
+
+# VibeColors' getters are a table: one property per line, annotations inline.
+[**/ui/theme/Theme.kt]
+ktlint_standard_annotation = disabled
+
+# Test fixtures group related constructor arguments on one line.
+[**/src/test/**.kt]
+ktlint_standard_argument-list-wrapping = disabled

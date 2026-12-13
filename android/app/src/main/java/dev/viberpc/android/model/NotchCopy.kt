@@ -115,9 +115,13 @@ object NotchCopy {
 
     fun liveSubtitle(feed: NotchFeed?, connected: Boolean): String = when {
         !connected -> "Direct PC connection paused or unreachable"
+
         feed == null -> "Listening for live agent updates"
+
         feed.attention.isNotEmpty() -> feed.attention.first().let { "${agentDisplayName(it.source)}: ${it.text}" }
+
         feed.active -> joinDot(feed.details, feed.model)
+
         else -> {
             val n = feed.running.size
             "$n open session${if (n == 1) "" else "s"} · ${feed.today.prompts} prompts today"

@@ -33,17 +33,17 @@ var helpGroups = []struct {
 // helpArgs are the argument hints shown next to a command in the root help;
 // shorter than each command's full Use line.
 var helpArgs = map[string]string{
-	"projects":  "[name]",
-	"recap":     "[range]",
-	"private":   "[on|off]",
-	"pause":     "[30m|off]",
+	"projects":    "[name]",
+	"recap":       "[range]",
+	"private":     "[on|off]",
+	"pause":       "[30m|off]",
 	"statcards":   "[kind]",
 	"readme-sync": "[setup|status|off]",
-	"assets":    "export [dir]",
-	"notch":     "[on|off|install|sign|toggle|jump|move]",
-	"mobile":    "[pair|status|rotate-token|off]",
-	"mcp":       "[install]",
-	"backfill":  "<dir>",
+	"assets":      "export [dir]",
+	"notch":       "[on|off|install|sign|toggle|jump|move]",
+	"mobile":      "[pair|status|rotate-token|off]",
+	"mcp":         "[install]",
+	"backfill":    "<dir>",
 }
 
 // installHelp gives the root command its own help screen; subcommands keep

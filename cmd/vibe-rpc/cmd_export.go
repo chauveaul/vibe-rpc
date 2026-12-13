@@ -27,7 +27,7 @@ func newExportCmd() *cobra.Command {
 				data = append(data, '\n')
 			}
 			if exportOut != "" {
-				return os.WriteFile(exportOut, data, 0o644)
+				return os.WriteFile(exportOut, data, 0o644) //nolint:gosec // G306: a file the user asked for, readable like any other
 			}
 			fmt.Print(string(data))
 			return nil

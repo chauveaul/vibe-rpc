@@ -78,7 +78,7 @@ func Control(action string) (ControlReply, error) {
 	if !valid {
 		return ControlReply{}, fmt.Errorf("unknown VibeNotch action %q (use %s)", action, strings.Join(ControlActions, " or "))
 	}
-	var lastErr error = ErrNotRunning
+	lastErr := ErrNotRunning
 	for _, path := range controlSocketCandidates() {
 		fi, err := os.Lstat(path)
 		if err != nil || fi.Mode()&os.ModeSocket == 0 {

@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/rand"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/chauveaul/vibe-rpc/internal/config"
@@ -183,7 +184,7 @@ func ReconnectPlan(delayMs int64, absent bool) (waitMs int64, nextDelayMs int64)
 	if step > capMs {
 		step = capMs
 	}
-	wait := int64(math.Round(float64(step) * (0.7 + rand.Float64()*0.6)))
+	wait := int64(math.Round(float64(step) * (0.7 + rand.Float64()*0.6))) //nolint:gosec // G404: reconnect jitter, not a secret
 	next := step * 2
 	if next > capMs {
 		next = capMs
@@ -576,7 +577,7 @@ func formatMultiAppName(sources []string) string {
 	case 3:
 		return names[0] + ", " + names[1] + " & " + names[2]
 	default:
-		return names[0] + ", " + names[1] + " +" + string(rune('0'+len(names)-2))
+		return names[0] + ", " + names[1] + " +" + strconv.Itoa(len(names)-2)
 	}
 }
 

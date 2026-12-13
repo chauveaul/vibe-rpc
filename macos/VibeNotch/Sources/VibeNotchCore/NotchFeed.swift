@@ -69,10 +69,12 @@ public struct NotchFeed: Decodable, Equatable {
         public var detail: String?
         public var decideBy: Int64?  // unix ms
 
-        public init(id: String, source: String, project: String, kind: String, text: String, since: Int64,
-                    hostApp: String? = nil, hostAppPid: Int32? = nil,
-                    decidable: Bool? = nil, requestId: String? = nil, tool: String? = nil,
-                    detail: String? = nil, decideBy: Int64? = nil) {
+        public init(
+            id: String, source: String, project: String, kind: String, text: String, since: Int64,
+            hostApp: String? = nil, hostAppPid: Int32? = nil,
+            decidable: Bool? = nil, requestId: String? = nil, tool: String? = nil,
+            detail: String? = nil, decideBy: Int64? = nil
+        ) {
             self.id = id
             self.source = source
             self.project = project
@@ -106,7 +108,7 @@ public struct NotchFeed: Decodable, Equatable {
         /// approve text they can't see. Everything else keeps Jump.
         public var canDecide: Bool {
             guard decidable == true, kind == "permission", let id = requestId,
-                  id.count == 26, id.allSatisfy({ ("a"..."z").contains($0) || ("2"..."7").contains($0) })
+                id.count == 26, id.allSatisfy({ ("a"..."z").contains($0) || ("2"..."7").contains($0) })
             else { return false }
             return detailLines <= Self.maxDetailLines
         }
@@ -124,13 +126,15 @@ public struct NotchFeed: Decodable, Equatable {
         public var id: String
         public var source: String
         public var project: String
-        public var at: Int64      // unix ms
+        public var at: Int64  // unix ms
         public var turnMs: Int64  // 0 when unknown
         public var hostApp: String?
         public var hostAppPid: Int32?
 
-        public init(id: String, source: String, project: String, at: Int64, turnMs: Int64,
-                    hostApp: String? = nil, hostAppPid: Int32? = nil) {
+        public init(
+            id: String, source: String, project: String, at: Int64, turnMs: Int64,
+            hostApp: String? = nil, hostAppPid: Int32? = nil
+        ) {
             self.id = id
             self.source = source
             self.project = project
@@ -143,10 +147,10 @@ public struct NotchFeed: Decodable, Equatable {
 
     public struct LimitReset: Decodable, Equatable, Identifiable {
         public var id: String
-        public var source: String   // "claude" | "antigravity"
-        public var pool: String?    // "gemini" | "3p" (antigravity only)
-        public var window: String   // "5h" | "7d"
-        public var resetAt: Int64   // unix ms
+        public var source: String  // "claude" | "antigravity"
+        public var pool: String?  // "gemini" | "3p" (antigravity only)
+        public var window: String  // "5h" | "7d"
+        public var resetAt: Int64  // unix ms
         public var prevPct: Int?
 
         public init(id: String, source: String, pool: String? = nil, window: String, resetAt: Int64, prevPct: Int? = nil) {
@@ -169,16 +173,18 @@ public struct NotchFeed: Decodable, Equatable {
         public var window: String
         /// Short row label, e.g. "Claude 5h", "Copilot mo"
         public var label: String
-        public var pct: Double      // 0–1
+        public var pct: Double  // 0–1
         public var resetsAt: Int64  // unix ms, 0 when unknown
-        public var pool: String?    // Antigravity's "gemini" | "3p"
+        public var pool: String?  // Antigravity's "gemini" | "3p"
         /// Replaces the "42%" text when set, e.g. "37/300".
         public var value: String?
         /// A count without a known limit: show `value`, no bar, no alerts.
         public var noPct: Bool?
 
-        public init(id: String, agent: String, window: String, label: String, pct: Double, resetsAt: Int64,
-                    pool: String? = nil, value: String? = nil, noPct: Bool? = nil) {
+        public init(
+            id: String, agent: String, window: String, label: String, pct: Double, resetsAt: Int64,
+            pool: String? = nil, value: String? = nil, noPct: Bool? = nil
+        ) {
             self.id = id
             self.agent = agent
             self.window = window
@@ -279,8 +285,10 @@ public struct NotchFeed: Decodable, Equatable {
         public var onDiscord: Bool
         public var id: String { source + "|" + project + "|" + (elapsed ?? "") }
 
-        public init(source: String, project: String, status: String, statusText: String,
-                    doing: String? = nil, elapsed: String? = nil, onDiscord: Bool) {
+        public init(
+            source: String, project: String, status: String, statusText: String,
+            doing: String? = nil, elapsed: String? = nil, onDiscord: Bool
+        ) {
             self.source = source
             self.project = project
             self.status = status

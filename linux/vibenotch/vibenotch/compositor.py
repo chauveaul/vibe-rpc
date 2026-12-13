@@ -18,7 +18,7 @@ from .system import child_env, exe_of
 def run_command(cmd, timeout=0.6):
     """cmd's stdout, or None when it fails, times out or can't start."""
     try:
-        out = subprocess.run(cmd, capture_output=True, timeout=timeout, env=child_env())
+        out = subprocess.run(cmd, capture_output=True, timeout=timeout, env=child_env(), check=False)
         if out.returncode == 0:
             return out.stdout.decode("utf-8", "replace")
     except (OSError, subprocess.SubprocessError):

@@ -94,7 +94,7 @@ func (s Signer) run(ctx context.Context, name string, args ...string) ([]byte, [
 		return s.Run(ctx, name, args...)
 	}
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: name and args are the fixed security/codesign/openssl calls in this file
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	return stdout.Bytes(), stderr.Bytes(), err
@@ -104,7 +104,7 @@ func (s Signer) runInteractive(ctx context.Context, name string, args ...string)
 	if s.RunInteractive != nil {
 		return s.RunInteractive(ctx, name, args...)
 	}
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: name and args are the fixed security/codesign/openssl calls in this file
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
 }

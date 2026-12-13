@@ -29,8 +29,10 @@ public struct NotchGeometry: Equatable {
     public var notchWidth: CGFloat { notch.width }
     public var notchHeight: CGFloat { notch.height }
 
-    public init(screenFrame: CGRect, notch: CGRect, hasPhysicalNotch: Bool, displayName: String? = nil,
-                earWidth: CGFloat = NotchMode.defaultEarWidth) {
+    public init(
+        screenFrame: CGRect, notch: CGRect, hasPhysicalNotch: Bool, displayName: String? = nil,
+        earWidth: CGFloat = NotchMode.defaultEarWidth
+    ) {
         self.screenFrame = screenFrame
         self.notch = notch
         self.hasPhysicalNotch = hasPhysicalNotch
@@ -41,11 +43,11 @@ public struct NotchGeometry: Equatable {
 
 /// The shapes VibeNotch can take.
 public enum NotchMode: Equatable {
-    case hidden          // exactly the hardware notch
-    case live            // notch + "ears" showing a live activity
-    case expanded        // the full panel
-    case alert(Int)      // N alert slots: agents waiting on a permission prompt or question (see alertSlots)
-    case limitAlert(Int) // N transient usage-limit warnings (90% / 95% / 100%)
+    case hidden  // exactly the hardware notch
+    case live  // notch + "ears" showing a live activity
+    case expanded  // the full panel
+    case alert(Int)  // N alert slots: agents waiting on a permission prompt or question (see alertSlots)
+    case limitAlert(Int)  // N transient usage-limit warnings (90% / 95% / 100%)
 
     // Corners are concentric: each shape's bottom radius is the radius of the
     // content in its corner plus one gap, and that gap is the same at the

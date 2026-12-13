@@ -145,7 +145,7 @@ func InstallFromZip(zipBytes []byte, destDir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("open zip: %w", err)
 	}
-	if err := os.MkdirAll(destDir, 0o755); err != nil {
+	if err := os.MkdirAll(destDir, 0o755); err != nil { //nolint:gosec // G301: an app bundle; the system needs to read it to launch it
 		return "", err
 	}
 	stageDir, err := os.MkdirTemp(destDir, ".VibeNotch-install-*")
@@ -175,7 +175,7 @@ func InstallFromZip(zipBytes []byte, destDir string) (string, error) {
 		mode := f.Mode()
 		switch {
 		case f.FileInfo().IsDir():
-			if err := os.MkdirAll(target, 0o755); err != nil {
+			if err := os.MkdirAll(target, 0o755); err != nil { //nolint:gosec // G301: an app bundle; the system needs to read it to launch it
 				return "", err
 			}
 		case mode&os.ModeSymlink != 0:
@@ -188,14 +188,14 @@ func InstallFromZip(zipBytes []byte, destDir string) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // G301: an app bundle; the system needs to read it to launch it
 				return "", err
 			}
 			if err := os.Symlink(string(linkBytes), target); err != nil {
 				return "", err
 			}
 		default:
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { //nolint:gosec // G301: an app bundle; the system needs to read it to launch it
 				return "", err
 			}
 			rc, err := f.Open()
@@ -236,7 +236,7 @@ func InstallFromZip(zipBytes []byte, destDir string) (string, error) {
 	if fi, err := os.Stat(plistPath); err != nil || fi.IsDir() {
 		return "", errors.New("archive is missing VibeNotch.app/Contents/Info.plist")
 	}
-	_ = os.Chmod(binPath, 0o755)
+	_ = os.Chmod(binPath, 0o755) //nolint:gosec // G302: the app's executable has to be executable
 
 	finalApp := filepath.Join(destDir, appBundleName)
 	backupApp := ""

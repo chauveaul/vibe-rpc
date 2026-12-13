@@ -64,9 +64,11 @@ public struct Palette: Equatable, Sendable {
     /// Where the palette came from: "mono", or the style sheet's path.
     public var origin: String
 
-    public init(fg: RGBA, fgDim: RGBA, faint: RGBA, edge: RGBA, veil: RGBA, veil2: RGBA, accent: RGBA,
-                onAccent: RGBA, green: RGBA, yellow: RGBA, orange: RGBA, red: RGBA, blue: RGBA,
-                magenta: RGBA, pink: RGBA, fontFamilies: [String] = [], origin: String = "mono") {
+    public init(
+        fg: RGBA, fgDim: RGBA, faint: RGBA, edge: RGBA, veil: RGBA, veil2: RGBA, accent: RGBA,
+        onAccent: RGBA, green: RGBA, yellow: RGBA, orange: RGBA, red: RGBA, blue: RGBA,
+        magenta: RGBA, pink: RGBA, fontFamilies: [String] = [], origin: String = "mono"
+    ) {
         self.fg = fg
         self.fgDim = fgDim
         self.faint = faint
@@ -142,7 +144,8 @@ public enum PaletteParser {
                 return color(defs[v.lowercased()], depth: depth + 1)
             }
             if let m = matches(#"^alpha\(\s*([^,]+?)\s*,\s*([0-9.]+)\s*\)$"#, in: v).first,
-               let base = color(m[1], depth: depth + 1), let a = Double(m[2]) {
+                let base = color(m[1], depth: depth + 1), let a = Double(m[2])
+            {
                 return base.opacity(a)
             }
             return CSSColor.parse(v)
@@ -187,7 +190,8 @@ public enum PaletteParser {
     /// The file plus its `@import`s, imports first so later rules win.
     private static func load(path: String, depth: Int, files: inout [String]) -> String {
         guard depth < 5, !files.contains(path),
-              let text = try? String(contentsOfFile: path, encoding: .utf8) else { return "" }
+            let text = try? String(contentsOfFile: path, encoding: .utf8)
+        else { return "" }
         files.append(path)
         let clean = text.replacingOccurrences(of: #"/\*[\s\S]*?\*/"#, with: "", options: .regularExpression)
         let dir = (path as NSString).deletingLastPathComponent
@@ -203,13 +207,22 @@ public enum PaletteParser {
     public static func stripMedia(_ css: String) -> String {
         var s = css
         while let r = s.range(of: "@media") {
-            guard let open = s[r.upperBound...].firstIndex(of: "{") else { s.removeSubrange(r.lowerBound...); break }
+            guard let open = s[r.upperBound...].firstIndex(of: "{") else {
+                s.removeSubrange(r.lowerBound...)
+                break
+            }
             var depth = 0
             var end = s.endIndex
             var i = open
             while i < s.endIndex {
                 if s[i] == "{" { depth += 1 }
-                if s[i] == "}" { depth -= 1; if depth == 0 { end = s.index(after: i); break } }
+                if s[i] == "}" {
+                    depth -= 1
+                    if depth == 0 {
+                        end = s.index(after: i)
+                        break
+                    }
+                }
                 i = s.index(after: i)
             }
             s.removeSubrange(r.lowerBound..<end)
@@ -272,7 +285,8 @@ public enum CSSColor {
             return RGBA(red: r, green: g, blue: b, alpha: a)
         }
         if let m = PaletteParser.matches(#"^rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)\s*(?:,\s*([0-9.]+%?)\s*)?\)$"#, in: v).first,
-           let r = Double(m[1]), let g = Double(m[2]), let b = Double(m[3]) {
+            let r = Double(m[1]), let g = Double(m[2]), let b = Double(m[3])
+        {
             var a = 1.0
             if !m[4].isEmpty {
                 a = m[4].hasSuffix("%") ? (Double(m[4].dropLast()) ?? 100) / 100 : (Double(m[4]) ?? 1)
@@ -300,7 +314,10 @@ public enum NorenConfig {
         var files = [config]
         var i = 0
         while i < files.count, i < 8 {
-            guard let text = try? String(contentsOfFile: files[i], encoding: .utf8) else { i += 1; continue }
+            guard let text = try? String(contentsOfFile: files[i], encoding: .utf8) else {
+                i += 1
+                continue
+            }
             if let n = number(key, inText: text) { return n }
             let dir = (files[i] as NSString).deletingLastPathComponent
             for p in includes(inText: text) {

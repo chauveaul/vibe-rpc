@@ -98,7 +98,7 @@ def test_full():
     ]
     assert alerts[0]["text"] == "Run go test ./..." and alerts[1]["project"] == "sample-api"
 
-    done, seen = finished_banners(f["finished"], set(), NOW_MS, False, not_front)
+    done, _seen = finished_banners(f["finished"], set(), NOW_MS, False, not_front)
     assert [(b.id, b.title, b.badge) for b in done] == [("finished-sess-c3:1780324195000", "Codex finished", "1m 35s")]
     assert done[0].subtitle == "demo-app · ready for your next prompt"
     assert f["finished"][0]["hostAppPid"] == 4243

@@ -33,7 +33,7 @@ func IconDIB(s State, n int) []byte {
 		Compression, SizeImage       uint32
 		XPelsPerMeter, YPelsPerMeter int32
 		ClrUsed, ClrImportant        uint32
-	}{Size: 40, Width: int32(n), Height: int32(2 * n), Planes: 1, BitCount: 32, SizeImage: uint32(n * n * 4)})
+	}{Size: 40, Width: int32(n), Height: int32(2 * n), Planes: 1, BitCount: 32, SizeImage: uint32(n * n * 4)}) //nolint:gosec // G115: n is a tray icon size, a few dozen pixels
 	// Colour rows bottom-up, BGRA with straight alpha.
 	for y := n - 1; y >= 0; y-- {
 		for x := 0; x < n; x++ {

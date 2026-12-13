@@ -121,7 +121,7 @@ func SpawnDetached() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	cmd := exec.Command(exe, "daemon")
+	cmd := exec.Command(exe, "daemon") //nolint:gosec // G204: starts our own executable
 	cmd.Stdin = nil
 	cmd.Stdout = nil
 	cmd.Stderr = nil

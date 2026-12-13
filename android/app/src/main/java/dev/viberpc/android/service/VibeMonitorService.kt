@@ -56,11 +56,13 @@ class VibeMonitorService : Service() {
                     notif,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
                 )
+
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> startForeground(
                     NotchNotifier.LIVE_NOTIFICATION_ID,
                     notif,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
                 )
+
                 else -> startForeground(NotchNotifier.LIVE_NOTIFICATION_ID, notif)
             }
         }.isSuccess

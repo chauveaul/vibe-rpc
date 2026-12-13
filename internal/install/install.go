@@ -456,8 +456,8 @@ func InstallAutostart(binPath string) (string, error) {
 		if err := paths.WriteFileAtomic(plistPath, []byte(plist), 0o644); err != nil {
 			return "", err
 		}
-		_ = exec.Command("launchctl", "unload", plistPath).Run()
-		_ = exec.Command("launchctl", "load", plistPath).Run()
+		_ = exec.Command("launchctl", "unload", plistPath).Run() //nolint:gosec // G204: launchctl on our own LaunchAgent plist
+		_ = exec.Command("launchctl", "load", plistPath).Run()   //nolint:gosec // G204: launchctl on our own LaunchAgent plist
 		return plistPath, nil
 
 	case "linux":
@@ -484,7 +484,7 @@ WantedBy=default.target
 
 	case "windows":
 		val := fmt.Sprintf(`"%s" daemon`, binPath)
-		err := exec.Command("reg", "add", WindowsRunRegPath, "/v", WindowsRunValName, "/t", "REG_SZ", "/d", val, "/f").Run()
+		err := exec.Command("reg", "add", WindowsRunRegPath, "/v", WindowsRunValName, "/t", "REG_SZ", "/d", val, "/f").Run() //nolint:gosec // G204: registers our own binary's path
 		return WindowsRunRegPath + "\\" + WindowsRunValName, err
 
 	default:
@@ -498,7 +498,7 @@ func removeLegacyAutostart() {
 	case "darwin":
 		plistPath := filepath.Join(paths.HomeDir(), "Library", "LaunchAgents", LegacyLaunchAgentLabel+".plist")
 		if _, err := os.Stat(plistPath); err == nil {
-			_ = exec.Command("launchctl", "unload", plistPath).Run()
+			_ = exec.Command("launchctl", "unload", plistPath).Run() //nolint:gosec // G204: launchctl on our own LaunchAgent plist
 			_ = os.Remove(plistPath)
 		}
 	case "linux":
@@ -517,7 +517,7 @@ func UninstallAutostart() error {
 	switch runtime.GOOS {
 	case "darwin":
 		plistPath := filepath.Join(paths.HomeDir(), "Library", "LaunchAgents", LaunchAgentLabel+".plist")
-		_ = exec.Command("launchctl", "unload", plistPath).Run()
+		_ = exec.Command("launchctl", "unload", plistPath).Run() //nolint:gosec // G204: launchctl on our own LaunchAgent plist
 		_ = os.Remove(plistPath)
 	case "linux":
 		unitPath := filepath.Join(paths.HomeDir(), ".config", "systemd", "user", SystemdUnitName)

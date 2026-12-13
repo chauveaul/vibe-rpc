@@ -1,12 +1,15 @@
 import XCTest
+
 @testable import VibeNotchCore
 
 private let t0: Int64 = 1_800_000_000_000
 private let now0 = Date(timeIntervalSince1970: Double(t0) / 1000)
 private let hour: Int64 = 3_600_000
 
-private func feed(finished: [NotchFeed.Finished] = [], resets: [NotchFeed.LimitReset] = [],
-                  claude5hPct: Double? = nil) -> NotchFeed {
+private func feed(
+    finished: [NotchFeed.Finished] = [], resets: [NotchFeed.LimitReset] = [],
+    claude5hPct: Double? = nil
+) -> NotchFeed {
     var f = NotchFeed()
     f.finished = finished
     f.limitResets = resets
@@ -17,14 +20,18 @@ private func feed(finished: [NotchFeed.Finished] = [], resets: [NotchFeed.LimitR
     return f
 }
 
-private func finished(_ id: String, project: String = "vibe-rpc", agoMs: Int64 = 1_000,
-                      pid: Int32? = nil) -> NotchFeed.Finished {
+private func finished(
+    _ id: String, project: String = "vibe-rpc", agoMs: Int64 = 1_000,
+    pid: Int32? = nil
+) -> NotchFeed.Finished {
     NotchFeed.Finished(id: id, source: "claude", project: project, at: t0 - agoMs, turnMs: 0, hostAppPid: pid)
 }
 
 private extension AlertModel {
-    mutating func run(_ feed: NotchFeed?, at now: Date = now0, mode: NotchMode = .hidden, away: Bool = false,
-                      quiet: Bool, frontmostPids: Set<Int32> = []) -> Changes {
+    mutating func run(
+        _ feed: NotchFeed?, at now: Date = now0, mode: NotchMode = .hidden, away: Bool = false,
+        quiet: Bool, frontmostPids: Set<Int32> = []
+    ) -> Changes {
         update(feed: feed, now: now, mode: mode, isUserAway: away, isQuiet: quiet) { f in
             f.hostAppPid.map(frontmostPids.contains) ?? false
         }
@@ -84,11 +91,11 @@ final class FocusQuietTests: XCTestCase {
     func testQuietNeedsSettingAndKnownFocus() {
         // (Focus on?, setting, quiet)
         let cases: [(Bool?, Bool?, Bool)] = [
-            (true, nil, true),    // older vibe-rpc: on by default
+            (true, nil, true),  // older vibe-rpc: on by default
             (true, true, true),
-            (true, false, false), // turned off in Settings
+            (true, false, false),  // turned off in Settings
             (false, true, false),
-            (nil, true, false),   // unknown (can't read the state): never hold
+            (nil, true, false),  // unknown (can't read the state): never hold
         ]
         for (focus, setting, want) in cases {
             XCTAssertEqual(FocusStatus.isQuiet(focusActive: focus, setting: setting), want, "\(String(describing: focus)) \(String(describing: setting))")
@@ -96,17 +103,20 @@ final class FocusQuietTests: XCTestCase {
     }
 
     func testAssertionsParsing() {
-        let on = #"{"data":[{"storeAssertionRecords":[{"assertionDetails":{"assertionDetailsModeIdentifier":"com.apple.donotdisturb.mode.default"}}],"storeInvalidationRecords":[]}],"header":{"version":8}}"#
+        let on =
+            #"{"data":[{"storeAssertionRecords":[{"assertionDetails":{"assertionDetailsModeIdentifier":"com.apple.donotdisturb.mode.default"}}],"storeInvalidationRecords":[]}],"header":{"version":8}}"#
         // What this Mac's file held with every Focus off: only invalidations.
-        let off = #"{"data":[{"storeInvalidationRequestRecords":[],"storeInvalidationRecords":[{"invalidationReason":"user-changed-state"}]}],"header":{"version":8}}"#
+        let off =
+            #"{"data":[{"storeInvalidationRequestRecords":[],"storeInvalidationRecords":[{"invalidationReason":"user-changed-state"}]}],"header":{"version":8}}"#
         let emptyList = #"{"data":[{"storeAssertionRecords":[]}]}"#
         XCTAssertEqual(FocusStatus.isActive(assertionsJSON: Data(on.utf8)), true)
         XCTAssertEqual(FocusStatus.isActive(assertionsJSON: Data(off.utf8)), false)
         XCTAssertEqual(FocusStatus.isActive(assertionsJSON: Data(emptyList.utf8)), false)
         XCTAssertNil(FocusStatus.isActive(assertionsJSON: Data("not json".utf8)))
         XCTAssertNil(FocusStatus.isActive(assertionsJSON: Data(#"{"something":"else"}"#.utf8)))
-        XCTAssertEqual(FocusStatus.assertionsPath(home: "/Users/me"),
-                       "/Users/me/Library/DoNotDisturb/DB/Assertions.json")
+        XCTAssertEqual(
+            FocusStatus.assertionsPath(home: "/Users/me"),
+            "/Users/me/Library/DoNotDisturb/DB/Assertions.json")
     }
 }
 
@@ -141,8 +151,9 @@ final class DisplayChoiceTests: XCTestCase {
     }
 
     func testRestingShapesStepAsideForABar() {
-        var g = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 2560, height: 1440),
-                              notch: CGRect(x: 1185, y: 1415, width: 190, height: 25), hasPhysicalNotch: false)
+        var g = NotchGeometry(
+            screenFrame: CGRect(x: 0, y: 0, width: 2560, height: 1440),
+            notch: CGRect(x: 1185, y: 1415, width: 190, height: 25), hasPhysicalNotch: false)
         g.yieldsToBar = true
         XCTAssertEqual(NotchMode.hidden.size(for: g), .zero)
         XCTAssertEqual(NotchMode.live.size(for: g), .zero)
@@ -173,10 +184,13 @@ final class NotchControlTests: XCTestCase {
         func a(_ id: String, _ since: Int64) -> NotchFeed.Attention {
             NotchFeed.Attention(id: id, source: "claude", project: "p", kind: "permission", text: "", since: since)
         }
-        let old = a("old", 100), mid = a("mid", 200), new = a("new", 300)
+        let old = a("old", 100)
+        let mid = a("mid", 200)
+        let new = a("new", 300)
         let all = [new, mid, old]
-        XCTAssertEqual(Waiting.oldest(attention: all, showing: [new, mid], dismissed: [])?.id, "mid",
-                       "the oldest alert on screen first (old's window is already focused)")
+        XCTAssertEqual(
+            Waiting.oldest(attention: all, showing: [new, mid], dismissed: [])?.id, "mid",
+            "the oldest alert on screen first (old's window is already focused)")
         XCTAssertEqual(Waiting.oldest(attention: all, showing: [], dismissed: [])?.id, "old")
         XCTAssertEqual(Waiting.oldest(attention: all, showing: [], dismissed: ["old"])?.id, "mid")
         XCTAssertNil(Waiting.oldest(attention: [], showing: [], dismissed: []))

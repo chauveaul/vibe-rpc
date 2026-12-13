@@ -22,7 +22,7 @@ class AnimatedArt:
         self.cache = {}  # size -> surface for the current frame
 
     def surface(self, size):
-        size = max(1, int(round(size)))
+        size = max(1, round(size))
         if not self.static and self.iter.advance(None):
             self.cache.clear()
         s = self.cache.get(size)
@@ -32,7 +32,7 @@ class AnimatedArt:
                 return None
             w, h = pb.get_width(), pb.get_height()
             k = size / float(max(w, h))  # scale to fit
-            sw, sh = max(1, int(round(w * k))), max(1, int(round(h * k)))
+            sw, sh = max(1, round(w * k)), max(1, round(h * k))
             scaled = pb.scale_simple(sw, sh, GdkPixbuf.InterpType.BILINEAR)
             s = Gdk.cairo_surface_create_from_pixbuf(scaled, 1, None)
             self.cache[size] = s
@@ -148,7 +148,7 @@ class AgentLogos:
         bg = {"codex": (0.16, 0.13, 0.24), "copilot": (0.13, 0.16, 0.21), "jcode": (0.21, 0.13, 0.10)}.get(source, (0.16, 0.16, 0.16))
         surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 64, 64)
         cr = cairo.Context(surf)
-        fill_rounded(cr, Rect(0, 0, 64, 64), 14, bg + (1,))
+        fill_rounded(cr, Rect(0, 0, 64, 64), 14, (*bg, 1))
         cr.set_source_rgb(1, 1, 1)
         if source == "jcode":
             cr.set_source_rgb(0.98, 0.75, 0.14)

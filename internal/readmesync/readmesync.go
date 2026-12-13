@@ -266,7 +266,7 @@ func Push(ctx context.Context, files map[string][]byte, remote, branch string) e
 
 	names := sortedKeys(files)
 	for _, name := range names {
-		if err := os.WriteFile(filepath.Join(tmpDir, name), files[name], 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(tmpDir, name), files[name], 0o644); err != nil { //nolint:gosec // G306: card images committed to a public README branch
 			return fmt.Errorf("write %s: %w", name, err)
 		}
 	}
@@ -300,7 +300,7 @@ func Push(ctx context.Context, files map[string][]byte, remote, branch string) e
 }
 
 func runGit(ctx context.Context, dir string, args ...string) error {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // G204: git with arguments built in this file
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	var out bytes.Buffer

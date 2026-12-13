@@ -30,6 +30,40 @@ jobs:
           "$RUNNER_TEMP/vibenotch-venv/bin/python" -m compileall -q linux/vibenotch
           "$RUNNER_TEMP/vibenotch-venv/bin/python" -m pytest -q linux/vibenotch/tests
 
+  # Formatting and static analysis. It all runs on Linux; GOOS picks which
+  # platform's files (the _darwin.go and _windows.go ones) get analysed.
+  lint:
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [linux, darwin, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        if: matrix.goos == 'linux'
+        # gofmt -l lists unformatted files but exits 0, so fail on any output.
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then
+            echo "These files need gofmt -w:"
+            echo "$out"
+            exit 1
+          fi
+      - name: ruff (Linux VibeNotch)
+        if: matrix.goos == 'linux'
+        # Settings are in linux/vibenotch/ruff.toml.
+        run: pipx run --spec ruff==0.17.7 ruff check linux/vibenotch
+      # staticcheck, errcheck, gosec and the rest; settings in .golangci.yml.
+      - uses: golangci/golangci-lint-action@v9
+        env:
+          GOOS: ${{ matrix.goos }}
+        with:
+          version: v2.16.0
+
   cross-build:
     runs-on: ubuntu-latest
     steps:
@@ -69,3 +103,18 @@ jobs:
       - uses: actions/checkout@v4
       - run: swift build -c release --arch arm64 --arch x86_64
       - run: swift test
+
+  # swift-format's output changes between releases, so this job pins the
+  # toolchain: Xcode 27.0 (27A266a), the one the sources were formatted with.
+  # Settings are in macos/VibeNotch/.swift-format.
+  swift-format:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+    defaults:
+      run:
+        working-directory: macos/VibeNotch
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift format --version
+      - run: swift format lint --strict --recursive --parallel Sources Tests Package.swift

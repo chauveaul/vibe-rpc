@@ -18,9 +18,9 @@ import dev.viberpc.android.data.VibeStore
 import dev.viberpc.android.model.Banner
 import dev.viberpc.android.model.ConnectionConfig
 import dev.viberpc.android.model.NotchAttention
+import dev.viberpc.android.model.NotchCopy
 import dev.viberpc.android.model.NotchFeed
 import dev.viberpc.android.model.NotchFinished
-import dev.viberpc.android.model.NotchCopy
 import dev.viberpc.android.model.NotchLimitReset
 
 /**
@@ -183,10 +183,8 @@ class NotchNotifier(
         }
     }
 
-    private fun canPostNotifications(): Boolean {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-    }
+    private fun canPostNotifications(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     private fun openAppIntent(): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {

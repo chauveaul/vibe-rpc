@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import VibeNotchCore
 
 /// testdata/notchfeed at the repo root: the golden feeds Go writes from
@@ -86,9 +87,11 @@ final class NotchFeedFixtureTests: XCTestCase {
         XCTAssertEqual(f.today.dualHours, "0.5h")
 
         XCTAssertEqual(f.running.count, 2)
-        XCTAssertEqual(f.running[0], NotchFeed.Session(
-            source: "claude", project: "demo-app", status: "working", statusText: "Working",
-            doing: "Editing main.go", elapsed: "42m", onDiscord: true))
+        XCTAssertEqual(
+            f.running[0],
+            NotchFeed.Session(
+                source: "claude", project: "demo-app", status: "working", statusText: "Working",
+                doing: "Editing main.go", elapsed: "42m", onDiscord: true))
         XCTAssertNil(f.running[1].doing)
         XCTAssertFalse(f.running[1].onDiscord)
 
@@ -107,32 +110,49 @@ final class NotchFeedFixtureTests: XCTestCase {
         XCTAssertEqual(agy.windowHours, "1.5h")
         XCTAssertEqual(agy.pct, 0.3, accuracy: 1e-9)
 
-        XCTAssertEqual(f.attention, [
-            .init(id: "sess-a1:1780324170000", source: "claude", project: "demo-app", kind: "permission",
-                  text: "Run go test ./...", since: 1_780_324_170_000,
-                  hostApp: "/Applications/Terminal.app", hostAppPid: 4242,
-                  decidable: true, requestId: "abcdefghijklmnopqrstuvwx23", tool: "Bash",
-                  detail: "go test ./...", decideBy: 1_780_324_230_000),
-            .init(id: "sess-b2:1780324110000", source: "antigravity", project: "sample-api", kind: "question",
-                  text: "Which database should I use?", since: 1_780_324_110_000),
-        ])
-        XCTAssertEqual(f.finished, [
-            .init(id: "sess-c3:1780324195000", source: "codex", project: "demo-app", at: 1_780_324_195_000,
-                  turnMs: 95_000, hostApp: "/Applications/Terminal.app", hostAppPid: 4243),
-        ])
-        XCTAssertEqual(f.limitResets, [
-            .init(id: "claude-5h:1780323600", source: "claude", window: "5h", resetAt: 1_780_323_600_000, prevPct: 87),
-            .init(id: "agy-gemini-7d:1780320600", source: "antigravity", pool: "gemini", window: "7d",
-                  resetAt: 1_780_320_600_000, prevPct: 64),
-        ])
-        XCTAssertEqual(f.allLimits.map(\.id),
-                       ["claude-5h", "claude-7d", "agy-gemini-5h", "agy-gemini-7d", "codex-5h", "codex-week", "copilot-month"])
-        XCTAssertEqual(f.allLimits[0], .init(id: "claude-5h", agent: "claude", window: "5h", label: "Claude 5h",
-                                             pct: 0.42, resetsAt: 1_780_331_400_000))
+        XCTAssertEqual(
+            f.attention,
+            [
+                .init(
+                    id: "sess-a1:1780324170000", source: "claude", project: "demo-app", kind: "permission",
+                    text: "Run go test ./...", since: 1_780_324_170_000,
+                    hostApp: "/Applications/Terminal.app", hostAppPid: 4242,
+                    decidable: true, requestId: "abcdefghijklmnopqrstuvwx23", tool: "Bash",
+                    detail: "go test ./...", decideBy: 1_780_324_230_000),
+                .init(
+                    id: "sess-b2:1780324110000", source: "antigravity", project: "sample-api", kind: "question",
+                    text: "Which database should I use?", since: 1_780_324_110_000),
+            ])
+        XCTAssertEqual(
+            f.finished,
+            [
+                .init(
+                    id: "sess-c3:1780324195000", source: "codex", project: "demo-app", at: 1_780_324_195_000,
+                    turnMs: 95_000, hostApp: "/Applications/Terminal.app", hostAppPid: 4243)
+            ])
+        XCTAssertEqual(
+            f.limitResets,
+            [
+                .init(id: "claude-5h:1780323600", source: "claude", window: "5h", resetAt: 1_780_323_600_000, prevPct: 87),
+                .init(
+                    id: "agy-gemini-7d:1780320600", source: "antigravity", pool: "gemini", window: "7d",
+                    resetAt: 1_780_320_600_000, prevPct: 64),
+            ])
+        XCTAssertEqual(
+            f.allLimits.map(\.id),
+            ["claude-5h", "claude-7d", "agy-gemini-5h", "agy-gemini-7d", "codex-5h", "codex-week", "copilot-month"])
+        XCTAssertEqual(
+            f.allLimits[0],
+            .init(
+                id: "claude-5h", agent: "claude", window: "5h", label: "Claude 5h",
+                pct: 0.42, resetsAt: 1_780_331_400_000))
         XCTAssertEqual(f.allLimits[2].pool, "gemini")
         XCTAssertEqual(f.allLimits[4].pct, 0.64, accuracy: 1e-9)
-        XCTAssertEqual(f.allLimits[6], .init(id: "copilot-month", agent: "copilot", window: "month", label: "Copilot mo",
-                                             pct: 0, resetsAt: 1_782_864_000_000, value: "37 req", noPct: true))
+        XCTAssertEqual(
+            f.allLimits[6],
+            .init(
+                id: "copilot-month", agent: "copilot", window: "month", label: "Copilot mo",
+                pct: 0, resetsAt: 1_782_864_000_000, value: "37 req", noPct: true))
     }
 
     /// A v2.2.0 daemon: no theme, finished or limitResets keys at all.

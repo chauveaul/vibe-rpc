@@ -135,7 +135,7 @@ def usage_limit_banners(usage, notified_tiers, now_ms, expanded, limits=None):
         if not isinstance(lim, dict) or not lim.get("id") or lim.get("noPct"):
             continue  # a count without a known limit has nothing to warn about
         key, source, pool, window = lim["id"], lim.get("agent") or "", lim.get("pool"), lim.get("window") or ""
-        pct = int(round(float(lim.get("pct") or 0) * 100))
+        pct = round(float(lim.get("pct") or 0) * 100)
         resets_at = int(lim.get("resetsAt") or 0)
         cycle = "%s:%d" % (key, resets_at)
         if pct < 85 and resets_at == 0 and cycle in notified_tiers:

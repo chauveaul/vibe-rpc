@@ -35,13 +35,11 @@ class VibeClient {
         .retryOnConnectionFailure(true)
         .build()
 
-    private fun buildRequest(cfg: ConnectionConfig, path: String, accept: String = "application/json"): Request {
-        return Request.Builder()
-            .url("${cfg.baseUrl}$path")
-            .header("Authorization", "Bearer ${cfg.token.trim()}")
-            .header("Accept", accept)
-            .build()
-    }
+    private fun buildRequest(cfg: ConnectionConfig, path: String, accept: String = "application/json"): Request = Request.Builder()
+        .url("${cfg.baseUrl}$path")
+        .header("Authorization", "Bearer ${cfg.token.trim()}")
+        .header("Accept", accept)
+        .build()
 
     suspend fun ping(cfg: ConnectionConfig): Result<PingResponse> = withContext(Dispatchers.IO) {
         if (!cfg.isConfigured) return@withContext Result.failure(IllegalStateException("PC not configured"))
@@ -97,12 +95,15 @@ class VibeClient {
                 while (isActive && !source.exhausted()) {
                     val line = source.readUtf8Line() ?: break
                     when {
-                        line.startsWith(":") -> Unit // keepalive comment
+                        // keepalive comment
+                        line.startsWith(":") -> Unit
+
                         line.startsWith("data:") -> {
                             val payload = line.removePrefix("data:").trimStart()
                             if (dataBuf.isNotEmpty()) dataBuf.append('\n')
                             dataBuf.append(payload)
                         }
+
                         line.isEmpty() -> {
                             if (dataBuf.isNotEmpty()) {
                                 val raw = dataBuf.toString()

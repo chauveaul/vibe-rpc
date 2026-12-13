@@ -40,7 +40,7 @@ func fakeServer(t *testing.T, replies map[string]string) string {
 					return
 				}
 				if r, ok := replies[strings.TrimSpace(line)]; ok {
-					c.Write([]byte(r + "\n"))
+					_, _ = c.Write([]byte(r + "\n"))
 				}
 			}(c)
 		}

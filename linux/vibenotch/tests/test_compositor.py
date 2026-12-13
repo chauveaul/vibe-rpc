@@ -138,7 +138,7 @@ def test_niri_action_commands():
 
 
 def test_parse_niri_windows_drops_junk():
-    assert parse_niri_windows(json.dumps(WINDOWS + [{"title": "no id"}, 5])) == WINDOWS
+    assert parse_niri_windows(json.dumps([*WINDOWS, {"title": "no id"}, 5])) == WINDOWS
     for bad in (None, "", "not json", '{"Err": "x"}'):
         assert parse_niri_windows(bad) == []
 

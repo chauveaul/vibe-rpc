@@ -111,7 +111,7 @@ func Launch(exe string) (string, error) {
 	if app == "" {
 		return "", ErrNotInstalled
 	}
-	if err := exec.Command("open", "-a", app, "--args", "--vibe-rpc", exe).Run(); err != nil {
+	if err := exec.Command("open", "-a", app, "--args", "--vibe-rpc", exe).Run(); err != nil { //nolint:gosec // G204: opens our own VibeNotch.app with our own binary's path
 		return app, err
 	}
 	recordLaunch(app, AppVersion(app))

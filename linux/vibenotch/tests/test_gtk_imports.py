@@ -46,5 +46,5 @@ print("ok")
 
 def test_gtk_modules_import_against_stubbed_gi():
     code = STUB % (APP_DIR, GTK_MODULES)
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert out.returncode == 0 and out.stdout.strip() == "ok", out.stderr

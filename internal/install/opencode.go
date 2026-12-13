@@ -69,7 +69,7 @@ var openCodeMajor = func() int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "--version").Output()
+	out, err := exec.CommandContext(ctx, bin, "--version").Output() //nolint:gosec // G204: the opencode binary found on PATH, with a fixed flag
 	if err != nil {
 		return 0
 	}
@@ -106,7 +106,7 @@ func InstallOpenCodePlugin(binPath string) (bool, error) {
 			return false, nil
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // G301: the agent's own config dir, with the mode it would use
 		return false, err
 	}
 	return true, paths.WriteFileAtomic(p, want, 0o644)

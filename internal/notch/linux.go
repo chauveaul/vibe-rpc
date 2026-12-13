@@ -156,6 +156,16 @@ func launchLinux(exe string) (string, error) {
 		cmd = exec.Command(app, "--vibe-rpc", exe)
 	}
 	cmd.Env = env
+	if err := startApp(cmd); err != nil {
+		return app, err
+	}
+	recordLaunch(app, linuxAppVersion(app))
+	return app, nil
+}
+
+// startApp starts VibeNotch detached from this process with its output in
+// vibenotch.log, and makes sure it's still up a moment later.
+func startApp(cmd *exec.Cmd) error {
 	_ = paths.EnsurePrivateDir(paths.StateDir())
 	logPath := filepath.Join(paths.StateDir(), "vibenotch.log")
 	if fi, err := os.Stat(logPath); err == nil && fi.Size() > 1<<20 {
@@ -167,17 +177,16 @@ func launchLinux(exe string) (string, error) {
 	}
 	detach(cmd)
 	if err := cmd.Start(); err != nil {
-		return app, err
+		return err
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }() // reap it, so pgrep never sees a zombie
 	select {
 	case <-done:
-		return app, fmt.Errorf("VibeNotch quit right after starting; see %s", logPath)
+		return fmt.Errorf("VibeNotch quit right after starting; see %s", logPath)
 	case <-time.After(1500 * time.Millisecond):
 	}
-	recordLaunch(app, linuxAppVersion(app))
-	return app, nil
+	return nil
 }
 
 // sessionVars are the desktop session variables VibeNotch needs to reach the

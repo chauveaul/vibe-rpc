@@ -20,19 +20,21 @@ import (
 )
 
 // newNotchCmd turns the VibeNotch companion app on or off, installs it, or
-// docks it to a screen edge on Linux.
+// docks it to a screen edge on Linux. On Windows it's a tray icon.
 func newNotchCmd() *cobra.Command {
 	notchCmd := &cobra.Command{
 		Use:   "notch [on|off|install|move <edge> [offset]]",
-		Short: "Live status panel in the MacBook notch, or on a screen edge on Linux",
+		Short: "Live status in the MacBook notch, on a screen edge on Linux, or in the Windows tray",
 		Long: `VibeNotch shows live agent status, usage bars and prompts. On macOS it lives
 in the MacBook notch. On Linux it docks to a screen edge: drag it to move it,
-or use ` + "`vibe-rpc notch move <top|bottom|left|right> [0-1]`" + `.`,
+or use ` + "`vibe-rpc notch move <top|bottom|left|right> [0-1]`" + `. On Windows it's
+an icon in the notification area with toast notifications for prompts,
+finished turns and usage limits.`,
 		Args:      cobra.MaximumNArgs(3),
 		ValidArgs: []string{"on", "off", "install", "move"},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !notch.Supported() {
-				return fmt.Errorf("VibeNotch runs on macOS and Linux only")
+				return fmt.Errorf("VibeNotch runs on macOS, Linux and Windows only")
 			}
 			if len(args) >= 1 && args[0] == "move" {
 				return runNotchMove(args[1:])
@@ -41,8 +43,13 @@ or use ` + "`vibe-rpc notch move <top|bottom|left|right> [0-1]`" + `.`,
 				return fmt.Errorf("use `vibe-rpc notch on`, `off`, `install` or `move <edge> [offset]`")
 			}
 			if len(args) == 1 && args[0] == "install" {
-				if runtime.GOOS == "linux" {
+				switch runtime.GOOS {
+				case "linux":
 					return runNotchInstallLinux()
+				case "windows":
+					fmt.Println("On Windows VibeNotch is a tray icon built into vibe-rpc, so there's nothing to install.")
+					fmt.Println("Turn it on with `vibe-rpc notch`.")
+					return nil
 				}
 				if exe, err := os.Executable(); err == nil {
 					if app := notch.Bundled(exe); app != "" {
@@ -93,7 +100,7 @@ or use ` + "`vibe-rpc notch move <top|bottom|left|right> [0-1]`" + `.`,
 			if err != nil {
 				return err
 			}
-			if runtime.GOOS == "linux" && notch.Running() {
+			if runtime.GOOS != "darwin" && notch.Running() {
 				// Only one VibeNotch runs per session: restart it, which also
 				// picks up a new build.
 				notch.Quit()
@@ -105,10 +112,14 @@ or use ` + "`vibe-rpc notch move <top|bottom|left|right> [0-1]`" + `.`,
 			if err != nil {
 				return err
 			}
-			if runtime.GOOS == "linux" {
+			switch runtime.GOOS {
+			case "linux":
 				fmt.Printf("VibeNotch is on (%s).\n", app)
 				fmt.Println("Hover it to open the panel, drag it to any screen edge, or right-click it for options.")
-			} else {
+			case "windows":
+				fmt.Println("VibeNotch is on: look for its dot in the notification area (it may start under the ^ arrow; drag it onto the taskbar to keep it in view).")
+				fmt.Println("Hover it for the status, click it for Pause, Dashboard, Settings and Turn off. Prompts, finished turns and usage limits show as notifications.")
+			default:
 				fmt.Printf("VibeNotch is on (%s). Hover under the notch to open it.\n", app)
 			}
 			if install.ClaudeStatusLineState("") != "vibe-rpc" || install.AgyStatusLineState("") != "vibe-rpc" {
@@ -169,8 +180,12 @@ func runNotchMove(args []string) error {
 	if _, err := config.SaveDiff(paths.ConfigPath(), base, edited); err != nil {
 		return err
 	}
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		fmt.Println("Saved. On macOS VibeNotch always sits in the notch; the edge applies on Linux.")
+		return nil
+	case "windows":
+		fmt.Println("Saved. On Windows VibeNotch lives in the notification area; the edge applies on Linux.")
 		return nil
 	}
 	fmt.Printf("VibeNotch moved to the %s edge (%.0f%% along).\n", args[0], offset*100)

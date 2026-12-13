@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -33,10 +34,13 @@ func Desktop(title, body string) {
 			script := fmt.Sprintf("display notification %s with title %s", string(bb), string(tb))
 			_ = exec.Command("osascript", "-e", script).Run() //nolint:gosec // G204: the script quotes title and body as JSON strings, which AppleScript reads the same way
 		case "windows":
-			tb, _ := json.Marshal(title)
-			bb, _ := json.Marshal(body)
-			script := fmt.Sprintf("Add-Type -AssemblyName System.Windows.Forms;$n=New-Object System.Windows.Forms.NotifyIcon;$n.Icon=[System.Drawing.SystemIcons]::Information;$n.Visible=$true;$n.ShowBalloonTip(5000,%s,%s,'Info');Start-Sleep -Seconds 6;$n.Dispose()", string(tb), string(bb))
-			_ = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).Run() //nolint:gosec // G204: title and body come from constants, the user's app name and SanitizeLabel'd project names; PowerShell would expand $() in them
+			// Title and body travel as environment variables, never as script
+			// text: inside a PowerShell string, $() runs code, and a project
+			// folder can be named anything.
+			const script = "Add-Type -AssemblyName System.Windows.Forms;$n=New-Object System.Windows.Forms.NotifyIcon;$n.Icon=[System.Drawing.SystemIcons]::Information;$n.Visible=$true;$n.ShowBalloonTip(5000,$env:VIBE_RPC_TOAST_TITLE,$env:VIBE_RPC_TOAST_BODY,'Info');Start-Sleep -Seconds 6;$n.Dispose()"
+			cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script)
+			cmd.Env = append(os.Environ(), "VIBE_RPC_TOAST_TITLE="+title, "VIBE_RPC_TOAST_BODY="+body)
+			_ = cmd.Run()
 		default:
 			_ = exec.Command("notify-send", "-a", "Antigravity", title, body).Run() //nolint:gosec // G204: title and body are passed as separate arguments, no shell
 		}

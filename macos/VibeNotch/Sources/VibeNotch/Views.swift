@@ -61,8 +61,9 @@ struct NotchRootView: View {
             default: return false
             }
         }()
-        let shape = NotchShape(topRadius: expanded ? 14 : (isAlert ? 10 : 6),
-                               bottomRadius: expanded ? 28 : (isAlert ? 24 : 11))
+        let shape = NotchShape(
+            topRadius: expanded ? NotchMode.expandedFlare : (isAlert ? NotchMode.alertFlare : NotchMode.liveFlare),
+            bottomRadius: expanded ? NotchMode.expandedRadius : (isAlert ? NotchMode.alertRadius : NotchMode.liveRadius))
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
@@ -131,7 +132,7 @@ struct LiveEars: View {
         let others = activeCount(feed) - 1
         HStack(spacing: 0) {
             HStack(spacing: 0) {
-                StatusArt(feed: feed, size: height - 14, corner: 6)
+                StatusArt(feed: feed, size: height - 2 * NotchMode.liveInset, corner: NotchMode.artRadius)
                     .overlay(alignment: .bottomTrailing) {
                         if others > 0 {
                             Text("×\(others + 1)")
@@ -146,12 +147,12 @@ struct LiveEars: View {
                     }
                 Spacer(minLength: 0)
             }
-            .padding(.leading, 10)
+            .padding(.leading, NotchMode.liveFlare + NotchMode.liveInset)
             .frame(width: earWidth)
 
             Spacer().frame(width: notchWidth)
 
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Spacer(minLength: 0)
                 ActivityBars(color: t.statusColor(status), style: ActivityBars.Style(status: status), height: 10)
                 ElapsedText(start: feed?.sessionStart, fallback: feed?.today.hours ?? "", compact: true)
@@ -160,7 +161,7 @@ struct LiveEars: View {
                     .lineLimit(1)
                     .fixedSize()
             }
-            .padding(.trailing, 10)
+            .padding(.trailing, NotchMode.liveFlare + NotchMode.liveInset)
             .frame(width: earWidth)
         }
         .frame(height: height)
@@ -403,8 +404,8 @@ struct ExpandedPanel: View {
                     StatusPill(feed: f)
                 }
             }
-            .frame(height: max(notchHeight - 4, 20))
-            .padding(.horizontal, 26)
+            .frame(height: NotchMode.headerHeight(notchHeight))
+            .padding(.horizontal, NotchMode.expandedPadding)
 
             if let problem = feed.problem, f == nil {
                 Text(problem)
@@ -419,10 +420,10 @@ struct ExpandedPanel: View {
                     LimitsIsland(feed: f) { controller.open("settings") }
                 }
                 .frame(height: 124)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, NotchMode.expandedPadding)
 
                 ActionBar(controller: controller, paused: f?.paused ?? false, pausedUntil: f?.pausedUntil)
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, NotchMode.expandedPadding)
             }
             Spacer(minLength: 0)
         }
@@ -866,7 +867,7 @@ struct LimitAlertStack: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, NotchMode.alertPadding)
     }
 }
 
@@ -926,7 +927,7 @@ struct LimitAlertRow: View {
         .background(t.veil)
         .clipShape(RoundedRectangle(cornerRadius: NotchTheme.islandRadius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: NotchTheme.islandRadius, style: .continuous).strokeBorder(t.edge, lineWidth: 1))
-        .padding(.vertical, 3)
+        .padding(.vertical, NotchMode.alertRowGap)
         .accessibilityElement(children: .combine)
         .onAppear {
             guard !alert.isPreview else { return }
@@ -967,7 +968,7 @@ struct AlertStack: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, NotchMode.alertPadding)
     }
 }
 
@@ -1038,7 +1039,7 @@ struct AlertRow: View {
         .frame(maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: NotchTheme.islandRadius, style: .continuous).fill(hover ? t.veil2 : t.veil))
         .overlay(RoundedRectangle(cornerRadius: NotchTheme.islandRadius, style: .continuous).strokeBorder(t.edge, lineWidth: 1))
-        .padding(.vertical, 3)
+        .padding(.vertical, NotchMode.alertRowGap)
     }
 }
 

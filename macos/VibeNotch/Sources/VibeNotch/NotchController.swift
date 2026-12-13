@@ -766,7 +766,7 @@ final class NotchController: ObservableObject {
     }
 
     private func expandedRect() -> CGRect {
-        let s = NotchMode.expandedSize
+        let s = NotchMode.expanded.size(for: geometry)
         return CGRect(x: geometry.notch.midX - s.width / 2 - 10,
                       y: geometry.screenFrame.maxY - s.height - 14,
                       width: s.width + 20, height: s.height + 14)

@@ -16,11 +16,13 @@ import (
 	"github.com/chauveaul/vibe-rpc/linux/vibenotch"
 )
 
-// The Linux VibeNotch is a Python + GTK 3 app (linux/vibenotch). Packages
-// that can bring its dependencies along (Nix) install a wrapped launcher at
-// <prefix>/libexec/vibe-rpc/vibenotch; everywhere else vibe-rpc runs the
-// copy of the script embedded in its own binary with the system's python3,
-// so the app is always the version that matches the binary.
+// The Linux VibeNotch is a Python + GTK 3 app: the linux/vibenotch
+// directory, which python3 runs through its __main__.py. Packages that can
+// bring its dependencies along (Nix) install a wrapped launcher at
+// <prefix>/libexec/vibe-rpc/vibenotch. A dev build next to a checkout runs
+// the checkout's copy. Everywhere else vibe-rpc extracts the copy embedded
+// in its own binary to <data dir>/notch/vibenotch and runs that with the
+// system's python3, so the app is always the version that matches the binary.
 
 // ErrMissingDeps means python3, PyGObject or GTK 3 isn't installed.
 var ErrMissingDeps = errors.New("VibeNotch's dependencies are missing")
@@ -42,12 +44,12 @@ func findLinux(exe string) string {
 		return l
 	}
 	if exe != "" {
-		dev := filepath.Join(filepath.Dir(exe), "linux", "vibenotch", "vibenotch.py")
-		if isFile(dev) {
+		dev := filepath.Join(filepath.Dir(exe), "linux", "vibenotch")
+		if isFile(filepath.Join(dev, "__main__.py")) {
 			return dev
 		}
 	}
-	return embeddedScriptPath()
+	return embeddedAppPath()
 }
 
 // packagedLauncher returns <prefix>/libexec/vibe-rpc/vibenotch when a
@@ -69,13 +71,15 @@ func packagedLauncher(exe string) string {
 	return ""
 }
 
-func embeddedScriptPath() string { return filepath.Join(paths.DataDir(), "notch", "vibenotch.py") }
+// embeddedAppPath is where the embedded app is extracted: a directory laid
+// out like linux/vibenotch.
+func embeddedAppPath() string { return filepath.Join(paths.DataDir(), "notch", "vibenotch") }
 
 // InstallLinux writes the embedded app to disk (when that's the copy in use)
 // and returns its path along with any missing-dependency problem.
 func InstallLinux(exe string) (string, string, error) {
 	app := findLinux(exe)
-	if app == embeddedScriptPath() {
+	if app == embeddedAppPath() {
 		if err := writeEmbedded(); err != nil {
 			return app, "", err
 		}
@@ -83,19 +87,48 @@ func InstallLinux(exe string) (string, string, error) {
 	return app, linuxProblem(exe), nil
 }
 
-// writeEmbedded refreshes the on-disk copy of the embedded app when it differs.
+// writeEmbedded refreshes the on-disk copy of the embedded app: it rewrites
+// the files that differ and deletes modules a newer version no longer has,
+// so a stale one can't be imported by mistake.
 func writeEmbedded() error {
-	p := embeddedScriptPath()
-	if b, err := os.ReadFile(p); err == nil && bytes.Equal(b, vibenotch.Script) {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	dir := embeddedAppPath()
+	names, err := vibenotch.AppFiles(vibenotch.Files)
+	if err != nil {
 		return err
 	}
-	return paths.WriteFileAtomic(p, vibenotch.Script, 0o644)
+	want := map[string]bool{}
+	for _, n := range names {
+		want[n] = true
+		b, err := vibenotch.Files.ReadFile(n)
+		if err != nil {
+			return err
+		}
+		p := filepath.Join(dir, filepath.FromSlash(n))
+		if old, err := os.ReadFile(p); err == nil && bytes.Equal(old, b) {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		if err := paths.WriteFileAtomic(p, b, 0o644); err != nil {
+			return err
+		}
+	}
+	if stale, err := vibenotch.AppFiles(os.DirFS(dir)); err == nil {
+		for _, n := range stale {
+			if !want[n] {
+				_ = os.Remove(filepath.Join(dir, filepath.FromSlash(n)))
+			}
+		}
+	}
+	// Versions before the app became a package extracted a single script.
+	_ = os.Remove(filepath.Join(filepath.Dir(dir), "vibenotch.py"))
+	return nil
 }
 
-func isScript(app string) bool { return strings.HasSuffix(app, ".py") }
+// isScript reports whether app is the Python app itself (run with the
+// system's python3) rather than a packaged launcher that brings its own.
+func isScript(app string) bool { return app == embeddedAppPath() || isDir(app) }
 
 func linuxProblem(exe string) string {
 	if !isScript(findLinux(exe)) {
@@ -112,28 +145,33 @@ func linuxProblem(exe string) string {
 }
 
 // linuxAppVersion identifies the app that would launch now: the vibe-rpc
-// version plus a hash of the script or launcher, so an upgrade (or a new
-// dev build) relaunches it.
+// version plus a hash of the app's files or the launcher, so an upgrade (or
+// a new dev build) relaunches it.
 func linuxAppVersion(app string) string {
 	if app == "" {
 		return ""
 	}
-	var b []byte
-	if app == embeddedScriptPath() {
-		b = vibenotch.Script
-	} else {
-		b, _ = os.ReadFile(app)
+	var sum []byte
+	switch {
+	case app == embeddedAppPath():
+		sum = vibenotch.Hash(vibenotch.Files)
+	case isDir(app):
+		sum = vibenotch.Hash(os.DirFS(app))
+	default:
+		if b, err := os.ReadFile(app); err == nil && len(b) > 0 {
+			s := sha256.Sum256(b)
+			sum = s[:]
+		}
 	}
-	if len(b) == 0 {
+	if len(sum) == 0 {
 		return ""
 	}
-	sum := sha256.Sum256(b)
 	return paths.Version + "+" + hex.EncodeToString(sum[:4])
 }
 
 func launchLinux(exe string) (string, error) {
 	app := findLinux(exe)
-	if app == embeddedScriptPath() {
+	if app == embeddedAppPath() {
 		if err := writeEmbedded(); err != nil {
 			return app, err
 		}

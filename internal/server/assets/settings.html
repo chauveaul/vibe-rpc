@@ -608,7 +608,7 @@
         <div class="checks row">
           <label class="check"><input type="checkbox" name="notchFinishAlerts" {{if .Cfg.Notch.WantsFinishAlerts}}checked{{end}}> Show a short banner when an agent finishes a turn</label>
           <label class="check"><input type="checkbox" name="notchLimitResetAlerts" {{if .Cfg.Notch.WantsLimitResetAlerts}}checked{{end}}> Show a banner when a usage limit resets</label>
-          {{if not .NotchLinux}}<label class="check"><input type="checkbox" name="notchQuietFocus" {{if .Cfg.Notch.WantsQuietDuringFocus}}checked{{end}}> Quiet during Focus: hold these banners while a macOS Focus is on</label>{{end}}
+          {{if not (or .NotchLinux .NotchWindows)}}<label class="check"><input type="checkbox" name="notchQuietFocus" {{if .Cfg.Notch.WantsQuietDuringFocus}}checked{{end}}> Quiet during Focus: hold these banners while a macOS Focus is on</label>{{end}}
         </div>
         {{if .NotchLinux}}
         <label class="field">

@@ -202,28 +202,37 @@ func (p *Planner) limits(f server.NotchFeed, now time.Time) ([]Toast, bool) {
 	type candidate struct {
 		key, source, pool string
 		week              bool
+		window            string // "5h" | "week" | "month" | a length like "30d"
 		pct               float64
 		resetsAt          int64
 	}
 	var cands []candidate
-	if u := f.Usage.Claude; u.Source == "statusline" {
+	// The feed's limits list covers every agent (Codex, Copilot, …); feeds
+	// from before it existed only have usage, which is read below.
+	for _, l := range f.Limits {
+		if l.NoPct {
+			continue // a count with no known allowance: nothing to warn about
+		}
+		cands = append(cands, candidate{l.ID, l.Agent, l.Pool, l.Window == "week", l.Window, l.Pct, l.ResetsAt})
+	}
+	if u := f.Usage.Claude; len(f.Limits) == 0 && u.Source == "statusline" {
 		if u.Session != nil {
-			cands = append(cands, candidate{"claude-5h", "claude", "", false, u.Session.Pct, u.Session.ResetsAt})
+			cands = append(cands, candidate{"claude-5h", "claude", "", false, "5h", u.Session.Pct, u.Session.ResetsAt})
 		}
 		if u.Week != nil {
-			cands = append(cands, candidate{"claude-7d", "claude", "", true, u.Week.Pct, u.Week.ResetsAt})
+			cands = append(cands, candidate{"claude-7d", "claude", "", true, "week", u.Week.Pct, u.Week.ResetsAt})
 		}
 	}
-	if u := f.Usage.Antigravity; u.Source == "statusline" {
+	if u := f.Usage.Antigravity; len(f.Limits) == 0 && u.Source == "statusline" {
 		pool := u.Pool
 		if pool == "" {
 			pool = "gemini"
 		}
 		if u.Session != nil {
-			cands = append(cands, candidate{"agy-" + pool + "-5h", "antigravity", pool, false, u.Session.Pct, u.Session.ResetsAt})
+			cands = append(cands, candidate{"agy-" + pool + "-5h", "antigravity", pool, false, "5h", u.Session.Pct, u.Session.ResetsAt})
 		}
 		if u.Week != nil {
-			cands = append(cands, candidate{"agy-" + pool + "-7d", "antigravity", pool, true, u.Week.Pct, u.Week.ResetsAt})
+			cands = append(cands, candidate{"agy-" + pool + "-7d", "antigravity", pool, true, "week", u.Week.Pct, u.Week.ResetsAt})
 		}
 	}
 
@@ -255,15 +264,16 @@ func (p *Planner) limits(f server.NotchFeed, now time.Time) ([]Toast, bool) {
 		p.mem.NotifiedLimitTiers[cycle] = threshold
 		changed = true
 		agent := agentShort(c.source)
-		win := "5h"
-		if c.week {
-			win = "weekly"
-		}
+		win := windowWord(c.window)
 		title := fmt.Sprintf("%s %s limit at %d%%", agent, win, pct)
 		if threshold >= 100 {
 			title = fmt.Sprintf("%s %s limit reached", agent, win)
 		}
-		out = append(out, newToast(fmt.Sprintf("%s:%d", cycle, threshold), ToastLimit, title, limitBody(c.pool, c.week, c.resetsAt, now)))
+		body := limitBody(c.pool, c.week, c.resetsAt, now)
+		if c.window != "5h" && c.window != "week" {
+			body = longWindowBody(c.window, c.resetsAt, now)
+		}
+		out = append(out, newToast(fmt.Sprintf("%s:%d", cycle, threshold), ToastLimit, title, body))
 	}
 	return out, changed
 }
@@ -317,10 +327,44 @@ func LimitWindowKey(source, pool, window string) string {
 
 // agentShort is the agent name the limit alerts use.
 func agentShort(source string) string {
-	if source == "claude" {
+	switch source {
+	case "claude":
 		return "Claude"
+	case "codex":
+		return "Codex"
+	case "copilot":
+		return "Copilot"
+	case "opencode":
+		return "OpenCode"
+	case "jcode":
+		return "jcode"
 	}
 	return "Antigravity"
+}
+
+// windowWord names a limit window in a toast title: "5h", "weekly",
+// "monthly", else the length as the feed gives it ("30d").
+func windowWord(window string) string {
+	switch window {
+	case "week":
+		return "weekly"
+	case "month":
+		return "monthly"
+	}
+	return window
+}
+
+// longWindowBody is limitBody for windows longer than a week (Codex's free
+// plan, Copilot's month): the reset is days away, so give the date.
+func longWindowBody(window string, resetsAt int64, now time.Time) string {
+	prefix := "Monthly"
+	if window != "month" {
+		prefix = window + " window"
+	}
+	if resetsAt <= 0 {
+		return prefix
+	}
+	return prefix + " · resets " + time.UnixMilli(resetsAt).In(now.Location()).Format("Jan 2")
 }
 
 func poolName(pool string) string {

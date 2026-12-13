@@ -18,7 +18,7 @@ func newNotchControlCmds() []*cobra.Command {
 		return &cobra.Command{
 			Use:   action,
 			Short: short,
-			Long:  long + "\n\nBind it to a key in makiwm, skhd or Raycast, e.g. in makiwm's config.kdl:\n\n    binds {\n        Mod+V { spawn \"vibe-rpc\" \"notch\" \"" + action + "\"; }\n    }",
+			Long:  long + "\n\nBind it to a key in makiwm, skhd or Raycast, e.g. in makiwm's config.kdl\n(use the full path: makiwm starts commands with a minimal PATH):\n\n    binds {\n        Mod+N { spawn \"/opt/homebrew/bin/vibe-rpc\" \"notch\" \"" + action + "\"; }\n    }",
 			Args:  cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				return runNotchControl(action)

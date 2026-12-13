@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import VibeNotchCore
 
 // VibeNotch's side of the makiwm + noren ecosystem. Both speak newline-
 // delimited JSON over a Unix socket owned by the same user:
@@ -301,12 +302,12 @@ final class NorenBridge: ObservableObject {
             let probe = NorenProbe.run(notchDisplay: notchDisplay)
             let files = probe.stylePath.map { [$0] } ?? []
             var changed = force || probe.stylePath != lastStyle
-            var result: PaletteParser.Result?
+            var result: (theme: NotchTheme, files: [String])?
             if !changed {
                 for (path, stamp) in known where NorenProbe.mtime(path) != stamp { changed = true; break }
             }
             if changed, let style = probe.stylePath {
-                result = PaletteParser.parse(stylePath: style)
+                result = PaletteParser.parse(stylePath: style).map { (NotchTheme(palette: $0.palette), $0.files) }
             }
             let watched = result?.files ?? files
             let newStamps = Dictionary(watched.map { ($0, NorenProbe.mtime($0) ?? .distantPast) }, uniquingKeysWith: { a, _ in a })
@@ -358,37 +359,10 @@ enum NorenProbe {
         let bars = state["bars"] as? [[String: Any]] ?? []
         let onNotch = bars.contains { ($0["visible"] as? Bool ?? true) && ($0["display"] as? String) == notchDisplay }
         if onNotch, let config = state["config"] as? String {
-            let margin = jsoncNumber("notch-margin", config: config) ?? 80
-            let spacing = jsoncNumber("spacing", config: config) ?? 4
-            ear = max(48, min(96, margin - max(spacing, 6)))
+            ear = NorenConfig.earWidth(margin: NorenConfig.number("notch-margin", config: config),
+                                       spacing: NorenConfig.number("spacing", config: config))
         }
         return Result(stylePath: style, earWidth: ear)
-    }
-
-    /// First `"key": <number>` in the config or its `include`s (comments skipped).
-    static func jsoncNumber(_ key: String, config: String) -> CGFloat? {
-        var files = [config]
-        var i = 0
-        while i < files.count, i < 8 {
-            guard let text = try? String(contentsOfFile: files[i], encoding: .utf8) else { i += 1; continue }
-            let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
-                .joined(separator: "\n")
-            if let m = PaletteParser.matches("\"" + NSRegularExpression.escapedPattern(for: key) + #""\s*:\s*([0-9.]+)"#, in: lines).first,
-               let n = Double(m[1]) {
-                return CGFloat(n)
-            }
-            let dir = (files[i] as NSString).deletingLastPathComponent
-            for inc in PaletteParser.matches(#""include"\s*:\s*\[([^\]]*)\]"#, in: lines) {
-                for path in PaletteParser.matches(#""([^"]+)""#, in: inc[1]) {
-                    var p = (path[1] as NSString).expandingTildeInPath
-                    if !p.hasPrefix("/") { p = (dir as NSString).appendingPathComponent(p) }
-                    if !files.contains(p) { files.append(p) }
-                }
-            }
-            i += 1
-        }
-        return nil
     }
 
     static func mtime(_ path: String) -> Date? {

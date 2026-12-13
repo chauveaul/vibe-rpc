@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func write(t *testing.T, path, content string) {
@@ -334,5 +335,45 @@ func TestRealGitRepo(t *testing.T) {
 	git("checkout", "-q", "--detach")
 	if got := readInfo(cwd).branch; got != "" {
 		t.Fatalf("detached HEAD branch = %q, want empty", got)
+	}
+}
+
+func TestLastCommitSubjectTruncationKeepsUTF8(t *testing.T) {
+	cwd := fakeRepo(t, "repo", "ref: refs/heads/main\n", "")
+	write(t, filepath.Join(cwd, ".git", "COMMIT_EDITMSG"), "Größenänderung\n")
+	// "Gr" + "ö" (2 bytes): a 3-byte cut lands inside "ö".
+	if got := LastCommitSubject(cwd, 3); got != "Gr" {
+		t.Fatalf("LastCommitSubject(3) = %q, want %q", got, "Gr")
+	}
+	if got := LastCommitSubject(cwd, 4); got != "Grö" {
+		t.Fatalf("LastCommitSubject(4) = %q, want %q", got, "Grö")
+	}
+
+	write(t, filepath.Join(cwd, ".git", "COMMIT_EDITMSG"), "# only comments\n")
+	write(t, filepath.Join(cwd, ".git", "logs", "HEAD"), "1 2 A <a@b> 1 +0000\tcommit: 🚀 launch\n")
+	got := LastCommitSubject(cwd, 2)
+	if !utf8.ValidString(got) || got != "" {
+		t.Fatalf("LastCommitSubject(2) = %q, want empty (emoji is 4 bytes)", got)
+	}
+}
+
+func TestTruncate(t *testing.T) {
+	tests := []struct {
+		in   string
+		max  int
+		want string
+	}{
+		{"abc", 5, "abc"},
+		{"abc", 3, "abc"},
+		{"abc", 2, "ab"},
+		{"日本語", 3, "日"},
+		{"日本語", 5, "日"},
+		{"日本語", 6, "日本"},
+		{"日本語", 0, ""},
+	}
+	for _, tc := range tests {
+		if got := truncate(tc.in, tc.max); got != tc.want {
+			t.Errorf("truncate(%q, %d) = %q, want %q", tc.in, tc.max, got, tc.want)
+		}
 	}
 }

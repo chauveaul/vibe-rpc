@@ -32,7 +32,7 @@ class Theme:
         # Numbers and other monospaced text use the sheet's font-family list,
         # like noren's own modules, with the usual monospace fonts behind it
         # so Pango still finds something when none of them is installed.
-        self.mono_family = ", ".join(palette.font_families + [MONO_FONTS])
+        self.mono_family = ", ".join([*palette.font_families, MONO_FONTS])
 
     def __eq__(self, o):
         return isinstance(o, Theme) and self.palette == o.palette
@@ -80,9 +80,7 @@ def style_candidates(env=None, home=None):
     if os.path.isabs(xdg):
         bases.append(xdg)
     bases.append(os.path.join(home, ".config"))
-    for d in (env.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(":"):
-        if os.path.isabs(d):
-            bases.append(d)
+    bases.extend(d for d in (env.get("XDG_CONFIG_DIRS") or "/etc/xdg").split(":") if os.path.isabs(d))
     out = []
     for b in bases:
         p = os.path.join(b, "waybar", "style.css")

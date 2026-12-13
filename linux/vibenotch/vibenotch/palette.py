@@ -42,7 +42,7 @@ class Palette:
     the built-in monospace list) and where it came from: "mono" or the
     sheet's path."""
 
-    __slots__ = FIELDS + ("font_families", "origin")
+    __slots__ = (*FIELDS, "font_families", "origin")
 
     def __init__(self, font_families=(), origin="mono", **colors):
         for f in FIELDS:
@@ -78,7 +78,7 @@ MONO = Palette(
 
 # Swift's CharacterSet.whitespaces: spaces and tabs, not newlines. Python's
 # strip() would also eat newlines, and then a value Swift rejects would parse.
-_WS = " \t               　"
+_WS = " \t               　"  # noqa: RUF001 - every Unicode space, on purpose
 
 
 def _matches(pattern, s):

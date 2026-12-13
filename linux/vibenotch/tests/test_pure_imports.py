@@ -24,7 +24,7 @@ def test_pure_modules_import_without_gi_or_cairo():
         "    __import__('vibenotch.' + m)\n"
         "assert 'gi' not in sys.modules and 'cairo' not in sys.modules\n"
     ) % (APP_DIR, PURE)
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
 
 

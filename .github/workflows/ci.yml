@@ -53,6 +53,10 @@ jobs:
             echo "$out"
             exit 1
           fi
+      - name: ruff (Linux VibeNotch)
+        if: matrix.goos == 'linux'
+        # Settings are in linux/vibenotch/ruff.toml.
+        run: pipx run --spec ruff==0.17.7 ruff check linux/vibenotch
       # staticcheck, errcheck, gosec and the rest; settings in .golangci.yml.
       - uses: golangci/golangci-lint-action@v9
         env:

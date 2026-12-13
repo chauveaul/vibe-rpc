@@ -1,0 +1,50 @@
+# ruff settings for the Linux VibeNotch. CI pins the version (see
+# .github/workflows/ci.yml); run the same one locally with:
+#   uvx ruff@0.17.7 check linux/vibenotch
+
+# The app runs on the distribution's own python3, so stay with syntax that
+# Ubuntu 20.04 and Debian 11 (Python 3.8 and 3.9) still parse.
+target-version = "py38"
+# The code wraps at about 100 columns but lets a few lines run longer.
+line-length = 140
+
+[lint]
+# On top of ruff's defaults.
+extend-select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "B",    # bugbear: likely bugs
+    "UP",   # newer syntax the target version allows
+    "SIM",  # simplifications
+    "C4",   # comprehensions
+    "PIE",  # unnecessary code
+    "PERF", # slow loops
+    "RUF",  # ruff's own checks
+]
+ignore = [
+    # % formatting is used throughout (labels, cairo, markup); converting
+    # 70 call sites is churn with no bug behind it.
+    "UP031",
+    # __slots__ and __all__ list names in field order (x, y, w, h), which
+    # reads better than the alphabet.
+    "RUF022",
+    "RUF023",
+    # Long imports wrap in parentheses aligned under the first name, which
+    # ruff's import sorter can't produce; it would rewrap them all.
+    "I001",
+    # try/except/pass reads as plainly as contextlib.suppress and needs no
+    # extra import.
+    "SIM105",
+    # Class-level lookup tables are constants; the code has no type hints
+    # to mark them ClassVar with.
+    "RUF012",
+    # A try in a loop is cheap until it raises, and these loops walk
+    # a handful of icon names.
+    "PERF203",
+    # A broad except is deliberate in a status widget: a bad feed line or
+    # a GTK hiccup must not take the panel down.
+    "BLE001",
+]
+
+# Labels show sizes as "3×2" and the like.
+allowed-confusables = ["×"]

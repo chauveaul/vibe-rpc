@@ -20,7 +20,8 @@ def single_instance():
     run_dir = os.environ.get("XDG_RUNTIME_DIR") or state_dir()
     try:
         os.makedirs(run_dir, exist_ok=True)
-        _lock_file = open(os.path.join(run_dir, "vibenotch.lock"), "w")
+        # Held open, and so locked, for as long as the process runs.
+        _lock_file = open(os.path.join(run_dir, "vibenotch.lock"), "w")  # noqa: SIM115
         fcntl.flock(_lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return True
     except BlockingIOError:
@@ -45,7 +46,7 @@ def ensure_backend():
         env["VIBENOTCH_ORIG_GDK_BACKEND"] = env.get("GDK_BACKEND", "")
         env["GDK_BACKEND"] = "x11"
         env["VIBENOTCH_REEXEC"] = "1"
-        os.execve(sys.executable, [sys.executable] + sys.argv, env)
+        os.execve(sys.executable, [sys.executable, *sys.argv], env)
     sys.stderr.write("VibeNotch: this compositor has no layer-shell and no XWayland, so the panel can't be "
                      "docked to a screen edge. Install gtk-layer-shell or enable XWayland.\n")
 

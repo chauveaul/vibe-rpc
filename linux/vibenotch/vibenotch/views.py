@@ -294,7 +294,7 @@ class UI:
         x, w = r.x + 11, r.w - 22
         tokens = str(d.get("tokens", "0"))
         unit = layout("tok", 9.5, mono=True)
-        uw, uh = text_size(unit)
+        uw, _uh = text_size(unit)
         size = 23.0
         lo = layout(tokens, size, "bold", mono=True)
         while text_size(lo)[0] > w - uw - 4 and size > 14:
@@ -377,7 +377,7 @@ class UI:
         rh = 14
         draw_text(cr, x, y, label, 9.5, t.fg_dim, "medium", mono=True, width=56, valign_h=rh)
         if not value:
-            value = "—" if pct is None else "%d%%" % int(round(pct * 100))
+            value = "—" if pct is None else "%d%%" % round(pct * 100)
         bar = Rect(x + 56 + 6, y + (rh - 5) / 2, w - 56 - 6 - 6 - 32 - 6 - 34, 5)
         capsule(cr, bar)
         cr.set_source_rgba(*t.veil2)

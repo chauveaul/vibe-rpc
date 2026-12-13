@@ -59,7 +59,7 @@ class FeedClient:
             try:
                 p.stdout.close()
                 p.wait(timeout=1)
-            except Exception:
+            except Exception:  # noqa: S110 - the child is already gone or going
                 pass
         if not self.stopped:
             GLib.timeout_add(2000, lambda: (self.start(), False)[1])
@@ -82,7 +82,7 @@ class FeedClient:
         if not self.binary:
             return
         try:
-            p = subprocess.Popen([self.binary] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            p = subprocess.Popen([self.binary, *list(args)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  stdin=subprocess.DEVNULL, env=child_env(), start_new_session=True)
             GLib.child_watch_add(GLib.PRIORITY_DEFAULT, p.pid, lambda *a: None)  # reap it
         except OSError:

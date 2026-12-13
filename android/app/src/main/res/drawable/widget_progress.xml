@@ -1,16 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The notch's meter: veil2 track, fg fill at 85%. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:id="@android:id/background">
         <shape android:shape="rectangle">
             <corners android:radius="4dp" />
-            <solid android:color="#1FFFFFFF" />
+            <solid android:color="@color/vibe_veil2" />
         </shape>
     </item>
     <item android:id="@android:id/progress">
         <clip>
             <shape android:shape="rectangle">
                 <corners android:radius="4dp" />
-                <solid android:color="#F5F5F7" />
+                <solid android:color="@color/vibe_meter" />
             </shape>
         </clip>
     </item>

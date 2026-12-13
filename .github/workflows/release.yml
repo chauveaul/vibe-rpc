@@ -101,6 +101,72 @@ jobs:
           ZIP="VibeNotch_${TAG#v}_darwin_all.zip"
           gh release upload "$TAG" "$ZIP" "${ZIP}.sha256" --clobber
 
+  # Builds the Android companion app, signed with the release keystore
+  # (base64 in ANDROID_KEYSTORE_BASE64, plus ANDROID_KEYSTORE_PASSWORD,
+  # ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD), and attaches the APK.
+  # Skipped with a warning if the keystore is unset, and for prereleases.
+  release-android:
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for the signing key
+        id: key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; skipping the Android APK."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.present == 'true'
+
+      - uses: actions/setup-java@v4
+        if: steps.key.outputs.present == 'true'
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.key.outputs.present == 'true'
+        with:
+          cache-read-only: true
+
+      - name: Build signed APK
+        if: steps.key.outputs.present == 'true'
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_PATH"
+          ./gradlew :app:assembleRelease -PvibeVersionName="${TAG#v}" --stacktrace
+
+          APK="vibe-rpc-android-${TAG#v}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "../$APK"
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$BUILD_TOOLS/apksigner" verify "../$APK"
+          cd ..
+          sha256sum "$APK" > "${APK}.sha256"
+
+      - name: Attach APK to GitHub release
+        if: steps.key.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          APK="vibe-rpc-android-${TAG#v}.apk"
+          gh release upload "$TAG" "$APK" "${APK}.sha256" --clobber
+
   # Publishes Formula/vibe-rpc.rb to chauveaul/homebrew-tap over SSH using a
   # write-enabled deploy key scoped to that repo only (private half in the
   # HOMEBREW_TAP_DEPLOY_KEY secret). Runs after release-notch because the

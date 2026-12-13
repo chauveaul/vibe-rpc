@@ -15,13 +15,13 @@ import androidx.core.content.ContextCompat
 import dev.viberpc.android.MainActivity
 import dev.viberpc.android.R
 import dev.viberpc.android.data.VibeStore
+import dev.viberpc.android.model.Banner
 import dev.viberpc.android.model.ConnectionConfig
 import dev.viberpc.android.model.NotchAttention
 import dev.viberpc.android.model.NotchFeed
 import dev.viberpc.android.model.NotchFinished
+import dev.viberpc.android.model.NotchCopy
 import dev.viberpc.android.model.NotchLimitReset
-import dev.viberpc.android.model.agentDisplayName
-import dev.viberpc.android.model.formatDurationShort
 
 /**
  * Mirrors VibeNotch's exact notification behavior on Android:
@@ -43,62 +43,41 @@ class NotchNotifier(
             listOf(
                 NotificationChannel(
                     CHANNEL_LIVE,
-                    "Live Status",
+                    NotchCopy.CHANNEL_LIVE_NAME,
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {
-                    description = "Persistent status summary from your PC's vibe-rpc daemon"
+                    description = NotchCopy.CHANNEL_LIVE_DESC
                     setShowBadge(false)
                 },
                 NotificationChannel(
                     CHANNEL_ATTENTION,
-                    "Needs Attention (Permissions & Questions)",
+                    NotchCopy.CHANNEL_ATTENTION_NAME,
                     NotificationManager.IMPORTANCE_HIGH,
                 ).apply {
-                    description = "High-priority alerts when an AI agent asks a question or needs permission"
+                    description = NotchCopy.CHANNEL_ATTENTION_DESC
                     enableVibration(true)
                 },
                 NotificationChannel(
                     CHANNEL_FINISHED,
-                    "Turn Finished",
+                    NotchCopy.CHANNEL_FINISHED_NAME,
                     NotificationManager.IMPORTANCE_DEFAULT,
                 ).apply {
-                    description = "Alerts when an AI agent finishes a turn"
+                    description = NotchCopy.CHANNEL_FINISHED_DESC
                 },
                 NotificationChannel(
                     CHANNEL_LIMITS,
-                    "Usage Limit Resets",
+                    NotchCopy.CHANNEL_LIMITS_NAME,
                     NotificationManager.IMPORTANCE_DEFAULT,
                 ).apply {
-                    description = "Alerts when a 5-hour or 7-day Claude or Antigravity quota window resets"
+                    description = NotchCopy.CHANNEL_LIMITS_DESC
                 },
             ),
         )
     }
 
     fun buildLiveNotification(feed: NotchFeed?, connected: Boolean, pcName: String): Notification {
-        val title = when {
-            !connected -> "Waiting for ${pcName.ifBlank { "PC" }}…"
-            feed == null -> "Connected to ${pcName.ifBlank { "PC" }}"
-            feed.paused -> "Paused · ${feed.today.hours} today"
-            feed.active -> {
-                val proj = feed.project.ifBlank { agentDisplayName(feed.source) }
-                "${feed.statusLabel} · $proj"
-            }
-            else -> "Idle · ${feed.today.hours} today"
-        }
-        val subtitle = when {
-            !connected -> "Direct PC connection paused or unreachable"
-            feed == null -> "Listening for live agent updates"
-            feed.attention.isNotEmpty() -> {
-                val a = feed.attention.first()
-                "${agentDisplayName(a.source)}: ${a.text}"
-            }
-            feed.active -> listOfNotNull(
-                feed.details.takeIf { it.isNotBlank() },
-                feed.model.takeIf { it.isNotBlank() },
-            ).joinToString(" · ")
-            else -> "${feed.running.size} open session${if (feed.running.size == 1) "" else "s"} · ${feed.today.prompts} prompts today"
-        }
+        val title = NotchCopy.liveTitle(feed, connected, pcName)
+        val subtitle = NotchCopy.liveSubtitle(feed, connected)
 
         return NotificationCompat.Builder(context, CHANNEL_LIVE)
             .setSmallIcon(R.drawable.ic_notif_vibe)
@@ -154,78 +133,47 @@ class NotchNotifier(
     private fun postAttention(item: NotchAttention) {
         val notifId = notifIdFor("att:${item.id}", BASE_ATTENTION_ID)
         activeAttentionNotifIds[item.id] = notifId
-        val agent = agentDisplayName(item.source)
-        val kindLabel = if (item.kind == "question") "Question" else "Permission needed"
-        val title = buildString {
-            append(agent)
-            append(" · ")
-            append(kindLabel)
-            if (item.project.isNotBlank()) {
-                append(" (")
-                append(item.project)
-                append(")")
-            }
-        }
-        val body = item.text.ifBlank { "Needs your attention on PC" }
-        val notif = NotificationCompat.Builder(context, CHANNEL_ATTENTION)
-            .setSmallIcon(R.drawable.ic_notif_vibe)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        val banner = NotchCopy.attention(item)
+        // Collapsed it reads like the notch row (the ask, then agent · project);
+        // expanded, the agent line becomes the title and the full ask shows.
+        val notif = bannerBuilder(CHANNEL_ATTENTION, banner)
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .setBigContentTitle(banner.subtitle)
+                    .bigText(banner.title),
+            )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setAutoCancel(true)
-            .setContentIntent(openAppIntent())
             .build()
         notifySafe(notifId, notif)
     }
 
     private fun postFinished(item: NotchFinished) {
         val notifId = notifIdFor("fin:${item.id}", BASE_FINISHED_ID)
-        val agent = agentDisplayName(item.source)
-        val title = if (item.project.isNotBlank()) {
-            "$agent finished · ${item.project}"
-        } else {
-            "$agent finished a turn"
-        }
-        val dur = formatDurationShort(item.turnMs)
-        val body = if (dur.isNotBlank()) "Completed in $dur" else "Ready for your next prompt"
-        val notif = NotificationCompat.Builder(context, CHANNEL_FINISHED)
-            .setSmallIcon(R.drawable.ic_notif_vibe)
-            .setContentTitle(title)
-            .setContentText(body)
+        val notif = bannerBuilder(CHANNEL_FINISHED, NotchCopy.finished(item))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setAutoCancel(true)
-            .setContentIntent(openAppIntent())
             .build()
         notifySafe(notifId, notif)
     }
 
     private fun postLimitReset(item: NotchLimitReset) {
         val notifId = notifIdFor("lim:${item.id}", BASE_LIMIT_ID)
-        val winLabel = if (item.window == "7d") "weekly" else "5-hour"
-        val provider = when {
-            item.source == "claude" -> "Claude"
-            item.pool == "3p" -> "Antigravity 3P"
-            item.pool == "gemini" -> "Antigravity Gemini"
-            else -> agentDisplayName(item.source)
-        }
-        val title = "$provider $winLabel limit reset"
-        val body = if (item.prevPct > 0) {
-            "Quota refreshed (was ${item.prevPct}% used)"
-        } else {
-            "Your quota window is fresh again"
-        }
-        val notif = NotificationCompat.Builder(context, CHANNEL_LIMITS)
-            .setSmallIcon(R.drawable.ic_notif_vibe)
-            .setContentTitle(title)
-            .setContentText(body)
+        // The notch's "0%" meter badge says nothing on its own here, so it's left out.
+        val notif = bannerBuilder(CHANNEL_LIMITS, NotchCopy.limitReset(item).copy(badge = ""))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setAutoCancel(true)
-            .setContentIntent(openAppIntent())
             .build()
         notifySafe(notifId, notif)
     }
+
+    /** A banner as a notification: title, subtitle, and the badge in the header. */
+    private fun bannerBuilder(channel: String, banner: Banner): NotificationCompat.Builder =
+        NotificationCompat.Builder(context, channel)
+            .setSmallIcon(R.drawable.ic_notif_vibe)
+            .setContentTitle(banner.title)
+            .setContentText(banner.subtitle)
+            .apply { if (banner.badge.isNotBlank()) setSubText(banner.badge) }
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent())
 
     private fun notifySafe(id: Int, notification: Notification) {
         if (!canPostNotifications()) return

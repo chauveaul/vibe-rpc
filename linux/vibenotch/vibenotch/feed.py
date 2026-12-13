@@ -71,3 +71,26 @@ def locate_binary(store, explicit, **kw):
                 store.set("vibeRpcBinary", c)
             return c
     return None
+
+
+LIVE_STATUSES = ("working", "thinking", "compacting", "notification", "dual", "trigger")
+
+
+def active_count(f):
+    """Sessions doing something right now (the live ear's "×N" badge)."""
+    if not f:
+        return 0
+    running = [s for s in (f.get("running") or []) if isinstance(s, dict)]
+    return max(1 if f.get("active") else 0, sum(1 for s in running if s.get("status") in LIVE_STATUSES))
+
+
+def other_sessions(f):
+    """The running sessions other than the one on the Discord card."""
+    if not f:
+        return []
+    out = [s for s in (f.get("running") or []) if isinstance(s, dict)]
+    for i, s in enumerate(out):
+        if s.get("source") == f.get("source") and (s.get("project") or "") == (f.get("project") or ""):
+            del out[i]
+            break
+    return out

@@ -1,4 +1,11 @@
-"""The views (Views.swift), drawn with cairo in window coordinates."""
+"""The views (Views.swift), drawn with cairo in window coordinates.
+
+The look matches macOS: a black silhouette holding islands drawn like
+noren's (and waybar themes'): a veil fill, a 1 px edge, 12 px corners, mono
+numbers. Every colour comes from the Theme, so waybar's palette recolours the
+notch. Where things go is worked out in geometry (alert_islands,
+expanded_layout, live_layout) from the same constants as NotchMode.
+"""
 
 import math
 import os
@@ -6,11 +13,13 @@ import time
 
 from .drawing import (brand_mark, capsule, draw_text, fill_rounded, icon, layout, paint_surface_fit, rounded_rect,
                       stroke_rounded, text_size)
-from .feed import fget
-from .geometry import ALERT_ROW, ALERT_ROWS_W, NOTCH_THICK, Rect, vertical
-from .gtk import PangoCairo, cairo
-from .labels import agent_name, elapsed_label, resets_label, since_label
-from .theme import Palette, gray, with_alpha
+from .feed import active_count, fget, other_sessions
+from .geometry import (ACTION_BAR, ART_RADIUS, CONTROL_RADIUS, ISLAND_RADIUS, Rect, alert_islands, expanded_layout,
+                       live_layout, vertical)
+from .gtk import PangoCairo
+from .labels import agent_name, elapsed_label, reset_short, resets_label, since_label
+from .palette import BLACK, opacity
+from .spring import bar_level, bars_style
 
 
 class HitRegion:
@@ -20,11 +29,15 @@ class HitRegion:
         self.rect, self.action, self.tip, self.key = rect, action, tip, key
 
 
+PAGES = (("grid", "Dashboard", "serve"), ("sliders", "Settings", "settings"), ("sparkles", "Wrapped", "wrapped"))
+
+
 class UI:
     def __init__(self, ctl, cr, interactive):
         self.ctl, self.cr, self.interactive = ctl, cr, interactive
         self.feed = ctl.feed.feed
         self.edge = ctl.edge
+        self.t = ctl.themes.theme
 
     def hit(self, rect, action, tip=None, key=None):
         if self.interactive:
@@ -33,14 +46,53 @@ class UI:
     def hovered(self, key):
         return self.interactive and key is not None and self.ctl.hover_key == key
 
-    # -- status art, pulse dot ----------------------------------------------------
+    def _scale(self):
+        return max(1, self.ctl.win.get_scale_factor())
+
+    # -- building blocks ---------------------------------------------------------
+
+    def island(self, r, title=None, padding=11.0, fill=None):
+        """A noren-style island: veil fill, 1 px edge, 12 px corners. Returns
+        where its content starts."""
+        t = self.t
+        fill_rounded(self.cr, r, ISLAND_RADIUS, fill or t.veil)
+        stroke_rounded(self.cr, r, ISLAND_RADIUS, t.edge)
+        y = r.y + padding
+        if title:
+            _, h = draw_text(self.cr, r.x + padding, y, title.upper(), 8.5, t.faint, "bold", mono=True, tracking=1.1)
+            y += h + 7
+        return y
+
+    def chip(self, x, y, label, ic=None, tint=None):
+        """A small rounded label: an icon and mono text on a faint fill. Returns its width."""
+        t, cr = self.t, self.cr
+        color = tint or t.fg_dim
+        lo = layout(label, 9.5, "medium", mono=True)
+        tw, th = text_size(lo)
+        w = 6 + (8.5 + 4 if ic else 0) + tw + 6
+        r = Rect(x, y, w, 18)
+        fill_rounded(cr, r, 6, opacity(tint or t.fg, 0.14 if tint else 0.08))
+        tx = x + 6
+        if ic:
+            icon(cr, ic, tx + 4.25, r.midy, 8.5, color)
+            tx += 8.5 + 4
+        cr.set_source_rgba(*color)
+        cr.move_to(tx, r.y + (r.h - th) / 2)
+        PangoCairo.show_layout(cr, lo)
+        cr.new_path()
+        return w
+
+    def accent_bar(self, body, color):
+        """The coloured bar on a banner's or alert's leading edge."""
+        fill_rounded(self.cr, Rect(body.x + 6, body.y + 9, 3, body.h - 18), 1.5, color)
+        return body.x + 6 + 3
 
     def status_art(self, r, corner):
         cr = self.cr
         cr.save()
         rounded_rect(cr, r, corner)
         cr.clip()
-        cr.set_source_rgba(1, 1, 1, 0.05)
+        cr.set_source_rgba(*self.t.veil)
         cr.paint()
         f = self.feed or {}
         art = None
@@ -52,126 +104,105 @@ class UI:
         if surf is not None:
             paint_surface_fit(cr, surf, r)
         else:
-            icon(cr, "sparkles", r.midx, r.midy, min(r.w, r.h) * 0.45, Palette.mute)
+            icon(cr, "sparkles", r.midx, r.midy, min(r.w, r.h) * 0.45, self.t.fg_dim)
         cr.restore()
 
-    def _scale(self):
-        return max(1, self.ctl.win.get_scale_factor())
-
-    def pulse_dot(self, cx, cy, color):
-        cr = self.cr
-        phase = (math.sin(time.monotonic() * math.pi / 0.9) + 1) / 2  # 0.9s ease, autoreversing
-        a = 0.55 + 0.45 * phase
-        glow = 1 + 3 * phase
-        g = cairo.RadialGradient(cx, cy, 0, cx, cy, 3 + glow * 1.6)
-        g.add_color_stop_rgba(0, color[0], color[1], color[2], 0.8 * a)
-        g.add_color_stop_rgba(1, color[0], color[1], color[2], 0)
-        cr.set_source(g)
-        cr.arc(cx, cy, 3 + glow * 1.6, 0, 2 * math.pi)
-        cr.fill()
-        cr.set_source_rgba(color[0], color[1], color[2], a)
-        cr.arc(cx, cy, 3, 0, 2 * math.pi)
-        cr.fill()
+    def activity_bars(self, x, y, color, status, height=10.0):
+        """Four bars in a 16k x height box at (x, y), k = height / 12."""
+        k = height / 12
+        style = bars_style(status)
+        now = time.monotonic()
+        animate = not self.ctl.reduce_motion
+        for i in range(4):
+            h = max(3.0, height * bar_level(style, i, now, animate))
+            capsule(self.cr, Rect(x + i * 4.5 * k, y + (height - h) / 2, 2.5 * k, h))
+            self.cr.set_source_rgba(*color)
+            self.cr.fill()
+        return 16 * k
 
     # -- live ears -----------------------------------------------------------------
 
     def live(self, r):
-        cr = self.cr
+        cr, t = self.cr, self.t
         f = self.feed or {}
-        clock = elapsed_label(f.get("sessionStart"), fget(f, "today", "hours", default=""))
-        color = Palette.status_color(f.get("status", ""))
-        if not vertical(self.edge):
-            art = NOTCH_THICK - 10
-            self.status_art(Rect(r.x + 12, r.y + (r.h - art) / 2, art, art), 6)
-            lo = layout(clock, 11, "semibold", mono=True)
+        status = f.get("status", "")
+        art, end = live_layout(self.edge, r)
+        self.status_art(art, ART_RADIUS)
+        others = active_count(f) - 1
+        if others > 0:
+            # "×3" on the art's corner when several agents are busy.
+            lo = layout("×%d" % (others + 1), 8, "bold", mono=True)
             tw, th = text_size(lo)
-            tx = r.maxx - 14 - tw
-            draw_text(cr, tx, r.y, clock, 11, Palette.text, "semibold", mono=True, valign_h=r.h)
-            self.pulse_dot(tx - 6 - 3, r.midy, color)
-            return
-        # Side edges: the art in the top ear, the clock running along the edge in the bottom one.
-        art = NOTCH_THICK - 10
-        self.status_art(Rect(r.x + (r.w - art) / 2, r.y + 12, art, art), 6)
-        lo = layout(clock, 11, "semibold", mono=True)
+            b = Rect(art.maxx - (tw + 6) + 9, art.maxy - 11 + 3, tw + 6, 11)
+            capsule(cr, b.grow(0.75))
+            cr.set_source_rgba(*BLACK)
+            cr.fill()
+            capsule(cr, b)
+            cr.set_source_rgba(*t.accent)
+            cr.fill()
+            cr.set_source_rgba(*t.on_accent)
+            cr.move_to(b.x + 3, b.y + (b.h - th) / 2)
+            PangoCairo.show_layout(cr, lo)
+            cr.new_path()
+
+        clock = elapsed_label(f.get("sessionStart"), fget(f, "today", "hours", default=""), compact=True)
+        lo = layout(clock, 10.5, "semibold", mono=True)
         tw, th = text_size(lo)
-        cx = r.midx
-        cy = r.maxy - 14 - tw / 2
+        bars_w = 16 * 10 / 12.0
+        length = bars_w + 4 + tw
+        color = t.status_color(status)
         cr.save()
-        cr.translate(cx, cy)
-        cr.rotate(-math.pi / 2 if self.edge == "left" else math.pi / 2)
-        cr.set_source_rgba(*Palette.text)
-        cr.move_to(-tw / 2, -th / 2)
+        if vertical(self.edge):
+            # Side edges: bars and timer run along the edge, read bottom-up on
+            # the left and top-down on the right.
+            cr.translate(r.midx, end - length / 2)
+            cr.rotate(-math.pi / 2 if self.edge == "left" else math.pi / 2)
+            cr.translate(-length / 2, 0)
+        else:
+            cr.translate(end - length, r.midy)
+        self.activity_bars(0, -5, color, status)
+        cr.set_source_rgba(*t.fg)
+        cr.move_to(bars_w + 4, -th / 2)
         PangoCairo.show_layout(cr, lo)
         cr.new_path()
         cr.restore()
-        self.pulse_dot(cx, cy - tw / 2 - 9, color)
 
     # -- expanded ----------------------------------------------------------------------
 
     def expanded(self, r):
         f = self.feed
         problem = self.ctl.feed.problem
-        if vertical(self.edge):
-            self.expanded_vertical(r, f, problem)
-            return
-        cr = self.cr
-        y = r.y + (14 if self.edge == "bottom" else 4)
-        header_h = max(NOTCH_THICK - 6, 20)
-        self.header(Rect(r.x + 30, y, r.w - 60, header_h), f)
-        y += header_h + 10
+        lay = expanded_layout(self.edge, r)
+        self.header(lay["header"], f)
         if problem and f is None:
-            draw_text(cr, r.x + 30, y, problem, 12, Palette.soft, width=r.w - 60, lines=3, align="center",
-                      valign_h=r.maxy - y - 20)
+            # Where the islands and buttons would be.
+            parts = [lay["now"], lay["limits"]] + (lay["pages"] if "pages" in lay else [lay["actions"]])
+            area = parts[0]
+            for p in parts[1:]:
+                area = area.union(p)
+            draw_text(self.cr, area.x, area.y, problem, 12, self.t.fg_dim, width=area.w, lines=4, align="center",
+                      valign_h=area.h)
             return
-        x = r.x + 26
-        self.discord_card(Rect(x, y, 232, 118), f)
-        self.today_card(Rect(x + 242, y, 146, 118), f)
-        self.usage_card(Rect(x + 242 + 156, y, r.maxx - 26 - (x + 398), 118), f)
-        y += 118 + 10
-        self.action_bar(Rect(r.x + 26, y, r.w - 52, 26), f)
-
-    def expanded_vertical(self, r, f, problem):
-        cr = self.cr
-        x, w = r.x + 16, r.w - 32
-        y = r.y + 24  # clear of the flares at both ends
-        self.header(Rect(x, y, w, 26), f)
-        y += 26 + 10
-        if problem and f is None:
-            draw_text(cr, x, y, problem, 12, Palette.soft, width=w, lines=4, align="center",
-                      valign_h=r.maxy - y - 40)
-            return
-        self.discord_card(Rect(x, y, w, 104), f)
-        y += 104 + 10
-        self.today_card(Rect(x, y, w, 110), f)
-        y += 110 + 10
-        self.usage_card(Rect(x, y, w, 112), f)
-        y += 112 + 12
-        paused = bool(fget(f, "paused"))
-        label = "Resume" if paused else "Pause 30m"
-        until = fget(f, "pausedUntil")
-        if paused and until:
-            label += " (paused until %s)" % time.strftime("%H:%M", time.localtime(until / 1000.0))
-        self.action_button(Rect(x, y, w, 26), "play" if paused else "pause", label,
-                           self.ctl.pause_toggle, prominent=paused, key="pause", fill=True)
-        y += 26 + 8
-        third = (w - 16) / 3
-        for i, (ic, label, page) in enumerate((("grid", "Dashboard", "serve"), ("sliders", "Settings", "settings"),
-                                               ("sparkles", "Wrapped", "wrapped"))):
-            self.action_button(Rect(x + i * (third + 8), y, third, 26), ic, label,
-                               lambda p=page: self.ctl.open_page(p), key=page, fill=True)
+        self.now_island(lay["now"], f)
+        self.today_island(lay["today"], f)
+        self.limits_island(lay["limits"], f)
+        if "pages" in lay:
+            self.side_actions(lay["pause"], lay["pages"], f)
+        else:
+            self.action_bar(lay["actions"], f)
 
     def header(self, r, f):
-        cr = self.cr
-        brand_mark(cr, r.x, r.y + (r.h - 18) / 2)
+        t = self.t
+        brand_mark(self.cr, r.x, r.y + (r.h - 18) / 2)
         tx = r.x + 18 + 7
-        w, _ = draw_text(cr, tx, r.y, "vibe-rpc", 12, Palette.text, "bold", valign_h=r.h)
+        w, _ = draw_text(self.cr, tx, r.y, "vibe-rpc", 12, t.fg, "bold", valign_h=r.h)
         v = (f or {}).get("version")
         if v:
-            draw_text(cr, tx + w + 7, r.y + 1, "v" + v, 10, Palette.faint, mono=True, valign_h=r.h)
+            draw_text(self.cr, tx + w + 7, r.y, "v" + v, 9.5, t.faint, mono=True, valign_h=r.h)
         self.status_pill(r, f)
 
     def status_pill(self, r, f):
-        cr = self.cr
+        cr, t = self.cr, self.t
         status = (f or {}).get("status", "stale")
         if f is None:
             label = "Starting…"
@@ -185,315 +216,333 @@ class UI:
             label = f.get("statusLabel") or status.capitalize()
         lo = layout(label, 11, "semibold", width=min(180, r.w - 150))
         tw, th = text_size(lo)
-        pw, ph = tw + 9 * 2 + 12, 20
+        pw, ph = 9 + 6 + 6 + tw + 9, 20
         pr = Rect(r.maxx - pw, r.y + (r.h - ph) / 2, pw, ph)
         capsule(cr, pr)
-        cr.set_source_rgba(1, 1, 1, 0.07)
+        cr.set_source_rgba(*t.veil)
         cr.fill()
-        dot = Palette.faint if (f or {}).get("paused") else Palette.status_color(status)
+        capsule(cr, pr.inset(0.5, 0.5))
+        cr.set_source_rgba(*t.edge)
+        cr.set_line_width(1)
+        cr.stroke()
+        dot = t.faint if (f or {}).get("paused") else t.status_color(status)
         cr.set_source_rgba(*dot)
         cr.arc(pr.x + 9 + 3, pr.midy, 3, 0, 2 * math.pi)
         cr.fill()
-        cr.set_source_rgba(*Palette.soft)
+        cr.set_source_rgba(*t.fg_dim)
         cr.move_to(pr.x + 9 + 12, pr.y + (ph - th) / 2)
         PangoCairo.show_layout(cr, lo)
         cr.new_path()
 
-    def card(self, r, title):
-        fill_rounded(self.cr, r, 14, Palette.card)
-        stroke_rounded(self.cr, r, 14, Palette.border)
-        draw_text(self.cr, r.x + 11, r.y + 11, title.upper(), 9, Palette.faint, "bold", mono=True, tracking=1.2)
-        return r.y + 11 + 12 + 6  # content top
-
-    def discord_card(self, r, f):
-        cr = self.cr
-        y = self.card(r, "On Discord")
+    def now_island(self, r, f):
+        """The live Discord card and the other running sessions."""
+        cr, t = self.cr, self.t
+        self.island(r, padding=10)
         f = f or {}
-        self.status_art(Rect(r.x + 11, y, 58, 58), 12)
-        tx = r.x + 11 + 58 + 10
-        tw = r.maxx - 11 - tx
-        _, h = draw_text(cr, tx, y, f.get("appName") or "vibe-rpc", 13, Palette.text, "bold", width=tw)
-        yy = y + h + 2
-        _, h = draw_text(cr, tx, yy, f.get("details") or "", 11.5, Palette.soft, width=tw, lines=2)
-        yy += h + 2 if f.get("details") else 0
-        _, h = draw_text(cr, tx, yy, f.get("state") or "", 10.5, Palette.mute, mono=True, width=tw)
-        yy += h + 3
-        if f.get("active") and f.get("sessionStart"):
-            line = "%s · %s" % (f.get("model") or "", elapsed_label(f.get("sessionStart"), ""))
-            draw_text(cr, tx, yy, line.strip(" ·"), 10, Palette.faint, "medium", mono=True, width=tw)
+        active = bool(f.get("active")) and not f.get("paused")
+        color = t.status_color(f.get("status", ""))
+        art = Rect(r.x + 10, r.y + 10, 52, 52)
+        self.status_art(art, 11)
+        stroke_rounded(cr, art, 11, opacity(color, 0.9 if active else 0.2), 1.5)
+        tx = art.maxx + 10
+        tw = r.maxx - 10 - tx
+        y = art.y
+        _, h = draw_text(cr, tx, y, f.get("appName") or "vibe-rpc", 13, t.fg, "semibold", width=tw)
+        y += h + 2
+        if f.get("details"):
+            _, h = draw_text(cr, tx, y, f["details"], 11.5, t.fg_dim, width=tw, lines=2)
+            y += h + 2
+        draw_text(cr, tx, y, f.get("state") or "", 10, t.faint, mono=True, width=tw)
 
-    def today_card(self, r, f):
-        cr = self.cr
-        y = self.card(r, "Today")
-        t = fget(f, "today") or {}
-        x, w = r.x + 11, r.w - 22
-        tokens = t.get("tokens", "0")
-        size = 26.0
-        lo = layout(tokens, size, "heavy")
-        while text_size(lo)[0] > w and size > 16:
-            size -= 1
-            lo = layout(tokens, size, "heavy")
-        tw, th = text_size(lo)
-        g = cairo.LinearGradient(0, y, 0, y + th)
-        g.add_color_stop_rgb(0, 1, 1, 1)
-        g.add_color_stop_rgb(1, 0.72, 0.72, 0.72)
-        cr.move_to(x, y - 2)
-        PangoCairo.layout_path(cr, lo)
-        cr.set_source(g)
-        cr.fill()
-        y += th
-        _, h = draw_text(cr, x, y, "tokens · %s coding" % t.get("hours", "0h"), 10.5, Palette.mute, mono=True, width=w)
-        y += h + 6
-        goal = float(t.get("goalPct") or 0)
-        if goal > 0 or t.get("goalLabel"):
-            track = Rect(x, y + 2, w, 4)
-            capsule(cr, track)
-            cr.set_source_rgba(1, 1, 1, 0.08)
-            cr.fill()
-            capsule(cr, Rect(x, y + 2, max(4, w * min(1, goal)), 4))
-            cr.set_source_rgba(1, 1, 1, 0.85)
-            cr.fill()
+        y = art.maxy + 7
+        x = r.x + 10
+        if active:
+            if f.get("model"):
+                x += self.chip(x, y, f["model"], "cpu") + 5
+            if f.get("sessionStart"):
+                self.chip(x, y, elapsed_label(f["sessionStart"], ""), "clock", tint=color)
         else:
-            draw_text(cr, x, y, "%s · %d-day streak" % (t.get("cost", "$0"), int(t.get("streak") or 0)), 10,
-                      Palette.faint, mono=True, width=w)
+            paused = bool(f.get("paused"))
+            self.chip(x, y, "paused" if paused else "idle", "pause" if paused else "moon")
 
-    def usage_card(self, r, f):
-        y = self.card(r, "Usage")
+        others = other_sessions(f)
+        y += 18 + 7
+        if not others or y + 12 > r.maxy - 6:
+            return
+        x, right = r.x + 10, r.maxx - 10
+        for s in others[:2]:
+            paint_surface_fit(cr, self.ctl.logos.surface(s.get("source")), Rect(x, y, 12, 12))
+            x += 16
+            name = s.get("project") or agent_name(s.get("source"))
+            w, _ = draw_text(cr, x, y, name, 9.5, t.fg_dim, mono=True, width=max(1, right - x), valign_h=12)
+            x += w + 4
+            if s.get("elapsed") and x < right:
+                w, _ = draw_text(cr, x, y, s["elapsed"], 9.5, t.faint, mono=True, width=max(1, right - x),
+                                 valign_h=12)
+                x += w
+            x += 8
+            if x >= right:
+                return
+        if len(others) > 2 and x < right:
+            draw_text(cr, x, y, "+%d" % (len(others) - 2), 9.5, t.faint, mono=True, valign_h=12)
+
+    def today_island(self, r, f):
+        cr, t = self.cr, self.t
+        y = self.island(r, "Today")
+        d = fget(f, "today") or {}
+        x, w = r.x + 11, r.w - 22
+        tokens = str(d.get("tokens", "0"))
+        unit = layout("tok", 9.5, mono=True)
+        uw, uh = text_size(unit)
+        size = 23.0
+        lo = layout(tokens, size, "bold", mono=True)
+        while text_size(lo)[0] > w - uw - 4 and size > 14:
+            size -= 1
+            lo = layout(tokens, size, "bold", mono=True)
+        tw, th = text_size(lo)
+        cr.set_source_rgba(*t.fg)
+        cr.move_to(x, y - 3)
+        PangoCairo.show_layout(cr, lo)
+        cr.new_path()
+        # "tok" on the number's baseline.
+        base = y - 3 + lo.get_baseline() / 1024.0
+        cr.set_source_rgba(*t.faint)
+        cr.move_to(x + tw + 4, base - unit.get_baseline() / 1024.0)
+        PangoCairo.show_layout(cr, unit)
+        cr.new_path()
+        y += th - 3 + 4
+        streak = int(d.get("streak") or 0)
+        for ic, text, tint in (("clock", "%s · %s" % (d.get("hours", "0h"), d.get("cost", "$0")), None),
+                               ("flame", "%d-day streak" % streak, t.orange if streak > 0 else None)):
+            icon(cr, ic, x + 5.5, y + 6.5, 9, tint or t.faint)
+            draw_text(cr, x + 16, y, text, 10, t.fg_dim, mono=True, width=w - 16, valign_h=13)
+            y += 13 + 3
+        goal = float(d.get("goalPct") or 0)
+        if goal > 0 or d.get("goalLabel"):
+            y = max(y + 4, r.maxy - 11 - 4) if vertical(self.edge) else y + 4
+            track = Rect(x, y, w, 4)
+            capsule(cr, track)
+            cr.set_source_rgba(*t.veil2)
+            cr.fill()
+            capsule(cr, Rect(x, y, max(4, w * min(1, goal)), 4))
+            cr.set_source_rgba(*(t.green if goal >= 1 else t.accent))
+            cr.fill()
+            self.hit(Rect(x, y - 4, w, 12), None, d.get("goalLabel") or "Daily goal")
+
+    def limits_island(self, r, f):
+        """Real 5-hour and weekly plan limits for Claude Code and Antigravity
+        CLI, falling back to rolling 5-hour active time for Antigravity until
+        its status line is on."""
+        y = self.island(r, "Limits")
         u = fget(f, "usage") or {}
         x, w = r.x + 11, r.w - 22
         c = u.get("claude") or {}
         a = u.get("antigravity") or {}
         pool = "3P" if a.get("pool") == "3p" else "Gemini"
         if c.get("source", "setup") == "statusline":
-            self.usage_row(x, y, w, "Claude 5h", c.get("session"), tip=self.reset_tip(c.get("session"), False, "Claude 5h"))
+            self.usage_row(x, y, w, "Claude 5h", c.get("session"), False, "Claude 5h")
             y += 19
-            self.usage_row(x, y, w, "Claude 7d", c.get("week"), tip=self.reset_tip(c.get("week"), True, "Claude 7d"))
-            y += 19
+            self.usage_row(x, y, w, "Claude 7d", c.get("week"), True, "Claude 7d")
         else:
-            y += self.hint(x, y, w, c.get("source", "setup"), claude=True) + 6
-        tint = gray(0.74)
+            self.limit_hint(x, y, w, c.get("source", "setup"), "Claude")
+        y += 19
         if a.get("source", "setup") == "statusline":
-            self.usage_row(x, y, w, "Agy 5h", a.get("session"), tint=tint,
-                           tip=self.reset_tip(a.get("session"), False, "Antigravity %s 5h" % pool))
+            self.usage_row(x, y, w, "Agy 5h", a.get("session"), False, "Antigravity %s 5h" % pool)
             y += 19
-            self.usage_row(x, y, w, "Agy 7d", a.get("week"), tint=tint,
-                           tip=self.reset_tip(a.get("week"), True, "Antigravity %s 7d" % pool))
+            self.usage_row(x, y, w, "Agy 7d", a.get("week"), True, "Antigravity %s 7d" % pool)
         else:
-            self.usage_row(x, y, w, "Agy 5h", {"pct": a.get("pct", 0)}, value=a.get("windowHours", "0h"),
-                           tint=gray(0.62), tip="Active time in the last 5h")
+            self.usage_row(x, y, w, "Agy 5h", {"pct": a.get("pct", 0)}, False, "Active time in the last 5h",
+                           value=a.get("windowHours", "0h"))
             y += 19
-            self.hint(x, y, w, a.get("source", "setup"), claude=False)
+            self.limit_hint(x, y, w, a.get("source", "setup"), "Agy")
 
-    def reset_tip(self, win, is_week, prefix):
-        if not win or not win.get("resetsAt"):
-            return prefix
-        return resets_label(prefix, win["resetsAt"], is_week)
-
-    def usage_row(self, x, y, w, label, win, value=None, tint=Palette.white, tip=None):
-        cr = self.cr
-        rh = 13
-        draw_text(cr, x, y, label, 9.5, Palette.mute, "semibold", mono=True, width=56, valign_h=rh)
+    def usage_row(self, x, y, w, label, win, is_week, tip_prefix, value=None):
+        cr, t = self.cr, self.t
+        rh = 14
+        draw_text(cr, x, y, label, 9.5, t.fg_dim, "medium", mono=True, width=56, valign_h=rh)
         pct = None if win is None else float(win.get("pct", 0) or 0)
         if value is None:
             value = "—" if pct is None else "%d%%" % int(round(pct * 100))
-        bar = Rect(x + 56 + 7, y + (rh - 6) / 2, w - 56 - 34 - 14, 6)
+        resets = (win or {}).get("resetsAt") or 0
+        bar = Rect(x + 56 + 6, y + (rh - 5) / 2, w - 56 - 6 - 6 - 32 - 6 - 34, 5)
         capsule(cr, bar)
-        cr.set_source_rgba(1, 1, 1, 0.08)
+        cr.set_source_rgba(*t.veil2)
         cr.fill()
         if pct is not None:
             fw = max(4 if pct > 0 else 0, bar.w * min(1, pct))
             if fw > 0:
                 capsule(cr, Rect(bar.x, bar.y, fw, bar.h))
-                if pct >= 0.95:
-                    col = (0.97, 0.44, 0.44, 1)
-                elif pct >= 0.8:
-                    col = Palette.amber
-                else:
-                    col = with_alpha(tint, 0.9) if tint == Palette.white else tint
-                cr.set_source_rgba(*col)
+                cr.set_source_rgba(*t.meter_color(pct))
                 cr.fill()
-        draw_text(cr, x + w - 34, y, value, 10, Palette.text, "semibold", mono=True, width=34, align="right",
+        draw_text(cr, bar.maxx + 6, y, value, 10, t.fg, "semibold", mono=True, width=32, align="right", valign_h=rh)
+        draw_text(cr, x + w - 34, y, reset_short(resets, is_week), 9, t.faint, mono=True, width=34, align="right",
                   valign_h=rh)
-        if tip:
-            self.hit(Rect(x, y, w, rh), None, tip)
+        tip = resets_label(tip_prefix, resets, is_week) if resets else tip_prefix
+        self.hit(Rect(x, y, w, rh), None, tip)
 
-    def hint(self, x, y, w, source, claude):
-        """ClaudeHint / AgyCompactHint: a nudge towards Settings."""
-        cr = self.cr
-        if claude:
-            text = {"waiting": "Claude limits appear after its next reply",
-                    "other": "Custom Claude status line in use"}.get(source, "Turn on Claude limits in Settings")
-            size, color, h, lines = 10, Palette.soft, 31, 2
-        else:
-            text = {"waiting": "Agy limits after next CLI reply",
-                    "other": "Custom Agy status line in use"}.get(source, "Turn on Agy limits in Settings")
-            size, color, h, lines = 9.5, Palette.mute, 13, 1
-        icon(cr, "hourglass" if source == "waiting" else "gauge", x + 5, y + h / 2, size * 0.9, color)
-        draw_text(cr, x + 15, y, text, size, color, width=w - 15, lines=lines, valign_h=h)
+    def limit_hint(self, x, y, w, source, agent):
+        """Stands in for an agent's bars until its limits can be read; a nudge towards Settings."""
+        t = self.t
+        text = {"waiting": "%s limits after its next reply" % agent,
+                "other": "Custom %s status line in use" % agent}.get(source, "Turn on %s limits in Settings" % agent)
+        key = "hint-%s" % agent
+        color = t.fg_dim if self.hovered(key) and source != "waiting" else t.faint
+        icon(self.cr, "hourglass" if source == "waiting" else "gauge", x + 4.5, y + 7, 9, color)
+        draw_text(self.cr, x + 14, y, text, 10, color, width=w - 14, valign_h=14)
         if source != "waiting":
-            self.hit(Rect(x, y, w, h), lambda: self.ctl.open_page("settings"), None, "hint-%s" % claude)
-        return h
+            self.hit(Rect(x, y, w, 14), lambda: self.ctl.open_page("settings"), None, key)
 
     def action_bar(self, r, f):
         paused = bool(fget(f, "paused"))
         x = r.x
         w = self.action_button(Rect(x, r.y, 0, r.h), "play" if paused else "pause", "Resume" if paused else "Pause 30m",
                                self.ctl.pause_toggle, prominent=paused, key="pause")
-        x += w + 8
+        x += w + 6
         until = fget(f, "pausedUntil")
         if paused and until:
-            draw_text(self.cr, x, r.y, "until " + time.strftime("%H:%M", time.localtime(until / 1000.0)), 10,
-                      Palette.faint, mono=True, valign_h=r.h)
+            draw_text(self.cr, x, r.y, "until " + time.strftime("%H:%M", time.localtime(until / 1000.0)), 9.5,
+                      self.t.faint, mono=True, valign_h=r.h)
         right = r.maxx
-        for ic, label, page in reversed((("grid", "Dashboard", "serve"), ("sliders", "Settings", "settings"),
-                                         ("sparkles", "Wrapped", "wrapped"))):
+        for ic, label, page in reversed(PAGES):
             bw = self.button_width(label)
             self.action_button(Rect(right - bw, r.y, bw, r.h), ic, label, lambda p=page: self.ctl.open_page(p),
                                key=page)
-            right -= bw + 8
+            right -= bw + 6
+
+    def side_actions(self, pause_r, pages, f):
+        paused = bool(fget(f, "paused"))
+        label = "Resume" if paused else "Pause 30m"
+        until = fget(f, "pausedUntil")
+        if paused and until:
+            label += " (until %s)" % time.strftime("%H:%M", time.localtime(until / 1000.0))
+        self.action_button(pause_r, "play" if paused else "pause", label, self.ctl.pause_toggle, prominent=paused,
+                           key="pause", fill=True)
+        for (ic, label, page), r in zip(PAGES, pages):
+            self.action_button(r, ic, label, lambda p=page: self.ctl.open_page(p), key=page, fill=True)
 
     @staticmethod
     def button_width(label):
-        return text_size(layout(label, 11, "semibold"))[0] + 10 + 5 + 22
+        return 10 + 9.5 + 5 + text_size(layout(label, 11, "semibold"))[0] + 10
 
     def action_button(self, r, ic, label, action, prominent=False, key=None, fill=False):
-        cr = self.cr
+        """noren's module look: 8 px corners, veil, veil2 on hover; accent when prominent."""
+        cr, t = self.cr, self.t
         lo = layout(label, 11, "semibold")
         tw, th = text_size(lo)
         w = r.w if (fill or r.w > 0) else self.button_width(label)
-        br = Rect(r.x, r.y, w, r.h)
+        br = Rect(r.x, r.y, w, r.h or ACTION_BAR)
         hover = self.hovered(key)
-        capsule(cr, br)
-        cr.set_source_rgba(*((1, 1, 1, 1) if prominent else (1, 1, 1, 0.14 if hover else 0.07)))
-        cr.fill()
+        fill_rounded(cr, br, CONTROL_RADIUS, t.accent if prominent else (t.veil2 if hover else t.veil))
         if not prominent:
-            capsule(cr, br.inset(0.5, 0.5))
-            cr.set_source_rgba(1, 1, 1, 0.1)
-            cr.set_line_width(1)
-            cr.stroke()
-        fg = Palette.black if prominent else Palette.text
-        content_w = 10 + 5 + tw
+            stroke_rounded(cr, br, CONTROL_RADIUS, t.edge if hover else opacity(t.edge, 0.6))
+        fg = t.on_accent if prominent else (t.fg if hover else t.fg_dim)
+        content_w = 9.5 + 5 + tw
         cx = br.x + (br.w - content_w) / 2
-        icon(cr, ic, cx + 5, br.midy, 10, fg)
+        icon(cr, ic, cx + 4.75, br.midy, 9.5, fg)
         cr.set_source_rgba(*fg)
-        cr.move_to(cx + 15, br.y + (br.h - th) / 2)
+        cr.move_to(cx + 9.5 + 5, br.y + (br.h - th) / 2)
         PangoCairo.show_layout(cr, lo)
         cr.new_path()
         self.hit(br, action, label, key)
         return w
 
-    # -- alerts ------------------------------------------------------------------------
-
-    def rows_area(self, r, n):
-        """Where the alert rows go: beside the notch band, nearest first."""
-        e = self.edge
-        t = NOTCH_THICK
-        if e == "top":
-            return [Rect(r.x + 16, r.y + t + 4 + i * ALERT_ROW, r.w - 32, ALERT_ROW) for i in range(n)]
-        if e == "bottom":
-            return [Rect(r.x + 16, r.maxy - t - 4 - (i + 1) * ALERT_ROW, r.w - 32, ALERT_ROW) for i in range(n)]
-        x = r.x + t + 4 if e == "left" else r.x + 16
-        return [Rect(x, r.y + 10 + i * ALERT_ROW, ALERT_ROWS_W, ALERT_ROW) for i in range(n)]
+    # -- attention alerts --------------------------------------------------------------
 
     def alert_stack(self, r):
         alerts = self.ctl.alerts
-        for a, row in zip(alerts, self.rows_area(r, len(alerts))):
-            self.alert_row(row, a)
+        for a, body in zip(alerts, alert_islands(self.edge, r, len(alerts))):
+            self.alert_row(body, a)
 
-    def alert_row(self, r, a):
-        cr = self.cr
+    def alert_row(self, body, a):
+        """Rows that drop out of the notch when an agent needs a permission or
+        an answer. Clicking a row jumps to the agent's window; × dismisses it."""
+        cr, t = self.cr, self.t
         key = "alert-%s" % a.get("id")
         hover = self.hovered(key)
-        body = Rect(r.x, r.y + 2, r.w, r.h - 4)
-        fill_rounded(cr, body, 12, (1, 1, 1, 0.07 if hover else 0.03))
-        x = body.x + 8
-        logo = Rect(x, body.midy - 14, 28, 28)
+        self.island(body, fill=t.veil2 if hover else t.veil)
+        x = self.accent_bar(body, t.yellow) + 10
+        logo = Rect(x, body.midy - 13, 26, 26)
         paint_surface_fit(cr, self.ctl.logos.surface(a.get("source")), logo)
-        self.badge_dot(logo.maxx - 4 + 2, logo.y + 4 - 2, Palette.amber)
         x = logo.maxx + 10
+
         close = Rect(body.maxx - 8 - 20, body.midy - 10, 20, 20)
+        right = close.x - 8
         has_host = bool(a.get("hostApp")) or (a.get("hostAppPid") or 0) > 0
-        text_right = close.x - 10 - (11 + 10 if has_host else 0)
-        tw = text_right - x
-        _, h1 = draw_text(cr, x, body.y + 5, a.get("text") or "Needs your attention", 12, Palette.text, "semibold",
-                          width=tw)
+        if has_host:
+            icon(cr, "arrow", right - 5, body.midy, 10, t.fg if hover else t.faint)
+            right -= 10 + 10
+        kind = "Question" if a.get("kind") == "question" else "Permission"
+        lo = layout(kind, 9, "bold", mono=True)
+        kw, kh = text_size(lo)
+        chip = Rect(right - kw - 12, body.midy - 9, kw + 12, 18)
+        fill_rounded(cr, chip, 6, opacity(t.yellow, 0.14))
+        cr.set_source_rgba(*t.yellow)
+        cr.move_to(chip.x + 6, chip.y + (chip.h - kh) / 2)
+        PangoCairo.show_layout(cr, lo)
+        cr.new_path()
+
+        tw = chip.x - 10 - x
+        _, h1 = draw_text(cr, x, body.y + 5, a.get("text") or "Needs your attention", 12, t.fg, "semibold", width=tw)
         parts = [agent_name(a.get("source"))]
         if a.get("project"):
             parts.append(a["project"])
         parts.append(since_label(a.get("since", 0)))
-        draw_text(cr, x, body.y + 5 + h1 + 1, " · ".join(parts), 10, Palette.mute, mono=True, width=tw)
-        if has_host:
-            icon(cr, "open", close.x - 10 - 5.5, body.midy, 11, Palette.text if hover else Palette.faint)
+        draw_text(cr, x, body.y + 5 + h1 + 1, " · ".join(parts), 9.5, t.fg_dim, mono=True, width=tw)
         host = a.get("hostApp")
-        tip = "Switch to " + os.path.basename(host) if host else a.get("text")
-        self.hit(Rect(body.x, body.y, close.x - 5 - body.x, body.h), lambda: self.ctl.focus_alert(a), tip, key)
+        tip = "Switch to " + os.path.splitext(os.path.basename(host))[0] if host else a.get("text")
+        self.hit(Rect(body.x, body.y, close.x - 4 - body.x, body.h), lambda: self.ctl.focus_alert(a), tip, key)
+
         ckey = key + "-x"
         cr.arc(close.midx, close.midy, 10, 0, 2 * math.pi)
-        cr.set_source_rgba(1, 1, 1, 0.14 if self.hovered(ckey) else 0.07)
+        cr.set_source_rgba(*(t.edge if self.hovered(ckey) else t.veil2))
         cr.fill()
-        icon(cr, "xmark", close.midx, close.midy, 7, Palette.mute)
+        icon(cr, "xmark", close.midx, close.midy, 7, t.fg if self.hovered(ckey) else t.fg_dim)
         self.hit(close, lambda: self.ctl.dismiss_alert(a), "Dismiss", ckey)
 
-    def badge_dot(self, cx, cy, color):
-        cr = self.cr
-        cr.arc(cx, cy, 4 + 0.75, 0, 2 * math.pi)
-        cr.set_source_rgba(0, 0, 0, 1)
-        cr.fill()
-        cr.arc(cx, cy, 4, 0, 2 * math.pi)
-        cr.set_source_rgba(*color)
-        cr.fill()
+    # -- banners (usage limits, resets, finished turns) -------------------------------
 
     def banner_stack(self, r):
         banners = self.ctl.banners
-        for b, row in zip(banners, self.rows_area(r, len(banners))):
-            self.banner_row(row, b)
+        for b, body in zip(banners, alert_islands(self.edge, r, len(banners))):
+            self.banner_row(body, b)
 
-    def banner_row(self, r, b):
-        cr = self.cr
-        accent = Palette.green if b.kind in ("finished", "limitReset") else Palette.limit_color(b.threshold)
-        body = Rect(r.x, r.y + 2, r.w, r.h - 4)
+    def banner_row(self, body, b):
+        """A banner island: accent bar, agent logo, title + mono subtitle, a
+        badge, and the remaining lifetime as a thin accent line along the bottom."""
+        cr, t = self.cr, self.t
+        accent = t.green if b.kind in ("finished", "limitReset") else t.limit_color(b.threshold)
         cr.save()
-        rounded_rect(cr, body, 12)
+        rounded_rect(cr, body, ISLAND_RADIUS)
         cr.clip()
-        cr.set_source_rgba(1, 1, 1, 0.04)
+        cr.set_source_rgba(*t.veil)
         cr.paint()
-        content = Rect(body.x, body.y, body.w, body.h - 2)
-        x = content.x + 10
-        logo = Rect(x, content.midy - 13, 26, 26)
+        remaining = 1.0 if b.preview else max(0.0, 1 - (time.monotonic() - b.born) / b.lifetime)
+        cr.rectangle(body.x, body.maxy - 2, body.w * remaining, 2)
+        cr.set_source_rgba(*opacity(accent, 0.7))
+        cr.fill()
+        cr.restore()
+        stroke_rounded(cr, body, ISLAND_RADIUS, t.edge)
+
+        x = self.accent_bar(body, accent) + 10
+        logo = Rect(x, body.midy - 13, 26, 26)
         paint_surface_fit(cr, self.ctl.logos.surface(b.source), logo)
-        self.badge_dot(logo.maxx - 4 + 2, logo.y + 4 - 2, accent)
         # Badge: "95%", "2m 14s" or "0%" with an icon.
         label = "%d%%" % b.pct if b.kind == "limit" else b.badge
-        lo = layout(label, 11, "bold", mono=True)
+        lo = layout(label, 10.5, "bold", mono=True)
         lw, lh = text_size(lo)
         has_icon = b.kind in ("finished", "limitReset")
-        bw = lw + 16 + (13 if has_icon else 0)
-        badge = Rect(content.maxx - 10 - bw, content.midy - (lh + 6) / 2, bw, lh + 6)
-        capsule(cr, badge)
-        cr.set_source_rgba(*with_alpha(accent, 0.14))
-        cr.fill()
-        capsule(cr, badge.inset(0.5, 0.5))
-        cr.set_source_rgba(*with_alpha(accent, 0.35))
-        cr.set_line_width(1)
-        cr.stroke()
+        bw = 8 + (9 + 4 if has_icon else 0) + lw + 8
+        badge = Rect(body.maxx - 10 - bw, body.midy - 10, bw, 20)
+        fill_rounded(cr, badge, 6, opacity(accent, 0.14))
         bx = badge.x + 8
         if has_icon:
             icon(cr, "check" if b.kind == "finished" else "reset", bx + 4.5, badge.midy, 9, accent)
-            bx += 13
+            bx += 9 + 4
         cr.set_source_rgba(*accent)
-        cr.move_to(bx, badge.y + 3)
+        cr.move_to(bx, badge.y + (badge.h - lh) / 2)
         PangoCairo.show_layout(cr, lo)
         cr.new_path()
         tx = logo.maxx + 10
         tw = badge.x - 10 - tx
-        _, h1 = draw_text(cr, tx, content.y + 5, b.title, 12, Palette.text, "semibold", width=tw)
-        draw_text(cr, tx, content.y + 5 + h1 + 1, b.subtitle, 10, Palette.mute, mono=True, width=tw)
-        # Countdown bar along the bottom.
-        remaining = 1.0 if b.preview else max(0.0, 1 - (time.monotonic() - b.born) / b.lifetime)
-        cr.rectangle(body.x, body.maxy - 2, body.w, 2)
-        cr.set_source_rgba(1, 1, 1, 0.05)
-        cr.fill()
-        cr.rectangle(body.x, body.maxy - 2, body.w * remaining, 2)
-        cr.set_source_rgba(*with_alpha(accent, 0.65))
-        cr.fill()
-        cr.restore()
+        _, h1 = draw_text(cr, tx, body.y + 5, b.title, 12, t.fg, "semibold", width=tw)
+        draw_text(cr, tx, body.y + 5 + h1 + 1, b.subtitle, 9.5, t.fg_dim, mono=True, width=tw)

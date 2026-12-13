@@ -19,6 +19,9 @@ import (
 	"github.com/chauveaul/vibe-rpc/internal/state"
 )
 
+// clock is the time source for "today"; tests replace it.
+var clock = time.Now
+
 type WeekRow struct {
 	Day      string
 	Weekday  string
@@ -33,7 +36,7 @@ func WeekGrid(agg *scanner.Aggregate, days int) []WeekRow {
 	if days <= 0 {
 		days = 7
 	}
-	now := time.Now()
+	now := clock()
 	rows := make([]WeekRow, 0, days)
 	for i := days - 1; i >= 0; i-- {
 		dk := scanner.DayKeyAt(now, i)
@@ -112,7 +115,7 @@ func SummarizeRange(agg *scanner.Aggregate, rng string) RangeSummary {
 			DailySeries:  WeekGrid(agg, 30),
 		}
 	}
-	now := time.Now()
+	now := clock()
 	out := RangeSummary{Range: rng, Days: days, DailySeries: make([]WeekRow, 0, days)}
 	for i := days - 1; i >= 0; i-- {
 		dk := scanner.DayKeyAt(now, i)
@@ -238,7 +241,7 @@ type RecapProject struct {
 }
 
 func BuildRecap(agg *scanner.Aggregate, rng string) Recap {
-	now := time.Now()
+	now := clock()
 	r := strings.ToLower(strings.TrimSpace(rng))
 	if r == "" {
 		r = "yesterday"

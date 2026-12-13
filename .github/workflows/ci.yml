@@ -30,9 +30,13 @@ jobs:
           "$RUNNER_TEMP/vibenotch-venv/bin/python" -m compileall -q linux/vibenotch
           "$RUNNER_TEMP/vibenotch-venv/bin/python" -m pytest -q linux/vibenotch/tests
 
-  # Formatting and static analysis. One OS is enough: none of it depends on
-  # the platform the code runs on.
+  # Formatting and static analysis. It all runs on Linux; GOOS picks which
+  # platform's files (the _darwin.go and _windows.go ones) get analysed.
   lint:
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [linux, darwin, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,6 +44,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: gofmt
+        if: matrix.goos == 'linux'
         # gofmt -l lists unformatted files but exits 0, so fail on any output.
         run: |
           out=$(gofmt -l .)
@@ -48,6 +53,12 @@ jobs:
             echo "$out"
             exit 1
           fi
+      # staticcheck, errcheck, gosec and the rest; settings in .golangci.yml.
+      - uses: golangci/golangci-lint-action@v9
+        env:
+          GOOS: ${{ matrix.goos }}
+        with:
+          version: v2.16.0
 
   cross-build:
     runs-on: ubuntu-latest

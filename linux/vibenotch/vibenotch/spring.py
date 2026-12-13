@@ -34,3 +34,35 @@ class Spring:
             self.value, self.velocity = self.target, 0.0
             return False
         return True
+
+
+# --- Activity bars (ActivityBars in Views.swift) ------------------------------
+#
+# Four little bars beside the live timer, like a now-playing indicator: lively
+# while working, slower while thinking, breathing together while waiting on
+# you, still when idle or when animations are off.
+
+BARS_REST = (0.45, 0.85, 0.6, 0.35)
+
+
+def bars_style(status):
+    if status in ("working", "trigger", "dual", "compacting"):
+        return "busy"
+    if status == "thinking":
+        return "slow"
+    if status == "notification":
+        return "breathe"
+    return "still"
+
+
+def bar_level(style, i, t, animate=True):
+    """Bar i's height as a fraction of the tallest, at time t (seconds)."""
+    if not animate or style == "still":
+        return BARS_REST[i]
+    if style == "busy":
+        speeds = (6.3, 8.1, 5.4, 7.2)
+        return 0.3 + 0.7 * abs(math.sin(t * speeds[i] + i * 1.3))
+    if style == "slow":
+        speeds = (2.6, 3.4, 2.2, 3.0)
+        return 0.35 + 0.55 * abs(math.sin(t * speeds[i] + i * 0.8))
+    return BARS_REST[i] * (0.55 + 0.45 * (0.5 + 0.5 * math.sin(t * 2.4)))

@@ -5,7 +5,7 @@ import math
 
 from .geometry import Rect
 from .gtk import Pango, PangoCairo, cairo
-from .theme import MONO, SANS
+from .theme import MONO_FONTS, SANS
 
 WEIGHTS = {
     "regular": Pango.Weight.NORMAL,
@@ -17,12 +17,22 @@ WEIGHTS = {
 
 _pango_ctx = None
 _layouts = {}
+_mono_family = MONO_FONTS
+
+
+def set_mono_family(family):
+    """Switches the monospace font list (the style sheet's font-family plus
+    the fallbacks, from Theme.mono_family); cached layouts are dropped."""
+    global _mono_family
+    if family != _mono_family:
+        _mono_family = family
+        _layouts.clear()
 
 
 def layout(text, size, weight="regular", mono=False, width=None, lines=1, tracking=0.0, align="left"):
     """A cached Pango layout: size in px, ellipsized to width."""
     global _pango_ctx
-    key = (text, size, weight, mono, width, lines, tracking, align)
+    key = (text, size, weight, mono, width, lines, tracking, align, _mono_family)
     lo = _layouts.get(key)
     if lo is not None:
         return lo
@@ -34,7 +44,10 @@ def layout(text, size, weight="regular", mono=False, width=None, lines=1, tracki
         opts.set_hint_metrics(cairo.HINT_METRICS_OFF)
         PangoCairo.context_set_font_options(_pango_ctx, opts)
     lo = Pango.Layout.new(_pango_ctx)
-    desc = Pango.FontDescription.from_string(MONO if mono else SANS)
+    # set_family takes a comma-separated list as is; from_string would read
+    # a family ending in a style word or number ("Iosevka Term 12") as one.
+    desc = Pango.FontDescription()
+    desc.set_family(_mono_family if mono else SANS)
     desc.set_absolute_size(size * Pango.SCALE)
     desc.set_weight(WEIGHTS[weight])
     lo.set_font_description(desc)
@@ -114,16 +127,17 @@ def quad_to(cr, x0, y0, cx, cy, x2, y2):
 
 def notch_path(cr, r, top_radius, bottom_radius):
     """NotchShape from Views.swift, in the top-edge frame: flat top flush with
-    the edge, small concave flares at the top corners, rounded bottom ones."""
+    the edge, small concave flares at the top corners, rounded bottom ones
+    (cubic, with the same 0.45 handles as macOS, so they read as continuous)."""
     t = min(top_radius, r.w / 4)
     b = max(0.0, min(bottom_radius, (r.w - 2 * t) / 2, r.h - t))
     x0, y0, x1, y1 = r.x, r.y, r.maxx, r.maxy
     cr.move_to(x0, y0)
     quad_to(cr, x0, y0, x0 + t, y0, x0 + t, y0 + t)
     cr.line_to(x0 + t, y1 - b)
-    quad_to(cr, x0 + t, y1 - b, x0 + t, y1, x0 + t + b, y1)
+    cr.curve_to(x0 + t, y1 - b * 0.45, x0 + t + b * 0.45, y1, x0 + t + b, y1)
     cr.line_to(x1 - t - b, y1)
-    quad_to(cr, x1 - t - b, y1, x1 - t, y1, x1 - t, y1 - b)
+    cr.curve_to(x1 - t - b * 0.45, y1, x1 - t, y1 - b * 0.45, x1 - t, y1 - b)
     cr.line_to(x1 - t, y0 + t)
     quad_to(cr, x1 - t, y0 + t, x1 - t, y0, x1, y0)
     cr.close_path()
@@ -220,6 +234,50 @@ def icon(cr, name, cx, cy, s, color):
         cr.move_to(cx + h * 0.3, cy - h)
         cr.line_to(cx + h, cy - h)
         cr.line_to(cx + h, cy - h * 0.3)
+        cr.stroke()
+    elif name == "clock":
+        cr.set_line_width(1.2)
+        cr.arc(cx, cy, h * 0.9, 0, 2 * math.pi)
+        cr.stroke()
+        cr.move_to(cx, cy - h * 0.55)
+        cr.line_to(cx, cy)
+        cr.line_to(cx + h * 0.4, cy + h * 0.2)
+        cr.stroke()
+    elif name == "flame":
+        cr.move_to(cx, cy - h)
+        cr.curve_to(cx + h * 0.2, cy - h * 0.4, cx + h * 0.85, cy - h * 0.1, cx + h * 0.75, cy + h * 0.35)
+        cr.curve_to(cx + h * 0.65, cy + h * 0.85, cx - h * 0.65, cy + h * 0.85, cx - h * 0.75, cy + h * 0.35)
+        cr.curve_to(cx - h * 0.8, cy - h * 0.05, cx - h * 0.3, cy - h * 0.2, cx, cy - h)
+        cr.close_path()
+        cr.fill()
+    elif name == "cpu":
+        cr.set_line_width(1.1)
+        rounded_rect(cr, Rect(cx - h * 0.6, cy - h * 0.6, s * 0.6, s * 0.6), 1.5)
+        cr.stroke()
+        for k in (-0.3, 0.3):
+            for a, b in ((cx + h * k, cy - h), (cx + h * k, cy + h * 0.6)):
+                cr.move_to(a, b)
+                cr.line_to(a, b + h * 0.4)
+            for a, b in ((cx - h, cy + h * k), (cx + h * 0.6, cy + h * k)):
+                cr.move_to(a, b)
+                cr.line_to(a + h * 0.4, b)
+        cr.stroke()
+    elif name == "moon":
+        # A disc minus an offset one, clipped to the first: a crescent.
+        cr.arc(cx, cy, h * 0.85, 0, 2 * math.pi)
+        cr.clip()
+        cr.arc(cx, cy, h * 0.85, 0, 2 * math.pi)
+        cr.new_sub_path()
+        cr.arc(cx + h * 0.45, cy - h * 0.35, h * 0.7, 0, 2 * math.pi)
+        cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+        cr.fill()
+    elif name == "arrow":
+        cr.set_line_width(max(1.4, s * 0.16))
+        cr.move_to(cx - h * 0.7, cy + h * 0.7)
+        cr.line_to(cx + h * 0.7, cy - h * 0.7)
+        cr.move_to(cx - h * 0.2, cy - h * 0.7)
+        cr.line_to(cx + h * 0.7, cy - h * 0.7)
+        cr.line_to(cx + h * 0.7, cy + h * 0.2)
         cr.stroke()
     elif name == "xmark":
         cr.set_line_width(max(1.4, s * 0.2))

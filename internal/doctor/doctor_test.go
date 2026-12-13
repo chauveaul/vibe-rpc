@@ -13,6 +13,7 @@ import (
 
 	"github.com/chauveaul/vibe-rpc/internal/daemon"
 	"github.com/chauveaul/vibe-rpc/internal/ecosystem"
+	"github.com/chauveaul/vibe-rpc/internal/install"
 	"github.com/chauveaul/vibe-rpc/internal/paths"
 )
 
@@ -30,8 +31,13 @@ func sandbox(t *testing.T) string {
 	t.Setenv("CLAUDE_RPC_STATE_DIR", filepath.Join(home, "claude-rpc"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 
-	oldGoos, oldAlive, oldDiscord, oldEco := goos, alivePID, discordSockets, ecosystemEnv
-	t.Cleanup(func() { goos, alivePID, discordSockets, ecosystemEnv = oldGoos, oldAlive, oldDiscord, oldEco })
+	oldGoos, oldAlive, oldDiscord, oldEco, oldInstalled := goos, alivePID, discordSockets, ecosystemEnv, agentInstalled
+	t.Cleanup(func() {
+		goos, alivePID, discordSockets, ecosystemEnv, agentInstalled = oldGoos, oldAlive, oldDiscord, oldEco, oldInstalled
+	})
+	// Antigravity and Claude Code "installed", nothing else, whatever this
+	// machine really has.
+	agentInstalled = func(key string) bool { return key == "antigravity" || key == "claude" }
 	goos = "linux" // no Ecosystem section unless a test asks for it
 	alivePID = func() int { return 0 }
 	discordSockets = func() []string { return nil }
@@ -130,6 +136,40 @@ func TestClaudeHooksSkippedWhenClaudeOff(t *testing.T) {
 	writeFile(t, paths.ConfigPath(), `{"clientId": "1575595772760559656", "sources": {"claude": false}}`)
 	if hasCheck(Run(), "Claude Code hooks") {
 		t.Error("Claude Code hooks checked with the Claude source off")
+	}
+}
+
+func TestHooksSkippedForAgentsNotInstalled(t *testing.T) {
+	sandbox(t)
+	agentInstalled = func(key string) bool { return key == "claude" }
+	writeFile(t, paths.ConfigPath(), goodConfig)
+	checks := Run()
+	if hasCheck(checks, "Antigravity hooks") {
+		t.Error("Antigravity hooks checked without Antigravity installed")
+	}
+	if !hasCheck(checks, "Claude Code hooks") {
+		t.Error("Claude Code hooks not checked")
+	}
+}
+
+func TestOtherAgentHooks(t *testing.T) {
+	sandbox(t)
+	agentInstalled = func(key string) bool { return key == "codex" || key == "jcode" }
+	writeFile(t, paths.ConfigPath(), `{"clientId": "1575595772760559656", "sources": {"jcode": false}}`)
+	checks := Run()
+	if c := find(t, checks, "Codex hooks"); c.Status != Warn || !strings.Contains(c.Detail, "not wired") {
+		t.Errorf("codex hooks = %+v", c)
+	}
+	for _, name := range []string{"jcode hooks", "Copilot CLI hooks", "OpenCode plugin", "Antigravity hooks"} {
+		if hasCheck(checks, name) {
+			t.Errorf("%s checked though the agent is off or not installed", name)
+		}
+	}
+	if _, err := install.InstallCodexHooks("/usr/local/bin/vibe-rpc"); err != nil {
+		t.Fatal(err)
+	}
+	if c := find(t, Run(), "Codex hooks"); c.Status != OK {
+		t.Errorf("codex hooks after install = %+v", c)
 	}
 }
 

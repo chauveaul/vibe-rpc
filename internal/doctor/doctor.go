@@ -13,6 +13,7 @@ import (
 
 	"github.com/chauveaul/vibe-rpc/internal/config"
 	"github.com/chauveaul/vibe-rpc/internal/daemon"
+	"github.com/chauveaul/vibe-rpc/internal/detect"
 	"github.com/chauveaul/vibe-rpc/internal/discord"
 	"github.com/chauveaul/vibe-rpc/internal/ecosystem"
 	"github.com/chauveaul/vibe-rpc/internal/install"
@@ -100,7 +101,57 @@ var (
 	alivePID       = daemon.AlivePID
 	discordSockets = discord.CandidatePaths
 	ecosystemEnv   = ecosystem.DefaultEnv
+	agentInstalled = func(key string) bool {
+		for _, a := range detect.All() {
+			if a.Key == key {
+				return a.Installed
+			}
+		}
+		return false
+	}
 )
+
+// usesAgent says whether doctor should look at an agent's hooks: the config
+// tracks it and it's installed here. Someone who only runs Claude Code
+// shouldn't be told their Antigravity hooks are missing, nor get them
+// installed by --fix.
+func usesAgent(cfg config.Config, key string) bool {
+	return cfg.Sources.Tracks(key) && agentInstalled(key)
+}
+
+// otherHooks are the agents whose hooks are a single yes/no check: wired or
+// not. Antigravity and Claude Code have richer checks of their own.
+var otherHooks = []struct {
+	key, name string
+	installed func() bool
+	install   func() (bool, error)
+	where     func() string
+}{
+	{"opencode", "OpenCode plugin", install.OpenCodePluginInstalled, func() (bool, error) { return install.InstallOpenCodePlugin("") }, install.OpenCodePluginPath},
+	{"codex", "Codex hooks", install.CodexHooksInstalled, func() (bool, error) { return install.InstallCodexHooks("") }, install.CodexHooksPath},
+	{"copilot", "Copilot CLI hooks", install.CopilotHooksInstalled, func() (bool, error) { return install.InstallCopilotHooks("") }, install.CopilotHooksPath},
+	{"jcode", "jcode hooks", install.JcodeHooksInstalled, func() (bool, error) { return install.InstallJcodeHooks("") }, install.JcodeConfigPath},
+}
+
+func otherHookChecks(cfg config.Config) []Check {
+	var out []Check
+	for _, h := range otherHooks {
+		if !usesAgent(cfg, h.key) {
+			continue
+		}
+		if h.installed() {
+			out = append(out, Check{Name: h.name, Status: OK, Detail: "wired in " + h.where()})
+			continue
+		}
+		out = append(out, Check{
+			Name:   h.name,
+			Status: Warn,
+			Detail: "not wired in " + h.where() + " (no live status from " + config.AgentName(h.key) + ")",
+			Fix:    "Run `vibe-rpc setup` or `vibe-rpc doctor --fix`",
+		})
+	}
+	return out
+}
 
 func Run() []Check {
 	var checks []Check
@@ -108,10 +159,14 @@ func Run() []Check {
 
 	var loadErr string
 	cfg := config.LoadFrom(paths.ConfigPath(), func(msg string) { loadErr = msg })
-	checks = append(checks, configCheck(cfg, loadErr), agyHooksCheck())
-	if cfg.Sources.WantClaude() {
+	checks = append(checks, configCheck(cfg, loadErr))
+	if usesAgent(cfg, "antigravity") {
+		checks = append(checks, agyHooksCheck())
+	}
+	if usesAgent(cfg, "claude") {
 		checks = append(checks, claudeHooksCheck())
 	}
+	checks = append(checks, otherHookChecks(cfg)...)
 	checks = append(checks, daemonCheck(), discordCheck())
 	if c := checkClaudeRPCConflict(); c != nil {
 		checks = append(checks, *c)
@@ -325,13 +380,23 @@ func Fix() []string {
 	if created, err := install.SeedConfig(""); err == nil && created {
 		actions = append(actions, "seeded "+paths.ConfigPath())
 	}
-	if changed, err := install.InstallAntigravityHooks("", ""); err == nil && changed {
-		actions = append(actions, "wired Antigravity hooks in "+paths.AgyHooksPath())
-	}
 	cfg := config.Load()
-	if cfg.Sources.WantClaude() {
+	if usesAgent(cfg, "antigravity") {
+		if changed, err := install.InstallAntigravityHooks("", ""); err == nil && changed {
+			actions = append(actions, "wired Antigravity hooks in "+paths.AgyHooksPath())
+		}
+	}
+	if usesAgent(cfg, "claude") {
 		if changed, err := install.InstallClaudeHooks("", ""); err == nil && changed {
 			actions = append(actions, "wired Claude Code hooks in "+paths.ClaudeSettingsPath())
+		}
+	}
+	for _, h := range otherHooks {
+		if !usesAgent(cfg, h.key) || h.installed() {
+			continue
+		}
+		if changed, err := h.install(); err == nil && changed {
+			actions = append(actions, "wired "+h.name+" in "+h.where())
 		}
 	}
 	if scanner.ReadAggregate() == nil {

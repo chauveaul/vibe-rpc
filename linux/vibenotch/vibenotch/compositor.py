@@ -56,6 +56,80 @@ def sway_focused_pid(node):
     return None
 
 
+def niri_action(name, window_id):
+    """`niri msg action <name> --id <id>`: focus-window, set-window-urgent and
+    unset-window-urgent all take the window id this way."""
+    return ["niri", "msg", "action", name, "--id", str(int(window_id))]
+
+
+def parse_niri_windows(out):
+    """`niri msg --json windows` output as a list of window dicts with an id."""
+    try:
+        wins = json.loads(out or "[]")
+    except ValueError:
+        return []
+    if not isinstance(wins, list):
+        return []
+    return [w for w in wins if isinstance(w, dict) and isinstance(w.get("id"), int)]
+
+
+def niri_window_for(windows, pid, project):
+    """The window an agent runs in: the only niri window of its host app, or
+    the only one of them whose title names the project. None when it can't
+    tell, so VibeNotch never focuses or flags the wrong window (the same rule
+    as MakiClient.window on macOS)."""
+    if not pid or pid <= 0:
+        return None
+    mine = [w for w in windows if w.get("pid") == pid]
+    if len(mine) == 1:
+        return mine[0]
+    p = (project or "").lower()
+    if not p:
+        return None
+    named = [w for w in mine if p in (w.get("title") or "").lower()]
+    return named[0] if len(named) == 1 else None
+
+
+class UrgencyMarks:
+    """Which windows VibeNotch flagged urgent, per attention prompt
+    (NotchController.updateUrgency on macOS). Each waiting agent's window is
+    flagged once per prompt, unless it's already focused or urgent, and
+    unflagged once the prompt is answered or dismissed; niri clears the flag
+    by itself when you focus the window."""
+
+    def __init__(self):
+        self.marks = {}  # attention id -> window id
+
+    def plan(self, waiting, windows, focused_id=None):
+        """(to set, to unset): window ids to flag and unflag, given the
+        prompts still waiting (attention dicts) and niri's window list."""
+        live = {a.get("id") for a in waiting}
+        unset = []
+        for aid, wid in list(self.marks.items()):
+            if aid in live:
+                continue
+            del self.marks[aid]
+            if wid not in self.marks.values() and wid not in unset:
+                unset.append(wid)
+        to_set = []
+        for a in waiting:
+            if a.get("id") in self.marks:
+                continue
+            w = niri_window_for(windows, a.get("hostAppPid") or 0, a.get("project"))
+            if w is None:
+                continue
+            self.marks[a.get("id")] = w["id"]
+            if focused_id != w["id"] and not w.get("is_urgent") and w["id"] not in to_set:
+                to_set.append(w["id"])
+        return to_set, unset
+
+    def clear(self):
+        """Every window still flagged, forgetting them (for quitting)."""
+        ids = sorted(set(self.marks.values()))
+        self.marks = {}
+        return ids
+
+
 class Desktop:
     """Best-effort window queries for Hyprland, Sway, niri, KDE (kdotool)
     and X11 (xdotool or wmctrl). Elsewhere (GNOME on Wayland) VibeNotch can't
@@ -67,6 +141,28 @@ class Desktop:
         self._run = run
         self._clock = clock
         self._front = (0.0, None)
+        self._niri = (-1.0, [])
+
+    def niri_windows(self, fresh=False):
+        """niri's window list (dicts with id, pid, title, is_focused,
+        is_urgent...), cached for 0.5s; [] off niri or when it can't be read."""
+        if self.kind != "niri":
+            return []
+        at, wins = self._niri
+        now = self._clock()
+        if fresh or at < 0 or now - at >= 0.5:
+            wins = parse_niri_windows(self._run(["niri", "msg", "--json", "windows"]))
+            self._niri = (now, wins)
+        return wins
+
+    def set_urgent(self, window_id, urgent):
+        """Flags (or unflags) a niri window as wanting attention, so waybar's
+        niri/workspaces module marks its workspace `.urgent`. False when niri
+        refused, e.g. a niri without the urgency actions."""
+        if self.kind != "niri":
+            return False
+        self._niri = (-1.0, [])
+        return self._run(niri_action("set-window-urgent" if urgent else "unset-window-urgent", window_id)) is not None
 
     def front_pid(self):
         """The pid owning the focused window, or None (cached for 0.5s)."""
@@ -114,7 +210,7 @@ class Desktop:
             return True
         return bool(app) and exe_of(front) == app
 
-    def focus(self, pid):
+    def focus(self, pid, project=""):
         """Brings pid's window forward; False when that isn't possible."""
         k, run = self.kind, self._run
         self._front = (0.0, None)
@@ -125,14 +221,14 @@ class Desktop:
         if k == "sway":
             return run(["swaymsg", "[pid=%d] focus" % pid]) is not None
         if k == "niri":
-            out = run(["niri", "msg", "--json", "windows"])
-            try:
-                for w in json.loads(out or "[]"):
-                    if w.get("pid") == pid:
-                        return run(["niri", "msg", "action", "focus-window", "--id", str(w["id"])]) is not None
-            except (ValueError, TypeError, KeyError):
-                pass
-            return False
+            # The agent's exact window when it can tell (focusing it also
+            # scrolls its column into view and switches workspace), else the
+            # app's first window.
+            wins = self.niri_windows(fresh=True)
+            w = niri_window_for(wins, pid, project) or next((w for w in wins if w.get("pid") == pid), None)
+            if w is None:
+                return False
+            return run(niri_action("focus-window", w["id"])) is not None
         if k in ("xdotool", "kdotool"):
             out = run([k, "search", "--pid", str(pid)])
             wins = (out or "").split()

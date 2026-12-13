@@ -36,12 +36,31 @@ def resets_label(prefix, resets_at_ms, is_week):
     return "%s · resets in %s" % (prefix, "%dh %dm" % (h, m) if h > 0 else "%dm" % m)
 
 
-def elapsed_label(start_ms, fallback):
+def elapsed_label(start_ms, fallback, compact=False, now=None):
+    """The session timer: "4:05", "1:23:45", or with compact (the narrow live
+    ear) "1h23" past an hour. fallback when there's no session start."""
     if not start_ms or start_ms <= 0:
         return fallback
-    s = max(0, int(time.time()) - int(start_ms // 1000))
+    now = time.time() if now is None else now
+    s = max(0, int(now) - int(start_ms // 1000))
     h, m, sec = s // 3600, (s % 3600) // 60, s % 60
-    return "%d:%02d:%02d" % (h, m, sec) if h > 0 else "%d:%02d" % (m, sec)
+    if h > 0:
+        return "%dh%02d" % (h, m) if compact else "%d:%02d:%02d" % (h, m, sec)
+    return "%d:%02d" % (m, sec)
+
+
+def reset_short(resets_at_ms, is_week, now=None):
+    """A limit row's reset column: "2h14m", "38m", or the weekday a weekly
+    window resets when that's more than a day away. "" when unknown."""
+    if not resets_at_ms or resets_at_ms <= 0:
+        return ""
+    now = time.time() if now is None else now
+    t = resets_at_ms / 1000.0
+    if is_week and t - now > 86400:
+        return time.strftime("%a", time.localtime(t))
+    s = max(0, int(t - now))
+    h, m = s // 3600, (s % 3600) // 60
+    return "%dh%dm" % (h, m) if h > 0 else "%dm" % m
 
 
 def since_label(ms):

@@ -9,7 +9,7 @@ from .drawing import draw_text, fill_rounded, icon
 from .geometry import Rect
 from .gtk import Gdk, GdkPixbuf, GLib, Gtk, cairo
 from .system import state_dir
-from .theme import Palette
+from .palette import WHITE, gray
 
 
 class AnimatedArt:
@@ -187,9 +187,9 @@ class AgentLogos:
             cr.fill()
             cr.restore()
         elif source == "codex":
-            draw_text(cr, 0, 0, "{ }", 28, Palette.white, "bold", mono=True, width=64, align="center", valign_h=64)
+            draw_text(cr, 0, 0, "{ }", 28, WHITE, "bold", mono=True, width=64, align="center", valign_h=64)
         elif source == "opencode":
-            draw_text(cr, 0, 0, "</>", 24, Palette.white, "bold", mono=True, width=64, align="center", valign_h=64)
+            draw_text(cr, 0, 0, "</>", 24, WHITE, "bold", mono=True, width=64, align="center", valign_h=64)
         else:
-            icon(cr, "sparkles", 32, 32, 30, Palette.mute)
+            icon(cr, "sparkles", 32, 32, 30, gray(0.55))
         return surf

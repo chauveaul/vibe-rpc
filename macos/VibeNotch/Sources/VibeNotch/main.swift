@@ -19,6 +19,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 // Top-level code in main.swift runs on the main thread.
 MainActor.assumeIsolated {
+    // `--snapshot <dir>`: render the shapes to PNGs and exit, no window.
+    if CommandLine.arguments.contains("--snapshot") {
+        exit(Snapshot.run(CommandLine.arguments))
+    }
     let app = NSApplication.shared
     // No Dock icon or menu bar of its own: VibeNotch lives only in the notch.
     app.setActivationPolicy(.accessory)

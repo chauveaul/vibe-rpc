@@ -34,7 +34,9 @@ It is a single binary for macOS, Linux and Windows.
 - **Android app** with the dashboard, 5 home-screen widgets and the same alerts, talking directly to your computer: no cloud. Download the APK from [Releases](https://github.com/chauveaul/vibe-rpc/releases) ([Android](https://chauveaul.github.io/vibe-rpc/android.html)).
 - **Status line** for tmux, prompts, waybar and noren, and integration with [makiwm](https://github.com/chauveaul/makiwm) ([ecosystem](https://chauveaul.github.io/vibe-rpc/ecosystem.html)).
 
-<p align="center"><img src="./assets/screenshots/notch-expanded.png" width="658" alt="Expanded VibeNotch panel with the Discord card, today's tokens and cost, Claude and Antigravity usage bars, and action buttons"></p>
+<p align="center"><img src="./assets/screenshots/notch-expanded.png" width="692" alt="Expanded VibeNotch panel: the Discord card for a Claude Code session with its model and timer, two other running sessions, today's tokens, cost and streak, limit bars for Claude, Antigravity, Codex and Copilot, and pause, dashboard, settings and Wrapped buttons"></p>
+
+<p align="center"><img src="./assets/screenshots/notch-alerts.png" width="480" alt="VibeNotch dropped below the notch with two alert rows: Claude Code asking permission to run go test in vibe-rpc, and Codex asking a question in makiwm, each with a jump arrow and a dismiss button"></p>
 
 <p align="center"><img src="./assets/screenshots/dashboard-agents.png" width="880" alt="Usage quotas for Claude Code and Antigravity, and a side-by-side comparison of Antigravity, Claude Code, OpenCode and Codex"></p>
 

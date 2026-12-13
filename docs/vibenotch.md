@@ -17,11 +17,17 @@ screen edge; on Windows it is an icon in the notification area. All three read t
 - **Finished turns:** a short banner when an agent finishes a turn that ran for 10 seconds or more,
   unless you're already in its terminal or editor. `notch.finishAlerts` turns it off.
 
-![VibeNotch while an agent works](https://raw.githubusercontent.com/chauveaul/vibe-rpc/main/assets/screenshots/notch-live.png)
+![VibeNotch while an agent works: the status art with a ×3 badge for three running sessions on the left of the notch, activity bars and the 46:12 session timer on the right](https://raw.githubusercontent.com/chauveaul/vibe-rpc/main/assets/screenshots/notch-live.png)
 
-![The expanded panel](https://raw.githubusercontent.com/chauveaul/vibe-rpc/main/assets/screenshots/notch-expanded.png)
+![The expanded panel: the Discord card for a Claude Code session, today's tokens, cost and streak, limit bars for Claude, Antigravity, Codex and Copilot, and the action buttons](https://raw.githubusercontent.com/chauveaul/vibe-rpc/main/assets/screenshots/notch-expanded.png)
 
-![Permission alerts](https://raw.githubusercontent.com/chauveaul/vibe-rpc/main/assets/screenshots/notch-alerts.png)
+![Two alert rows below the notch: Claude Code asks permission to run go test in vibe-rpc, Codex asks a question in makiwm](https://raw.githubusercontent.com/chauveaul/vibe-rpc/main/assets/screenshots/notch-alerts.png)
+
+![A usage-limit warning banner: Claude 5h limit at 95 %, resetting in 48 minutes](https://raw.githubusercontent.com/chauveaul/vibe-rpc/main/assets/screenshots/notch-limit.png)
+
+![A green banner: the Antigravity 5h limit (Gemini pool) has reset and is ready to use](https://raw.githubusercontent.com/chauveaul/vibe-rpc/main/assets/screenshots/notch-limit-reset.png)
+
+![A green banner: Claude Code finished a 2m 14s turn in vibe-rpc](https://raw.githubusercontent.com/chauveaul/vibe-rpc/main/assets/screenshots/notch-finished.png)
 
 ```bash
 vibe-rpc notch           # turn it on
@@ -62,6 +68,8 @@ permission prompts from the notch"), or in the config:
 ```json
 "decisions": { "enabled": true, "timeoutSec": 30 }
 ```
+
+![A decision row: Claude Code wants to use Bash for git push origin feature/notch-snapshots in vibe-rpc, with 26 seconds left and Allow once and Deny buttons](https://raw.githubusercontent.com/chauveaul/vibe-rpc/main/assets/screenshots/notch-decide.png)
 
 How it works: when Claude Code raises a permission prompt and VibeNotch is running, vibe-rpc's
 `PermissionRequest` hook holds the prompt for up to `decisions.timeoutSec` seconds (default 30,
@@ -166,6 +174,11 @@ font for numbers. Pick the look in **Settings → VibeNotch** (`notch.theme`):
 - **Auto** (the default) uses [noren](ecosystem.md#noren)'s palette and font when you have it set
   up, and Monochrome otherwise.
 - **Monochrome** (`mono`) keeps the built-in palette, which matches the dashboard.
+
+| Monochrome | A noren palette |
+| --- | --- |
+| ![The expanded panel in the built-in monochrome palette](https://raw.githubusercontent.com/chauveaul/vibe-rpc/main/assets/screenshots/notch-expanded.png) | ![The expanded panel in a noren palette, with blue-grey text, a blue goal bar and pastel status colours](https://raw.githubusercontent.com/chauveaul/vibe-rpc/main/assets/screenshots/notch-expanded-palette.png) |
+| ![Alert rows in the monochrome palette, with yellow Permission and Question badges](https://raw.githubusercontent.com/chauveaul/vibe-rpc/main/assets/screenshots/notch-alerts.png) | ![Alert rows in a noren palette, with pale yellow badges and blue-grey details](https://raw.githubusercontent.com/chauveaul/vibe-rpc/main/assets/screenshots/notch-alerts-palette.png) |
 
 Both looks follow the Increase Contrast and Reduce Motion accessibility settings. With Reduce
 Motion, VibeNotch fades instead of springing, and the activity bars stop moving.

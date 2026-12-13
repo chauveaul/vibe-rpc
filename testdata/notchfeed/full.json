@@ -81,6 +81,68 @@
       "pct": 0.3
     }
   },
+  "limits": [
+    {
+      "id": "claude-5h",
+      "agent": "claude",
+      "window": "5h",
+      "label": "Claude 5h",
+      "pct": 0.42,
+      "resetsAt": 1780331400000
+    },
+    {
+      "id": "claude-7d",
+      "agent": "claude",
+      "window": "week",
+      "label": "Claude 7d",
+      "pct": 0.91,
+      "resetsAt": 1780583400000
+    },
+    {
+      "id": "agy-gemini-5h",
+      "agent": "antigravity",
+      "window": "5h",
+      "label": "Agy 5h",
+      "pct": 0.15,
+      "resetsAt": 1780335000000,
+      "pool": "gemini"
+    },
+    {
+      "id": "agy-gemini-7d",
+      "agent": "antigravity",
+      "window": "week",
+      "label": "Agy 7d",
+      "pct": 0.33,
+      "resetsAt": 1780756200000,
+      "pool": "gemini"
+    },
+    {
+      "id": "codex-5h",
+      "agent": "codex",
+      "window": "5h",
+      "label": "Codex 5h",
+      "pct": 0.64,
+      "resetsAt": 1780329600000
+    },
+    {
+      "id": "codex-week",
+      "agent": "codex",
+      "window": "week",
+      "label": "Codex 7d",
+      "pct": 0.2,
+      "resetsAt": 1780669800000
+    },
+    {
+      "id": "copilot-month",
+      "agent": "copilot",
+      "window": "month",
+      "label": "Copilot mo",
+      "pct": 0,
+      "resetsAt": 1782864000000,
+      "value": "37 req",
+      "noPct": true
+    }
+  ],
   "attention": [
     {
       "id": "sess-a1:1780324170000",

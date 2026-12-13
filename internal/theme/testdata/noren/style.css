@@ -1,0 +1,25 @@
+/* noren style sheet. A commented-out token must not count:
+@define-color fg #ff0000;
+*/
+@import "palette.css";
+
+* {
+  font-family: "JetBrainsMono Nerd Font", monospace;
+  font-size: 13px;
+}
+
+window#noren {
+  color: @fg;
+  background: @bg;
+}
+
+/* Light variants are for the bar, never the notch or the pages. */
+@media (prefers-color-scheme: light) {
+  @define-color fg #101010;
+  .island { background: @veil; }
+}
+
+.island {
+  border: 1px solid @edge;
+  border-radius: 12px;
+}

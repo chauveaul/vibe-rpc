@@ -1,0 +1,5 @@
+@import url("b.css");
+@define-color fg @text;
+@define-color text #fafafa;
+@define-color loop @loop;
+@define-color accent @loop;

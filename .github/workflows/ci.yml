@@ -30,6 +30,25 @@ jobs:
           "$RUNNER_TEMP/vibenotch-venv/bin/python" -m compileall -q linux/vibenotch
           "$RUNNER_TEMP/vibenotch-venv/bin/python" -m pytest -q linux/vibenotch/tests
 
+  # Formatting and static analysis. One OS is enough: none of it depends on
+  # the platform the code runs on.
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        # gofmt -l lists unformatted files but exits 0, so fail on any output.
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then
+            echo "These files need gofmt -w:"
+            echo "$out"
+            exit 1
+          fi
+
   cross-build:
     runs-on: ubuntu-latest
     steps:

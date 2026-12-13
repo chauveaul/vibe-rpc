@@ -75,14 +75,17 @@ buildGoModule (finalAttrs: {
         --zsh <($out/bin/vibe-rpc completion zsh)
     ''
     + lib.optionalString stdenv.hostPlatform.isLinux ''
-      install -Dm644 linux/vibenotch/vibenotch.py $out/share/vibe-rpc/vibenotch.py
+      # The same files the binary embeds (see linux/vibenotch/embed.go): python3
+      # runs the directory through its __main__.py.
+      install -Dm644 -t $out/share/vibe-rpc/vibenotch linux/vibenotch/__main__.py
+      install -Dm644 -t $out/share/vibe-rpc/vibenotch/vibenotch linux/vibenotch/vibenotch/*.py
     '';
 
   # vibe-rpc finds <prefix>/libexec/vibe-rpc/vibenotch next to its binary.
   postFixup = lib.optionalString stdenv.hostPlatform.isLinux ''
     makeWrapper ${vibenotchPython.interpreter} $out/libexec/vibe-rpc/vibenotch \
       "''${gappsWrapperArgs[@]}" \
-      --add-flags $out/share/vibe-rpc/vibenotch.py
+      --add-flags $out/share/vibe-rpc/vibenotch
   '';
 
   meta = {

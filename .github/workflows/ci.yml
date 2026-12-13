@@ -22,8 +22,13 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test ./...
-      - name: Check the Linux VibeNotch compiles
-        run: python3 -m py_compile linux/vibenotch/vibenotch.py
+      - name: Test the Linux VibeNotch
+        # A throwaway venv: the runners' system Pythons refuse pip installs.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/vibenotch-venv"
+          "$RUNNER_TEMP/vibenotch-venv/bin/pip" install --quiet pytest
+          "$RUNNER_TEMP/vibenotch-venv/bin/python" -m compileall -q linux/vibenotch
+          "$RUNNER_TEMP/vibenotch-venv/bin/python" -m pytest -q linux/vibenotch/tests
 
   cross-build:
     runs-on: ubuntu-latest

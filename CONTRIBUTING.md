@@ -44,10 +44,18 @@ The decisions behind this are in [docs/adr/](docs/adr/README.md). `CLAUDE.md` ha
 ```sh
 gofmt -l .        # must print nothing
 go vet ./...
+go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run
 go test ./...
+uvx ruff@0.17.7 check linux/vibenotch      # or: pipx run --spec ruff==0.17.7 ruff check linux/vibenotch
 python3 -m pytest linux/vibenotch/tests   # no GTK needed
-(cd macos/VibeNotch && swift test)          # if you touched VibeNotch
+(cd macos/VibeNotch && swift format lint --strict -r Sources Tests && swift test)   # if you touched VibeNotch
+(cd android && ./gradlew :app:ktlintCheck :app:testDebugUnitTest)                  # if you touched Android
 ```
+
+Linter settings live next to the code: `.golangci.yml`, `linux/vibenotch/ruff.toml`,
+`macos/VibeNotch/.swift-format` and `android/.editorconfig`. `swift format format -i -r Sources Tests`
+and `./gradlew :app:ktlintFormat` fix most style findings. When a finding is intentional, silence
+that one line with the reason (`//nolint:gosec // why`, `# noqa: RULE - why`), not the whole rule.
 
 CI runs the same on Linux and macOS, cross-compiles every release target (macOS, Linux and
 Windows on amd64 and arm64) and builds the Nix package. If you change `go.sum`, update

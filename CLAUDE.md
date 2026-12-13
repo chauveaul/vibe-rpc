@@ -49,7 +49,11 @@ clients that read them are gone.
 ```sh
 gofmt -l .                 # must print nothing
 go vet ./...
+go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run   # settings: .golangci.yml
 go test ./...
+uvx ruff@0.17.7 check linux/vibenotch                         # settings: linux/vibenotch/ruff.toml
+(cd macos/VibeNotch && swift format lint --strict -r Sources Tests)   # settings: .swift-format
+(cd android && ./gradlew :app:ktlintCheck)                    # settings: android/.editorconfig
 go run ./cmd/vibe-rpc vars # template variables (python3 scripts/gen-template-vars.py regenerates the docs page)
 mdbook build               # the docs site
 ```
@@ -78,7 +82,7 @@ Go tests sit next to the code (`internal/<pkg>/*_test.go`, `cmd/vibe-rpc/*_test.
 touch config, state or data directories set `VIBE_RPC_CONFIG`, `VIBE_RPC_STATE_DIR` and
 `VIBE_RPC_DATA_DIR` (and `HOME` when agent files are involved) to temp dirs with `t.Setenv`;
 never read the real ones. CI (`.github/workflows/ci.yml`) runs
-`go vet` and `go test` on Linux and macOS, the Linux notch's pytest suite
+gofmt, golangci-lint (for each GOOS), ruff and swift-format, `go vet` and `go test` on Linux and macOS, the Linux notch's pytest suite
 (`python3 -m pytest linux/vibenotch/tests`, no GTK needed), VibeNotch's `swift test`, a cross-build
 of every release target, and the Nix build.
 

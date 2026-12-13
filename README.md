@@ -358,7 +358,9 @@ go vet ./...
 go test ./...
 ```
 
-CI runs `go vet` and `go test` on Linux and macOS, and cross-compiles every release target (macOS, Linux and Windows on amd64 and arm64). Please run `gofmt` on changed files and add tests for new behaviour. CI also builds the Nix package; if you change `go.sum`, update `vendorHash` in `nix/package.nix` (the failing build prints the new value).
+The Linux VibeNotch (`linux/vibenotch`) is a Python package; its GTK-free parts have unit tests. Run them with `python3 -m pytest linux/vibenotch/tests` (no GTK needed), and try the app from a checkout with `python3 linux/vibenotch --vibe-rpc ./vibe-rpc --preview expanded`.
+
+CI runs `go vet` and `go test` on Linux and macOS, runs the VibeNotch tests, and cross-compiles every release target (macOS, Linux and Windows on amd64 and arm64). Please run `gofmt` on changed files and add tests for new behaviour. CI also builds the Nix package; if you change `go.sum`, update `vendorHash` in `nix/package.nix` (the failing build prints the new value).
 
 Where things live:
 

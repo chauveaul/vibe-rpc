@@ -480,6 +480,14 @@ func TestBuildVarsPrivacyMasksHomeAndUsername(t *testing.T) {
 		if v["agyProject"] != "MyEditor" {
 			t.Errorf("cwd %q: agyProject = %v", cwd, v["agyProject"])
 		}
+		if v["gitRepo"] != "" || v["gitBranch"] != "" {
+			t.Errorf("cwd %q: gitRepo=%q gitBranch=%q, want empty", cwd, v["gitRepo"], v["gitBranch"])
+		}
+		for k, val := range v {
+			if s, ok := val.(string); ok && strings.Contains(s, "nobody-test-user") {
+				t.Errorf("cwd %q: var %s = %q leaks the username", cwd, k, s)
+			}
+		}
 	}
 
 	// Dual sessions are masked the same way.

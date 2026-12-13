@@ -13,7 +13,8 @@ import time
 
 from .drawing import (brand_mark, capsule, draw_text, fill_rounded, icon, layout, paint_surface_fit, rounded_rect,
                       stroke_rounded, text_size)
-from .feed import active_count, fget, other_sessions
+from .alerts import limit_agent_name, window_word
+from .feed import active_count, all_limits, fget, is_long_window, other_sessions
 from .geometry import (ACTION_BAR, ART_RADIUS, CONTROL_RADIUS, ISLAND_RADIUS, Rect, alert_islands, expanded_layout,
                        live_layout, vertical)
 from .gtk import PangoCairo
@@ -330,40 +331,53 @@ class UI:
             self.hit(Rect(x, y - 4, w, 12), None, d.get("goalLabel") or "Daily goal")
 
     def limits_island(self, r, f):
-        """Real 5-hour and weekly plan limits for Claude Code and Antigravity
-        CLI, falling back to rolling 5-hour active time for Antigravity until
-        its status line is on."""
+        """Every recorded limit window, one row each: Claude Code's and
+        Antigravity's plan limits, then any other agent's (Codex, Copilot...).
+        Until Antigravity CLI's status line is on, its row is the rolling
+        5-hour active time instead. Rows that don't fit become "+N more"."""
         y = self.island(r, "Limits")
-        u = fget(f, "usage") or {}
         x, w = r.x + 11, r.w - 22
-        c = u.get("claude") or {}
-        a = u.get("antigravity") or {}
-        pool = "3P" if a.get("pool") == "3p" else "Gemini"
-        if c.get("source", "setup") == "statusline":
-            self.usage_row(x, y, w, "Claude 5h", c.get("session"), False, "Claude 5h")
-            y += 19
-            self.usage_row(x, y, w, "Claude 7d", c.get("week"), True, "Claude 7d")
-        else:
-            self.limit_hint(x, y, w, c.get("source", "setup"), "Claude")
-        y += 19
-        if a.get("source", "setup") == "statusline":
-            self.usage_row(x, y, w, "Agy 5h", a.get("session"), False, "Antigravity %s 5h" % pool)
-            y += 19
-            self.usage_row(x, y, w, "Agy 7d", a.get("week"), True, "Antigravity %s 7d" % pool)
-        else:
-            self.usage_row(x, y, w, "Agy 5h", {"pct": a.get("pct", 0)}, False, "Active time in the last 5h",
-                           value=a.get("windowHours", "0h"))
-            y += 19
-            self.limit_hint(x, y, w, a.get("source", "setup"), "Agy")
+        u = fget(f, "usage") or {}
+        lims = all_limits(f)
+        claude = [x_ for x_ in lims if x_.get("agent") == "claude"]
+        agy = [x_ for x_ in lims if x_.get("agent") == "antigravity"]
+        others = [x_ for x_ in lims if x_.get("agent") not in ("claude", "antigravity")]
+        rows = []  # (draw, args)
+        if not claude:
+            rows.append((self.limit_hint, (u.get("claude") or {}).get("source", "setup"), "Claude"))
+        rows += [(self.limit_row, lim) for lim in claude]
+        if not agy:
+            a = u.get("antigravity") or {}
+            rows.append((self.usage_row, "Agy 5h", a.get("pct", 0), 0, False, "Active time in the last 5h",
+                         a.get("windowHours", "0h")))
+            rows.append((self.limit_hint, a.get("source", "setup"), "Agy"))
+        rows += [(self.limit_row, lim) for lim in agy + others]
+        step = 14 + (3 if len(rows) > 4 else 5)
+        fit = max(1, int((r.maxy - 11 - y + (step - 14)) // step))
+        if len(rows) > fit:
+            more = len(rows) - (fit - 1)
+            rows = rows[:fit - 1]
+            draw_text(self.cr, x, y + len(rows) * step, "+%d more · Dashboard" % more, 9, self.t.faint,
+                      mono=True, width=w, valign_h=14)
+            self.hit(Rect(x, y + len(rows) * step, w, 14), lambda: self.ctl.open_page("serve"), None, "limits-more")
+        for i, (draw, *args) in enumerate(rows):
+            draw(x, y + i * step, w, *args)
 
-    def usage_row(self, x, y, w, label, win, is_week, tip_prefix, value=None):
+    def limit_row(self, x, y, w, lim):
+        """One entry of the feed's limits list as a usage row."""
+        agent = limit_agent_name(lim.get("agent") or "")
+        pool = {"3p": " 3P", "gemini": " Gemini"}.get(lim.get("pool") or "", "")
+        window = lim.get("window") or ""
+        pct = None if lim.get("noPct") else float(lim.get("pct") or 0)
+        self.usage_row(x, y, w, lim.get("label") or lim.get("id"), pct, int(lim.get("resetsAt") or 0),
+                       is_long_window(window), "%s%s %s" % (agent, pool, window_word(window)), lim.get("value"))
+
+    def usage_row(self, x, y, w, label, pct, resets, is_long, tip_prefix, value=None):
         cr, t = self.cr, self.t
         rh = 14
         draw_text(cr, x, y, label, 9.5, t.fg_dim, "medium", mono=True, width=56, valign_h=rh)
-        pct = None if win is None else float(win.get("pct", 0) or 0)
-        if value is None:
+        if not value:
             value = "—" if pct is None else "%d%%" % int(round(pct * 100))
-        resets = (win or {}).get("resetsAt") or 0
         bar = Rect(x + 56 + 6, y + (rh - 5) / 2, w - 56 - 6 - 6 - 32 - 6 - 34, 5)
         capsule(cr, bar)
         cr.set_source_rgba(*t.veil2)
@@ -375,9 +389,9 @@ class UI:
                 cr.set_source_rgba(*t.meter_color(pct))
                 cr.fill()
         draw_text(cr, bar.maxx + 6, y, value, 10, t.fg, "semibold", mono=True, width=32, align="right", valign_h=rh)
-        draw_text(cr, x + w - 34, y, reset_short(resets, is_week), 9, t.faint, mono=True, width=34, align="right",
+        draw_text(cr, x + w - 34, y, reset_short(resets, is_long), 9, t.faint, mono=True, width=34, align="right",
                   valign_h=rh)
-        tip = resets_label(tip_prefix, resets, is_week) if resets else tip_prefix
+        tip = resets_label(tip_prefix, resets, is_long) if resets else tip_prefix
         self.hit(Rect(x, y, w, rh), None, tip)
 
     def limit_hint(self, x, y, w, source, agent):

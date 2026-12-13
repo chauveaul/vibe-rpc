@@ -219,3 +219,30 @@ def test_expanded_without_a_feed_shows_the_problem(views):
     cr = Ctx()
     views.UI(ctl, cr, True).expanded(shape("left", EXPANDED, 0))
     assert ("show_layout", ("vibe-rpc not found",)) in cr.log
+
+
+def test_limits_island_draws_the_feeds_list_and_folds_the_rest(views):
+    lims = [{"id": "claude-5h", "agent": "claude", "window": "5h", "label": "Claude 5h", "pct": 0.42,
+             "resetsAt": NOW + 3_600_000},
+            {"id": "codex-week", "agent": "codex", "window": "week", "label": "Codex 7d", "pct": 0.2,
+             "resetsAt": NOW + 3 * 86_400_000},
+            {"id": "copilot-month", "agent": "copilot", "window": "month", "label": "Copilot mo", "pct": 0,
+             "noPct": True, "value": "37 req"}]
+    feed = dict(FEED, limits=lims)
+    ctl = controller("top", feed)
+    cr = Ctx()
+    ui = views.UI(ctl, cr, True)
+    r = views.expanded_layout("top", shape("top", EXPANDED, 0))["limits"]
+    ui.limits_island(r, feed)
+    shown = [args[0] for name, args in cr.log if name == "show_layout"]
+    # No Antigravity entries: its active-time row and hint stand in.
+    assert "Claude 5h" in shown and "Agy 5h" in shown and "Codex 7d" in shown and "37 req" in shown
+    assert "42%" in shown and ("59m" in shown or "1h0m" in shown)  # the reset column
+
+    feed = dict(FEED, limits=lims * 3)
+    cr = Ctx()
+    views.UI(controller("top", feed), cr, True).limits_island(r, feed)
+    shown = [args[0] for name, args in cr.log if name == "show_layout"]
+    assert any(s.startswith("+") and s.endswith("more · Dashboard") for s in shown)
+    for x, y in text_positions(cr.log):
+        assert r.contains(x, y)

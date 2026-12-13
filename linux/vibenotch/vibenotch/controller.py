@@ -8,7 +8,7 @@ from .alerts import (Banner, finished_banner, finished_banners, limit_reset_bann
                      usage_limit_banners, visible_alerts)
 from .compositor import Desktop, UrgencyMarks
 from .drawing import edge_matrix, notch_path, set_mono_family
-from .feed import fget, locate_binary
+from .feed import all_limits, fget, locate_binary
 from .feedclient import FeedClient
 from .geometry import (ALERT, ALERT_TOP_GAP, EDGES, EXPANDED, HIDDEN, LIMIT, LIVE, NOTCH_LEN, NOTCH_THICK, SHADOW_PAD,
                        Rect, from_edge_frame, grow_inward, mode_size, radii, shape_rect, to_edge_frame, vertical)
@@ -545,11 +545,12 @@ class Controller:
             self.desktop.set_urgent(wid, True)
 
     def check_usage_limits(self):
-        u = fget(self.feed.feed, "usage")
-        if not u:
+        f = self.feed.feed
+        if not f:
             return
-        added, changed = usage_limit_banners(u, self.notified_tiers, int(time.time() * 1000),
-                                             self.kind == EXPANDED)
+        # The feed's `limits` list covers every agent; an older vibe-rpc only sends `usage`.
+        added, changed = usage_limit_banners(fget(f, "usage") or {}, self.notified_tiers, int(time.time() * 1000),
+                                             self.kind == EXPANDED, limits=all_limits(f))
         if changed:
             self.store.set("notifiedLimitTiers", self.notified_tiers)
         for b in added:

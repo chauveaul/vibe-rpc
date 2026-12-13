@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import VibeNotchCore
 
 final class CSSColorTests: XCTestCase {
@@ -29,8 +30,9 @@ final class CSSColorTests: XCTestCase {
 
     func testOpacityMultipliesAndBlendIsOpaque() {
         XCTAssertEqual(RGBA(white: 1, alpha: 0.5).opacity(0.5).alpha, 0.25)
-        XCTAssertEqual(RGBA.blend(RGBA(red: 1, green: 0, blue: 0, alpha: 0.2), RGBA(red: 0, green: 1, blue: 0)),
-                       RGBA(red: 0.5, green: 0.5, blue: 0))
+        XCTAssertEqual(
+            RGBA.blend(RGBA(red: 1, green: 0, blue: 0, alpha: 0.2), RGBA(red: 0, green: 1, blue: 0)),
+            RGBA(red: 0.5, green: 0.5, blue: 0))
     }
 }
 
@@ -39,15 +41,15 @@ final class PaletteParserTests: XCTestCase {
 
     func testDefineColorTokens() throws {
         let css = """
-        @define-color fg #e0e0e0;
-        @define-color fg-dim #a0a0a0;
-        @define-color accent @blue;
-        @define-color blue #89b4fa;
-        @define-color edge alpha(@fg, 0.2);
-        @define-color RED #f38ba8;
-        @define-color yellow #f9e2af;
-        * { font-family: "Not A Real Font", 'JetBrains Mono', monospace; }
-        """
+            @define-color fg #e0e0e0;
+            @define-color fg-dim #a0a0a0;
+            @define-color accent @blue;
+            @define-color blue #89b4fa;
+            @define-color edge alpha(@fg, 0.2);
+            @define-color RED #f38ba8;
+            @define-color yellow #f9e2af;
+            * { font-family: "Not A Real Font", 'JetBrains Mono', monospace; }
+            """
         let p = try XCTUnwrap(PaletteParser.palette(css: css, origin: "/x/style.css"))
         XCTAssertEqual(p.fg, rgb("#e0e0e0"))
         XCTAssertEqual(p.fgDim, rgb("#a0a0a0"))
@@ -90,9 +92,9 @@ final class PaletteParserTests: XCTestCase {
 
     func testFallbacksWithoutDefineColor() throws {
         let css = """
-        window#waybar { background: #000; color: #cdd6f4; }
-        #workspaces button.focused { background-color: #f5c2e7; }
-        """
+            window#waybar { background: #000; color: #cdd6f4; }
+            #workspaces button.focused { background-color: #f5c2e7; }
+            """
         let p = try XCTUnwrap(PaletteParser.palette(css: css, origin: "t"))
         XCTAssertEqual(p.fg, rgb("#cdd6f4"), "window#waybar's color, not its background")
         XCTAssertEqual(p.accent, rgb("#f5c2e7"), "the focused workspace button")
@@ -110,7 +112,7 @@ final class PaletteParserTests: XCTestCase {
             "",
             "@define-color accent #fff;",
             "@define-color fg @missing;",
-            "@define-color fg @fg;",          // self-reference stops at the depth limit
+            "@define-color fg @fg;",  // self-reference stops at the depth limit
             "@define-color fg not-a-color;",
         ]
         for css in cases {
@@ -120,10 +122,10 @@ final class PaletteParserTests: XCTestCase {
 
     func testMediaBlocksAreIgnored() throws {
         let css = """
-        @define-color fg #ffffff;
-        @media (prefers-color-scheme: light) { @define-color fg #000000; * { color: red; } }
-        @define-color accent #ff0000;
-        """
+            @define-color fg #ffffff;
+            @media (prefers-color-scheme: light) { @define-color fg #000000; * { color: red; } }
+            @define-color accent #ff0000;
+            """
         XCTAssertFalse(PaletteParser.stripMedia(css).contains("#000000"))
         let p = try XCTUnwrap(PaletteParser.palette(css: css, origin: "t"))
         XCTAssertEqual(p.fg, .white)
@@ -167,11 +169,11 @@ final class NorenConfigTests: XCTestCase {
     func testEarWidth() {
         // (notch-margin, spacing, ear width)
         let cases: [(Double?, Double?, CGFloat)] = [
-            (nil, nil, 74),     // defaults 80 / 4, spacing floored at 6
+            (nil, nil, 74),  // defaults 80 / 4, spacing floored at 6
             (80, 10, 70),
             (60, 2, 54),
-            (40, 4, 48),        // clamped up
-            (200, 4, 96),       // clamped down
+            (40, 4, 48),  // clamped up
+            (200, 4, 96),  // clamped down
         ]
         for (margin, spacing, want) in cases {
             XCTAssertEqual(NorenConfig.earWidth(margin: margin, spacing: spacing), want, "\(String(describing: margin))/\(String(describing: spacing))")
@@ -180,12 +182,12 @@ final class NorenConfigTests: XCTestCase {
 
     func testNumberInText() {
         let text = """
-        {
-          // "notch-margin": 10,
-          "notch-margin": 64.5,
-          "spacing" : 8
-        }
-        """
+            {
+              // "notch-margin": 10,
+              "notch-margin": 64.5,
+              "spacing" : 8
+            }
+            """
         XCTAssertEqual(NorenConfig.number("notch-margin", inText: text), 64.5)
         XCTAssertEqual(NorenConfig.number("spacing", inText: text), 8)
         XCTAssertNil(NorenConfig.number("height", inText: text))

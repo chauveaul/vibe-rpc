@@ -134,39 +134,49 @@ final class NotchController: ObservableObject {
 
     func start() {
         if Self.previewArg == "finished" && pinned != nil {
-            showPreview(AlertModel.finishedAlert(id: "preview-finished", source: "claude", project: "vibe-rpc",
-                                                 turnMs: 134_000, isPreview: true))
+            showPreview(
+                AlertModel.finishedAlert(
+                    id: "preview-finished", source: "claude", project: "vibe-rpc",
+                    turnMs: 134_000, isPreview: true))
         }
         if (Self.previewArg == "reset" || Self.previewArg == "limitReset") && pinned != nil {
-            showPreview(AlertModel.limitResetAlert(id: "preview-reset", source: "claude", pool: nil,
-                                                   window: "5h", resetAtMs: 0, isPreview: true))
+            showPreview(
+                AlertModel.limitResetAlert(
+                    id: "preview-reset", source: "claude", pool: nil,
+                    window: "5h", resetAtMs: 0, isPreview: true))
         }
         if Self.previewArg == "decide" && pinned != nil {
             let now = Int64(Date().timeIntervalSince1970 * 1000)
-            alerts = [NotchFeed.Attention(id: "preview-d1", source: "claude", project: "vibe-rpc", kind: "permission",
-                                          text: "Claude needs your permission: Push to origin", since: now - 4_000,
-                                          decidable: true, requestId: "previewpreviewpreviewprevi", tool: "Bash",
-                                          detail: "git push origin sweep/backlog", decideBy: now + 26_000)]
+            alerts = [
+                NotchFeed.Attention(
+                    id: "preview-d1", source: "claude", project: "vibe-rpc", kind: "permission",
+                    text: "Claude needs your permission: Push to origin", since: now - 4_000,
+                    decidable: true, requestId: "previewpreviewpreviewprevi", tool: "Bash",
+                    detail: "git push origin sweep/backlog", decideBy: now + 26_000)
+            ]
         }
         if (Self.previewArg == "alert" || Self.previewArg == "alert2") && pinned != nil {
             let now = Int64(Date().timeIntervalSince1970 * 1000)
             alerts = [
-                NotchFeed.Attention(id: "preview-a1", source: "claude", project: "vibe-rpc", kind: "permission",
-                                    text: "Run go test ./internal/server/", since: now - 12_000),
-                NotchFeed.Attention(id: "preview-a2", source: "codex", project: "makiwm", kind: "question",
-                                    text: "Keep the old seam behaviour?", since: now - 95_000),
+                NotchFeed.Attention(
+                    id: "preview-a1", source: "claude", project: "vibe-rpc", kind: "permission",
+                    text: "Run go test ./internal/server/", since: now - 12_000),
+                NotchFeed.Attention(
+                    id: "preview-a2", source: "codex", project: "makiwm", kind: "question",
+                    text: "Keep the old seam behaviour?", since: now - 95_000),
             ].prefix(Self.previewArg == "alert" ? 1 : 2).map { $0 }
         }
         if let t = previewLimitThreshold {
-            showPreview(LimitAlert(
-                id: "preview-\(t)",
-                source: "antigravity",
-                title: t >= 100 ? "Antigravity 5h limit reached" : "Antigravity 5h limit at \(t)%",
-                subtitle: "Gemini pool · resets in 2h 14m",
-                threshold: t,
-                pct: t,
-                isPreview: true
-            ))
+            showPreview(
+                LimitAlert(
+                    id: "preview-\(t)",
+                    source: "antigravity",
+                    title: t >= 100 ? "Antigravity 5h limit reached" : "Antigravity 5h limit at \(t)%",
+                    subtitle: "Gemini pool · resets in 2h 14m",
+                    threshold: t,
+                    pct: t,
+                    isPreview: true
+                ))
         }
         let root = NotchRootView(controller: self, feed: feed, noren: noren)
         let hosting = FirstClickHostingView(rootView: root)
@@ -179,18 +189,33 @@ final class NotchController: ObservableObject {
         panel.orderFrontRegardless()
 
         // A click in another app closes a panel opened from the keyboard.
-        if let c = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown], handler: { [weak self] _ in
-            Task { @MainActor in self?.clickedElsewhere() }
-        }) { monitors.append(c) }
+        if let c = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown],
+            handler: { [weak self] _ in
+                Task { @MainActor in self?.clickedElsewhere() }
+            })
+        {
+            monitors.append(c)
+        }
 
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
-        if let g = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in
-            Task { @MainActor in self?.mouseMoved() }
-        }) { monitors.append(g) }
-        if let l = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] e in
-            Task { @MainActor in self?.mouseMoved() }
-            return e
-        }) { monitors.append(l) }
+        if let g = NSEvent.addGlobalMonitorForEvents(
+            matching: mask,
+            handler: { [weak self] _ in
+                Task { @MainActor in self?.mouseMoved() }
+            })
+        {
+            monitors.append(g)
+        }
+        if let l = NSEvent.addLocalMonitorForEvents(
+            matching: mask,
+            handler: { [weak self] e in
+                Task { @MainActor in self?.mouseMoved() }
+                return e
+            })
+        {
+            monitors.append(l)
+        }
 
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.layoutPanel() }
@@ -329,9 +354,10 @@ final class NotchController: ObservableObject {
         g.yieldsToBar = !g.hasPhysicalNotch && noren.barOnDisplay
         geometry = g
         let size = NotchMode.panelSize
-        let frame = CGRect(x: geometry.notch.midX - size.width / 2,
-                           y: geometry.screenFrame.maxY - size.height,
-                           width: size.width, height: size.height)
+        let frame = CGRect(
+            x: geometry.notch.midX - size.width / 2,
+            y: geometry.screenFrame.maxY - size.height,
+            width: size.width, height: size.height)
         panel.setFrame(frame, display: true)
     }
 
@@ -349,7 +375,10 @@ final class NotchController: ObservableObject {
     private func refreshResting() {
         updateAlerts()
         updateBanners()
-        if let pinned { setMode(pinned); return }
+        if let pinned {
+            setMode(pinned)
+            return
+        }
         if mode != .expanded { setMode(restingMode) }
     }
 
@@ -383,8 +412,10 @@ final class NotchController: ObservableObject {
     private func updateBanners() {
         guard pinned == nil else { return }
         let front = NSWorkspace.shared.frontmostApplication
-        let changes = alertModel.update(feed: feed.feed, now: Date(), mode: mode, isUserAway: presence.isAway,
-                                        isQuiet: isQuiet) { f in
+        let changes = alertModel.update(
+            feed: feed.feed, now: Date(), mode: mode, isUserAway: presence.isAway,
+            isQuiet: isQuiet
+        ) { f in
             self.isFrontApp(pid: f.hostAppPid, app: f.hostApp, front: front)
         }
         apply(changes)
@@ -431,8 +462,10 @@ final class NotchController: ObservableObject {
         }
         // A reset waiting for a free slot can take this one.
         if pinned == nil {
-            apply(alertModel.checkLimitResets(feed: feed.feed, now: Date(), mode: mode, isUserAway: presence.isAway,
-                                              isQuiet: isQuiet))
+            apply(
+                alertModel.checkLimitResets(
+                    feed: feed.feed, now: Date(), mode: mode, isUserAway: presence.isAway,
+                    isQuiet: isQuiet))
         }
         if mode != .expanded && pinned == nil {
             setMode(restingMode)
@@ -457,7 +490,7 @@ final class NotchController: ObservableObject {
         if pinned != nil, alerts.contains(where: { $0.id.hasPrefix("preview-") }) { return }
         let incoming = feed.feed?.attention ?? []
         let front = NSWorkspace.shared.frontmostApplication
-        dismissed.formIntersection(incoming.map(\.id)) // forget answered prompts
+        dismissed.formIntersection(incoming.map(\.id))  // forget answered prompts
         // A row with Allow / Deny stays up even over the agent's own window:
         // while the hook holds the prompt the terminal may not show one yet.
         let visible = incoming.filter { !dismissed.contains($0.id) && ($0.canDecide || !isFront($0, front)) }
@@ -522,7 +555,7 @@ final class NotchController: ObservableObject {
         } else if let host = a.hostApp {
             NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: host), configuration: .init())
         } else {
-            dismiss(a) // nowhere to go: treat the click as "got it"
+            dismiss(a)  // nowhere to go: treat the click as "got it"
         }
     }
 
@@ -530,8 +563,15 @@ final class NotchController: ObservableObject {
     /// the answer; if the prompt stopped waiting, the next feed turns the row
     /// back into a Jump alert.
     func decide(_ a: NotchFeed.Attention, allow: Bool, done: @escaping @MainActor (Bool) -> Void) {
-        guard a.canDecide, let id = a.requestId else { done(false); return }
-        if a.id.hasPrefix("preview-") { done(true); dismiss(a); return }
+        guard a.canDecide, let id = a.requestId else {
+            done(false)
+            return
+        }
+        if a.id.hasPrefix("preview-") {
+            done(true)
+            dismiss(a)
+            return
+        }
         feed.decide(id, allow: allow) { [weak self] ok in
             if ok { self?.dismiss(a) }
             done(ok)
@@ -545,17 +585,19 @@ final class NotchController: ObservableObject {
 
     private func notchOnlyRect() -> CGRect {
         let w = geometry.notchWidth
-        return CGRect(x: geometry.notch.midX - w / 2, y: geometry.screenFrame.maxY - geometry.notchHeight,
-                      width: w, height: geometry.notchHeight)
+        return CGRect(
+            x: geometry.notch.midX - w / 2, y: geometry.screenFrame.maxY - geometry.notchHeight,
+            width: w, height: geometry.notchHeight)
     }
 
     /// The visible usage-limit banner hanging directly below the notch.
     private func limitBannerRect() -> CGRect {
         let s = mode.size(for: geometry)
         let h = max(0, s.height - geometry.notchHeight)
-        return CGRect(x: geometry.notch.midX - s.width / 2,
-                      y: geometry.screenFrame.maxY - s.height,
-                      width: s.width, height: h)
+        return CGRect(
+            x: geometry.notch.midX - s.width / 2,
+            y: geometry.screenFrame.maxY - s.height,
+            width: s.width, height: h)
     }
 
     /// Hit area for opening: the notch (or notch + ears) plus a few points
@@ -567,16 +609,18 @@ final class NotchController: ObservableObject {
             return notchOnlyRect()
         }
         let s = (mode == .live ? NotchMode.live : NotchMode.hidden).size(for: geometry)
-        return CGRect(x: geometry.notch.midX - s.width / 2 - 6,
-                      y: geometry.screenFrame.maxY - s.height - 8,
-                      width: s.width + 12, height: s.height + 8)
+        return CGRect(
+            x: geometry.notch.midX - s.width / 2 - 6,
+            y: geometry.screenFrame.maxY - s.height - 8,
+            width: s.width + 12, height: s.height + 8)
     }
 
     private func expandedRect() -> CGRect {
         let s = NotchMode.expanded.size(for: geometry)
-        return CGRect(x: geometry.notch.midX - s.width / 2 - 10,
-                      y: geometry.screenFrame.maxY - s.height - 14,
-                      width: s.width + 20, height: s.height + 14)
+        return CGRect(
+            x: geometry.notch.midX - s.width / 2 - 10,
+            y: geometry.screenFrame.maxY - s.height - 14,
+            width: s.width + 20, height: s.height + 14)
     }
 
     private func mouseMoved() {
@@ -584,7 +628,7 @@ final class NotchController: ObservableObject {
         let p = NSEvent.mouseLocation
         if mode == .expanded {
             if expandedRect().contains(p) {
-                keyOpened = false // from here on it closes like a hovered one
+                keyOpened = false  // from here on it closes like a hovered one
                 collapseWork?.cancel()
                 collapseWork = nil
             } else if keyOpened {
@@ -661,7 +705,7 @@ final class NotchController: ObservableObject {
     func pauseToggle() {
         if feed.feed?.paused == true { feed.run(["pause", "off"]) } else { feed.run(["pause", "30m"]) }
     }
-    func open(_ page: String) { feed.run([page]) } // serve | settings | wrapped
+    func open(_ page: String) { feed.run([page]) }  // serve | settings | wrapped
 
     /// Persists notch.enabled = false (so the daemon won't relaunch it), then quits.
     func turnOff() {

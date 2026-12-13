@@ -18,7 +18,10 @@ struct NotchShape: Shape {
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(topRadius, bottomRadius) }
-        set { topRadius = newValue.first; bottomRadius = newValue.second }
+        set {
+            topRadius = newValue.first
+            bottomRadius = newValue.second
+        }
     }
 
     func path(in r: CGRect) -> Path {
@@ -28,13 +31,15 @@ struct NotchShape: Shape {
         p.move(to: CGPoint(x: r.minX, y: r.minY))
         p.addQuadCurve(to: CGPoint(x: r.minX + t, y: r.minY + t), control: CGPoint(x: r.minX + t, y: r.minY))
         p.addLine(to: CGPoint(x: r.minX + t, y: r.maxY - b))
-        p.addCurve(to: CGPoint(x: r.minX + t + b, y: r.maxY),
-                   control1: CGPoint(x: r.minX + t, y: r.maxY - b * 0.45),
-                   control2: CGPoint(x: r.minX + t + b * 0.45, y: r.maxY))
+        p.addCurve(
+            to: CGPoint(x: r.minX + t + b, y: r.maxY),
+            control1: CGPoint(x: r.minX + t, y: r.maxY - b * 0.45),
+            control2: CGPoint(x: r.minX + t + b * 0.45, y: r.maxY))
         p.addLine(to: CGPoint(x: r.maxX - t - b, y: r.maxY))
-        p.addCurve(to: CGPoint(x: r.maxX - t, y: r.maxY - b),
-                   control1: CGPoint(x: r.maxX - t - b * 0.45, y: r.maxY),
-                   control2: CGPoint(x: r.maxX - t, y: r.maxY - b * 0.45))
+        p.addCurve(
+            to: CGPoint(x: r.maxX - t, y: r.maxY - b),
+            control1: CGPoint(x: r.maxX - t - b * 0.45, y: r.maxY),
+            control2: CGPoint(x: r.maxX - t, y: r.maxY - b * 0.45))
         p.addLine(to: CGPoint(x: r.maxX - t, y: r.minY + t))
         p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY), control: CGPoint(x: r.maxX - t, y: r.minY))
         p.closeSubpath()
@@ -76,10 +81,11 @@ struct NotchRootView: View {
                     shape
                         .stroke(t.edge, lineWidth: 2)
                         .mask(
-                            LinearGradient(stops: [
-                                .init(color: .clear, location: 0),
-                                .init(color: .white, location: min(0.9, (g.notchHeight + 6) / max(size.height, 1))),
-                            ], startPoint: .top, endPoint: .bottom)
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0),
+                                    .init(color: .white, location: min(0.9, (g.notchHeight + 6) / max(size.height, 1))),
+                                ], startPoint: .top, endPoint: .bottom)
                         )
                         .transition(.opacity)
                 }
@@ -257,7 +263,9 @@ struct ElapsedText: View {
     private func label(now: Date) -> String {
         guard let start, start > 0 else { return fallback }
         let s = max(0, Int(now.timeIntervalSince1970) - Int(start / 1000))
-        let h = s / 3600, m = (s % 3600) / 60, sec = s % 60
+        let h = s / 3600
+        let m = (s % 3600) / 60
+        let sec = s % 60
         if h > 0 {
             return compact ? String(format: "%dh%02d", h, m) : String(format: "%d:%02d:%02d", h, m, sec)
         }
@@ -437,10 +445,12 @@ struct BrandMark: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(LinearGradient(
-                    colors: [Color(red: 0.11, green: 0.12, blue: 0.15), Color(red: 0.04, green: 0.05, blue: 0.06)],
-                    startPoint: .top, endPoint: .bottom
-                ))
+                .fill(
+                    LinearGradient(
+                        colors: [Color(red: 0.11, green: 0.12, blue: 0.15), Color(red: 0.04, green: 0.05, blue: 0.06)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.75)
@@ -662,9 +672,11 @@ struct ActionBar: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            ActionButton(icon: paused ? "play.fill" : "pause.fill",
-                         label: paused ? "Resume" : "Pause 30m",
-                         prominent: paused) { controller.pauseToggle() }
+            ActionButton(
+                icon: paused ? "play.fill" : "pause.fill",
+                label: paused ? "Resume" : "Pause 30m",
+                prominent: paused
+            ) { controller.pauseToggle() }
             if paused, let until = pausedUntil {
                 Text("until \(Date(timeIntervalSince1970: Double(until) / 1000).formatted(date: .omitted, time: .shortened))")
                     .font(t.mono(9.5)).foregroundStyle(t.faint)
@@ -695,10 +707,14 @@ struct ActionButton: View {
             .foregroundStyle(prominent ? t.onAccent : (hover ? t.fg : t.fgDim))
             .padding(.horizontal, 10)
             .frame(height: 26)
-            .background(RoundedRectangle(cornerRadius: NotchTheme.controlRadius, style: .continuous)
-                .fill(prominent ? t.accent : (hover ? t.veil2 : t.veil)))
-            .overlay(RoundedRectangle(cornerRadius: NotchTheme.controlRadius, style: .continuous)
-                .strokeBorder(prominent ? Color.clear : t.edge.opacity(hover ? 1 : 0.6), lineWidth: 1))
+            .background(
+                RoundedRectangle(cornerRadius: NotchTheme.controlRadius, style: .continuous)
+                    .fill(prominent ? t.accent : (hover ? t.veil2 : t.veil))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: NotchTheme.controlRadius, style: .continuous)
+                    .strokeBorder(prominent ? Color.clear : t.edge.opacity(hover ? 1 : 0.6), lineWidth: 1)
+            )
             // The whole button is clickable, not just the glyphs.
             .contentShape(RoundedRectangle(cornerRadius: NotchTheme.controlRadius, style: .continuous))
         }
@@ -740,9 +756,11 @@ struct LimitsIsland: View {
                     }
                     ForEach(claude) { LimitRow(limit: $0) }
                     if agy.isEmpty {
-                        UsageRow(label: "Agy 5h", pct: u.antigravity.pct, resetsAt: 0, isLong: false,
-                                 a11y: "Antigravity active time", value: u.antigravity.windowHours)
-                            .help("Active time in the last 5h")
+                        UsageRow(
+                            label: "Agy 5h", pct: u.antigravity.pct, resetsAt: 0, isLong: false,
+                            a11y: "Antigravity active time", value: u.antigravity.windowHours
+                        )
+                        .help("Active time in the last 5h")
                         LimitHint(source: u.antigravity.source, agent: "Agy", openSettings: openSettings)
                     }
                     ForEach(agy) { LimitRow(limit: $0) }
@@ -759,10 +777,11 @@ struct LimitRow: View {
 
     var body: some View {
         let pool = limit.pool.map { $0 == "3p" ? " 3P" : " Gemini" } ?? ""
-        UsageRow(label: limit.label, pct: limit.hasPct ? limit.pct : nil, resetsAt: limit.resetsAt,
-                 isLong: limit.isLong,
-                 a11y: "\(AlertModel.limitAgentName(limit.agent))\(pool) \(AlertModel.windowWord(limit.window))",
-                 value: limit.value)
+        UsageRow(
+            label: limit.label, pct: limit.hasPct ? limit.pct : nil, resetsAt: limit.resetsAt,
+            isLong: limit.isLong,
+            a11y: "\(AlertModel.limitAgentName(limit.agent))\(pool) \(AlertModel.windowWord(limit.window))",
+            value: limit.value)
     }
 }
 
@@ -836,7 +855,8 @@ struct UsageRow: View {
             return f.string(from: d)
         }
         let s = max(0, Int(ahead))
-        let h = s / 3600, m = (s % 3600) / 60
+        let h = s / 3600
+        let m = (s % 3600) / 60
         return h > 0 ? "\(h)h\(m)m" : "\(m)m"
     }
 
@@ -994,8 +1014,9 @@ struct AlertStack: View {
             ForEach(controller.alerts) { a in
                 Group {
                     if a.canDecide {
-                        DecisionRow(alert: a, focus: { controller.focus(a) }, dismiss: { controller.dismiss(a) },
-                                    decide: { allow, done in controller.decide(a, allow: allow, done: done) })
+                        DecisionRow(
+                            alert: a, focus: { controller.focus(a) }, dismiss: { controller.dismiss(a) },
+                            decide: { allow, done in controller.decide(a, allow: allow, done: done) })
                     } else {
                         AlertRow(alert: a, focus: { controller.focus(a) }, dismiss: { controller.dismiss(a) })
                     }
@@ -1031,7 +1052,10 @@ struct AlertRow: View {
                             .truncationMode(.tail)
                         HStack(spacing: 4) {
                             Text(AgentLogo.name(for: alert.source))
-                            if !alert.project.isEmpty { Text("·"); Text(alert.project) }
+                            if !alert.project.isEmpty {
+                                Text("·")
+                                Text(alert.project)
+                            }
                             Text("·")
                             SinceText(ms: alert.since)
                         }
@@ -1116,9 +1140,15 @@ struct DecisionRow: View {
                     if missed {
                         Text("No longer waiting. Answer in the agent.").foregroundStyle(t.yellow)
                     } else {
-                        if !alert.project.isEmpty { Text(alert.project); Text("·") }
+                        if !alert.project.isEmpty {
+                            Text(alert.project)
+                            Text("·")
+                        }
                         SinceText(ms: alert.since)
-                        if let by = alert.decideBy { Text("·"); LeftText(ms: by) }
+                        if let by = alert.decideBy {
+                            Text("·")
+                            LeftText(ms: by)
+                        }
                     }
                 }
                 .font(t.mono(9.5))
@@ -1191,8 +1221,10 @@ struct DecisionButton: View {
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(hover && !disabled ? t.onAccent : color)
                 .frame(width: 76, height: 22)
-                .background(RoundedRectangle(cornerRadius: NotchTheme.controlRadius, style: .continuous)
-                    .fill(hover && !disabled ? color : color.opacity(0.14)))
+                .background(
+                    RoundedRectangle(cornerRadius: NotchTheme.controlRadius, style: .continuous)
+                        .fill(hover && !disabled ? color : color.opacity(0.14))
+                )
                 .contentShape(RoundedRectangle(cornerRadius: NotchTheme.controlRadius, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -1295,7 +1327,8 @@ extension AgentLogo {
             NSColor(white: 0.16, alpha: 1).setFill()
             NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14).fill()
             if let sym = NSImage(systemSymbolName: "chevron.left.forwardslash.chevron.right", accessibilityDescription: "OpenCode"),
-               let tinted = sym.withSymbolConfiguration(.init(pointSize: 26, weight: .bold).applying(.init(paletteColors: [.white]))) {
+                let tinted = sym.withSymbolConfiguration(.init(pointSize: 26, weight: .bold).applying(.init(paletteColors: [.white])))
+            {
                 let s = tinted.size
                 tinted.draw(in: NSRect(x: (rect.width - s.width) / 2, y: (rect.height - s.height) / 2, width: s.width, height: s.height))
             }
@@ -1312,7 +1345,9 @@ extension AgentLogo {
             NSColor(red: 0.21, green: 0.13, blue: 0.10, alpha: 1).setFill()
             NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14).fill()
             if let sym = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "jcode"),
-               let tinted = sym.withSymbolConfiguration(.init(pointSize: 28, weight: .bold).applying(.init(paletteColors: [NSColor(red: 0.98, green: 0.75, blue: 0.14, alpha: 1)]))) {
+                let tinted = sym.withSymbolConfiguration(
+                    .init(pointSize: 28, weight: .bold).applying(.init(paletteColors: [NSColor(red: 0.98, green: 0.75, blue: 0.14, alpha: 1)])))
+            {
                 let sz = tinted.size
                 tinted.draw(in: NSRect(x: (rect.width - sz.width) / 2, y: (rect.height - sz.height) / 2, width: sz.width, height: sz.height))
             }
@@ -1328,7 +1363,8 @@ extension AgentLogo {
             NSColor(red: 0.13, green: 0.16, blue: 0.21, alpha: 1).setFill()
             NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14).fill()
             if let sym = NSImage(systemSymbolName: "airplane", accessibilityDescription: "Copilot"),
-               let tinted = sym.withSymbolConfiguration(.init(pointSize: 26, weight: .bold).applying(.init(paletteColors: [.white]))) {
+                let tinted = sym.withSymbolConfiguration(.init(pointSize: 26, weight: .bold).applying(.init(paletteColors: [.white])))
+            {
                 let sz = tinted.size
                 tinted.draw(in: NSRect(x: (rect.width - sz.width) / 2, y: (rect.height - sz.height) / 2, width: sz.width, height: sz.height))
             }
@@ -1348,7 +1384,8 @@ extension AgentLogo {
             NSColor(red: 0.16, green: 0.13, blue: 0.24, alpha: 1).setFill()
             NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14).fill()
             if let sym = NSImage(systemSymbolName: "curlybraces", accessibilityDescription: "Codex"),
-               let tinted = sym.withSymbolConfiguration(.init(pointSize: 28, weight: .bold).applying(.init(paletteColors: [.white]))) {
+                let tinted = sym.withSymbolConfiguration(.init(pointSize: 28, weight: .bold).applying(.init(paletteColors: [.white])))
+            {
                 let sz = tinted.size
                 tinted.draw(in: NSRect(x: (rect.width - sz.width) / 2, y: (rect.height - sz.height) / 2, width: sz.width, height: sz.height))
             }

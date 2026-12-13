@@ -39,8 +39,9 @@ final class ControlServer: @unchecked Sendable {
     func start() {
         let dir = (path as NSString).deletingLastPathComponent
         do {
-            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(
+                atPath: dir, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
         } catch {
             log("can't create \(dir): \(error.localizedDescription)")
             return
@@ -51,7 +52,7 @@ final class ControlServer: @unchecked Sendable {
             log("another VibeNotch already listens on \(path)")
             return
         }
-        unlink(path) // left over from a crash
+        unlink(path)  // left over from a crash
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return }
         var addr = sockaddr_un()
@@ -101,7 +102,7 @@ final class ControlServer: @unchecked Sendable {
             let conn = accept(fd, nil, nil)
             if conn < 0 {
                 if errno == EINTR { continue }
-                return // closed by stop()
+                return  // closed by stop()
             }
             handle(conn)
             close(conn)
@@ -116,7 +117,8 @@ final class ControlServer: @unchecked Sendable {
         setsockopt(conn, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         // The file mode already keeps others out; this also covers a socket
         // reached some other way (e.g. a lax parent folder).
-        var uid: uid_t = 0, gid: gid_t = 0
+        var uid: uid_t = 0
+        var gid: gid_t = 0
         guard getpeereid(conn, &uid, &gid) == 0, uid == getuid() else { return }
         var reader = LineReader(fd: conn)
         guard let line = reader.next() else { return }

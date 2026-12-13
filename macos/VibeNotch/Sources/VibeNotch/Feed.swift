@@ -87,7 +87,10 @@ final class FeedClient: ObservableObject {
             done(true)
             return
         }
-        guard let binary else { done(false); return }
+        guard let binary else {
+            done(false)
+            return
+        }
         let p = Process()
         p.executableURL = binary
         p.arguments = args
@@ -106,7 +109,9 @@ final class FeedClient: ObservableObject {
         if let log = ProcessInfo.processInfo.environment["VIBENOTCH_DRYRUN"] {
             let line = "\(Date().timeIntervalSince1970) \(args.joined(separator: " "))\n"
             if let h = FileHandle(forWritingAtPath: log) {
-                h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
+                h.seekToEndOfFile()
+                h.write(Data(line.utf8))
+                try? h.close()
             } else {
                 try? line.write(toFile: log, atomically: true, encoding: .utf8)
             }

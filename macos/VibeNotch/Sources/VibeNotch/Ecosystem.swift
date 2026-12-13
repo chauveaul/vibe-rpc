@@ -25,7 +25,10 @@ enum UnixSocket {
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
-        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { close(fd); return nil }
+        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else {
+            close(fd)
+            return nil
+        }
         withUnsafeMutableBytes(of: &addr.sun_path) { buf in
             buf.copyBytes(from: bytes)
             buf[bytes.count] = 0
@@ -36,7 +39,10 @@ enum UnixSocket {
                 Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
-        guard rc == 0 else { close(fd); return nil }
+        guard rc == 0 else {
+            close(fd)
+            return nil
+        }
         var one: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
         if let timeout {
@@ -170,7 +176,8 @@ final class MakiClient: ObservableObject {
     private nonisolated static func streamForever(path: String, deliver: @escaping @Sendable (MakiEvent) -> Void) {
         while true {
             if FileManager.default.fileExists(atPath: path),
-               let fd = UnixSocket.connect(path, timeout: nil) {
+                let fd = UnixSocket.connect(path, timeout: nil)
+            {
                 if UnixSocket.write(fd, line: "\"EventStream\"") {
                     var reader = LineReader(fd: fd)
                     var announced = false
@@ -211,10 +218,11 @@ final class MakiClient: ObservableObject {
             return .urgency(id, e["urgent"] as? Bool ?? false)
         }
         if let e = obj["WorkspacesChanged"] as? [String: Any], let list = e["workspaces"] as? [[String: Any]] {
-            return .workspaces(list.compactMap { w in
-                guard let id = (w["id"] as? NSNumber)?.uint64Value else { return nil }
-                return (id: id, output: w["output"] as? String, focused: w["is_focused"] as? Bool ?? false)
-            })
+            return .workspaces(
+                list.compactMap { w in
+                    guard let id = (w["id"] as? NSNumber)?.uint64Value else { return nil }
+                    return (id: id, output: w["output"] as? String, focused: w["is_focused"] as? Bool ?? false)
+                })
         }
         if let e = obj["WorkspaceActivated"] as? [String: Any], let id = (e["id"] as? NSNumber)?.uint64Value {
             return .workspaceActivated(id, focused: e["focused"] as? Bool ?? false)
@@ -226,7 +234,13 @@ final class MakiClient: ObservableObject {
         switch event {
         case .connected(let up):
             connected = up
-            if !up { windows = [:]; focusedId = nil; overviewOpen = false; focusedOutput = nil; workspaceOutputs = [:] }
+            if !up {
+                windows = [:]
+                focusedId = nil
+                overviewOpen = false
+                focusedOutput = nil
+                workspaceOutputs = [:]
+            }
         case .windows(let list):
             windows = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             if let f = list.first(where: \.isFocused) { focusedId = f.id }
@@ -243,8 +257,9 @@ final class MakiClient: ObservableObject {
         case .urgency(let id, let urgent):
             windows[id]?.isUrgent = urgent
         case .workspaces(let list):
-            workspaceOutputs = Dictionary(list.compactMap { w in w.output.map { (w.id, $0) } },
-                                          uniquingKeysWith: { a, _ in a })
+            workspaceOutputs = Dictionary(
+                list.compactMap { w in w.output.map { (w.id, $0) } },
+                uniquingKeysWith: { a, _ in a })
             if let f = list.first(where: \.focused), let out = f.output, out != focusedOutput { focusedOutput = out }
         case .workspaceActivated(let id, let focused):
             if focused, let out = workspaceOutputs[id], out != focusedOutput { focusedOutput = out }
@@ -333,7 +348,10 @@ final class NorenBridge: ObservableObject {
             var changed = force || probe.stylePath != lastStyle
             var result: (theme: NotchTheme, files: [String])?
             if !changed {
-                for (path, stamp) in known where NorenProbe.mtime(path) != stamp { changed = true; break }
+                for (path, stamp) in known where NorenProbe.mtime(path) != stamp {
+                    changed = true
+                    break
+                }
             }
             if changed, let style = probe.stylePath {
                 result = PaletteParser.parse(stylePath: style).map { (NotchTheme(palette: $0.palette), $0.files) }
@@ -380,7 +398,8 @@ enum NorenProbe {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let fm = FileManager.default
         guard let reply = UnixSocket.request(socketPath(), line: "\"state\"") as? [String: Any],
-              let ok = reply["ok"] as? [String: Any], let state = ok["state"] as? [String: Any] else {
+            let ok = reply["ok"] as? [String: Any], let state = ok["state"] as? [String: Any]
+        else {
             // noren isn't running: still use its style sheet (or waybar's, which it falls back to).
             let style = ["\(home)/.config/noren/style.css", "\(home)/.config/waybar/style.css"].first(where: fm.fileExists)
             return Result(stylePath: style, earWidth: nil)
@@ -390,8 +409,9 @@ enum NorenProbe {
         let bars = state["bars"] as? [[String: Any]] ?? []
         let onNotch = bars.contains { ($0["visible"] as? Bool ?? true) && ($0["display"] as? String) == notchDisplay }
         if onNotch, let config = state["config"] as? String {
-            ear = NorenConfig.earWidth(margin: NorenConfig.number("notch-margin", config: config),
-                                       spacing: NorenConfig.number("spacing", config: config))
+            ear = NorenConfig.earWidth(
+                margin: NorenConfig.number("notch-margin", config: config),
+                spacing: NorenConfig.number("spacing", config: config))
         }
         return Result(stylePath: style, earWidth: ear, barOnDisplay: onNotch)
     }

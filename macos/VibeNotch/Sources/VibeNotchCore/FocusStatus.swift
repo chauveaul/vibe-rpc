@@ -25,7 +25,8 @@ public enum FocusStatus {
     /// parse as the expected shape.
     public static func isActive(assertionsJSON data: Data) -> Bool? {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let stores = root["data"] as? [[String: Any]] else { return nil }
+            let stores = root["data"] as? [[String: Any]]
+        else { return nil }
         for store in stores {
             if let records = store["storeAssertionRecords"] as? [Any], !records.isEmpty {
                 return true

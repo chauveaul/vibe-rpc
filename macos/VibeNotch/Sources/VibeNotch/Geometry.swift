@@ -20,8 +20,9 @@ extension NotchGeometry {
         let frame = screen.frame
         let insetTop = screen.safeAreaInsets.top
         if insetTop > 0,
-           let left = screen.auxiliaryTopLeftArea,
-           let right = screen.auxiliaryTopRightArea {
+            let left = screen.auxiliaryTopLeftArea,
+            let right = screen.auxiliaryTopRightArea
+        {
             let width = frame.width - left.width - right.width
             let rect = CGRect(x: frame.minX + left.width, y: frame.maxY - insetTop, width: width, height: insetTop)
             return NotchGeometry(screenFrame: frame, notch: rect, hasPhysicalNotch: true, displayName: screen.localizedName)

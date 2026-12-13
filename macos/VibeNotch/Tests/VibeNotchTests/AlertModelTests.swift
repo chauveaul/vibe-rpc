@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import VibeNotchCore
 
 /// A fixed "now" well clear of the epoch, so drift windows can't underflow.
@@ -9,9 +10,11 @@ private let hour: Int64 = 3_600_000
 private typealias Window = NotchFeed.Usage.Window
 
 /// A feed carrying only usage windows, as a statusline-fed vibe-rpc sends them.
-private func usageFeed(claude5h: Window? = nil, claude7d: Window? = nil,
-                       agyPool: String? = nil, agy5h: Window? = nil, agy7d: Window? = nil,
-                       claudeSource: String = "statusline", agySource: String = "statusline") -> NotchFeed {
+private func usageFeed(
+    claude5h: Window? = nil, claude7d: Window? = nil,
+    agyPool: String? = nil, agy5h: Window? = nil, agy7d: Window? = nil,
+    claudeSource: String = "statusline", agySource: String = "statusline"
+) -> NotchFeed {
     var f = NotchFeed()
     f.usage.claude.source = claudeSource
     f.usage.claude.session = claude5h
@@ -42,8 +45,10 @@ private func finished(_ id: String, agoMs: Int64 = 1_000, turnMs: Int64 = 0, pid
 private extension AlertModel {
     /// `update` with the usual defaults: notch at rest, user present, no
     /// host frontmost unless its pid is listed.
-    mutating func run(_ feed: NotchFeed?, at now: Date = now0, mode: NotchMode = .hidden, away: Bool = false,
-                      frontmostPids: Set<Int32> = []) -> Changes {
+    mutating func run(
+        _ feed: NotchFeed?, at now: Date = now0, mode: NotchMode = .hidden, away: Bool = false,
+        frontmostPids: Set<Int32> = []
+    ) -> Changes {
         update(feed: feed, now: now, mode: mode, isUserAway: away) { f in
             f.hostAppPid.map(frontmostPids.contains) ?? false
         }
@@ -73,18 +78,30 @@ final class UsageLimitTests: XCTestCase {
         // (feed, expected id, title, subtitle)
         let resetAt = t0 + 2 * hour + 14 * 60_000
         let cases: [(NotchFeed, String, String, String)] = [
-            (usageFeed(claude5h: Window(pct: 0.92, resetsAt: resetAt)),
-             "claude-5h:\(resetAt):90", "Claude 5h limit at 92%", "5-hour window · resets in 2h 14m"),
-            (usageFeed(claude5h: Window(pct: 1.0, resetsAt: t0 + 30 * 60_000)),
-             "claude-5h:\(t0 + 30 * 60_000):100", "Claude 5h limit reached", "5-hour window · resets in 30m"),
-            (usageFeed(claude7d: Window(pct: 0.97, resetsAt: 0)),
-             "claude-7d:0:95", "Claude weekly limit at 97%", "Weekly"),
-            (usageFeed(agy5h: Window(pct: 0.9, resetsAt: resetAt)),
-             "agy-gemini-5h:\(resetAt):90", "Antigravity 5h limit at 90%", "Gemini pool · resets in 2h 14m"),
-            (usageFeed(agyPool: "3p", agy5h: Window(pct: 0.95, resetsAt: 0)),
-             "agy-3p-5h:0:95", "Antigravity 5h limit at 95%", "3P pool"),
-            (usageFeed(agyPool: "3p", agy7d: Window(pct: 1.0, resetsAt: 0)),
-             "agy-3p-7d:0:100", "Antigravity weekly limit reached", "3P weekly"),
+            (
+                usageFeed(claude5h: Window(pct: 0.92, resetsAt: resetAt)),
+                "claude-5h:\(resetAt):90", "Claude 5h limit at 92%", "5-hour window · resets in 2h 14m"
+            ),
+            (
+                usageFeed(claude5h: Window(pct: 1.0, resetsAt: t0 + 30 * 60_000)),
+                "claude-5h:\(t0 + 30 * 60_000):100", "Claude 5h limit reached", "5-hour window · resets in 30m"
+            ),
+            (
+                usageFeed(claude7d: Window(pct: 0.97, resetsAt: 0)),
+                "claude-7d:0:95", "Claude weekly limit at 97%", "Weekly"
+            ),
+            (
+                usageFeed(agy5h: Window(pct: 0.9, resetsAt: resetAt)),
+                "agy-gemini-5h:\(resetAt):90", "Antigravity 5h limit at 90%", "Gemini pool · resets in 2h 14m"
+            ),
+            (
+                usageFeed(agyPool: "3p", agy5h: Window(pct: 0.95, resetsAt: 0)),
+                "agy-3p-5h:0:95", "Antigravity 5h limit at 95%", "3P pool"
+            ),
+            (
+                usageFeed(agyPool: "3p", agy7d: Window(pct: 1.0, resetsAt: 0)),
+                "agy-3p-7d:0:100", "Antigravity weekly limit reached", "3P weekly"
+            ),
         ]
         for (feed, id, title, subtitle) in cases {
             var m = AlertModel()
@@ -108,8 +125,9 @@ final class UsageLimitTests: XCTestCase {
         ]
         for (cs, ags, n) in cases {
             var m = AlertModel()
-            let f = usageFeed(claude5h: Window(pct: 0.95, resetsAt: t0 + hour),
-                              agy5h: Window(pct: 0.95, resetsAt: t0 + hour), claudeSource: cs, agySource: ags)
+            let f = usageFeed(
+                claude5h: Window(pct: 0.95, resetsAt: t0 + hour),
+                agy5h: Window(pct: 0.95, resetsAt: t0 + hour), claudeSource: cs, agySource: ags)
             XCTAssertEqual(m.run(f).added.count, n, "\(cs)/\(ags)")
         }
     }
@@ -119,12 +137,12 @@ final class UsageLimitTests: XCTestCase {
         // Each step: fraction used and resetsAt, then the tier expected to show (nil: none).
         let steps: [(Double, Int64, Int?)] = [
             (0.91, reset, 90),
-            (0.92, reset, nil),     // same tier again
-            (0.96, reset, 95),      // escalates
-            (0.91, reset, nil),     // drops back: no repeat of 90
+            (0.92, reset, nil),  // same tier again
+            (0.96, reset, 95),  // escalates
+            (0.91, reset, nil),  // drops back: no repeat of 90
             (1.00, reset, 100),
             (1.00, reset, nil),
-            (0.91, reset + 5 * hour, 90), // a new cycle starts over
+            (0.91, reset + 5 * hour, 90),  // a new cycle starts over
         ]
         var m = AlertModel()
         for (i, (pct, resetsAt, tier)) in steps.enumerated() {
@@ -166,7 +184,7 @@ final class UsageLimitTests: XCTestCase {
             ("claude-5h:\(t0 - 1)", false),
             ("claude-5h:\(t0)", false),
             ("claude-5h:\(t0 + 1)", true),
-            ("claude-7d:0", true),        // unknown reset time: never expires by date
+            ("claude-7d:0", true),  // unknown reset time: never expires by date
             ("agy-3p-5h:\(t0 - hour)", false),
         ]
         for (key, kept) in cases {
@@ -199,8 +217,10 @@ final class UsageLimitTests: XCTestCase {
 }
 
 final class LimitResetTests: XCTestCase {
-    private func reset(_ id: String = "r1", source: String = "claude", pool: String? = nil,
-                       window: String = "5h", at: Int64 = t0 - 1_000) -> NotchFeed.LimitReset {
+    private func reset(
+        _ id: String = "r1", source: String = "claude", pool: String? = nil,
+        window: String = "5h", at: Int64 = t0 - 1_000
+    ) -> NotchFeed.LimitReset {
         NotchFeed.LimitReset(id: id, source: source, pool: pool, window: window, resetAt: at)
     }
 
@@ -208,12 +228,12 @@ final class LimitResetTests: XCTestCase {
         let prev = t0 - hour
         // (new resetAt relative to the last notified one, shown?)
         let cases: [(Int64, Bool)] = [
-            (-hour, false),        // older
+            (-hour, false),  // older
             (-1, false),
-            (0, false),            // same
-            (60_000, false),       // drift
-            (120_000, false),      // edge of the drift window
-            (120_001, true),       // a genuinely new reset
+            (0, false),  // same
+            (60_000, false),  // drift
+            (120_000, false),  // edge of the drift window
+            (120_001, true),  // a genuinely new reset
             (5 * hour, true),
         ]
         for (delta, shown) in cases {
@@ -323,11 +343,12 @@ final class LimitResetTests: XCTestCase {
     func testOnlyFillsTheSlotsLeft() {
         var m = AlertModel()
         _ = m.run(finishedFeed([finished("a")]))
-        let c = m.run(resetsFeed([
-            reset("r1", source: "claude", window: "5h"),
-            reset("r2", source: "claude", window: "7d"),
-            reset("r3", source: "antigravity", window: "5h"),
-        ]))
+        let c = m.run(
+            resetsFeed([
+                reset("r1", source: "claude", window: "5h"),
+                reset("r2", source: "claude", window: "7d"),
+                reset("r3", source: "antigravity", window: "5h"),
+            ]))
         XCTAssertEqual(c.added.map(\.id), ["reset-r2", "reset-r1"])
         XCTAssertNil(m.notifiedLimitResets["agy-gemini-5h"], "the overflow reset waits")
     }
@@ -343,8 +364,10 @@ final class LimitResetTests: XCTestCase {
             ("claude", "3p", "5h", t0, "5-hour window · ready to use"),
         ]
         for (source, pool, window, at, want) in cases {
-            XCTAssertEqual(AlertModel.limitResetSubtitle(source: source, pool: pool, window: window,
-                                                         resetAtMs: at, now: now0), want)
+            XCTAssertEqual(
+                AlertModel.limitResetSubtitle(
+                    source: source, pool: pool, window: window,
+                    resetAtMs: at, now: now0), want)
         }
         // Older than two minutes: shows when it reset instead.
         let old = AlertModel.limitResetSubtitle(source: "claude", pool: nil, window: "5h", resetAtMs: t0 - hour, now: now0)
@@ -375,11 +398,11 @@ final class FinishedTurnTests: XCTestCase {
         let cases: [(Int64, NotchMode, Bool, Bool)] = [
             (0, .hidden, false, true),
             (19_999, .live, false, true),
-            (20_000, .hidden, false, false),     // stale
+            (20_000, .hidden, false, false),  // stale
             (600_000, .hidden, false, false),
-            (1_000, .expanded, false, false),    // already looking at the panel
+            (1_000, .expanded, false, false),  // already looking at the panel
             (1_000, .alert(1), false, true),
-            (1_000, .hidden, true, false),       // its terminal is frontmost
+            (1_000, .hidden, true, false),  // its terminal is frontmost
         ]
         for (ago, mode, front, shown) in cases {
             var m = AlertModel()
@@ -419,8 +442,10 @@ final class FinishedTurnTests: XCTestCase {
     }
 
     func testAgentNames() {
-        let cases = [("claude", "Claude Code"), ("opencode", "OpenCode"), ("codex", "Codex"),
-                     ("copilot", "Copilot"), ("jcode", "jcode"), ("antigravity", "Antigravity"), ("", "Antigravity")]
+        let cases = [
+            ("claude", "Claude Code"), ("opencode", "OpenCode"), ("codex", "Codex"),
+            ("copilot", "Copilot"), ("jcode", "jcode"), ("antigravity", "Antigravity"), ("", "Antigravity"),
+        ]
         for (source, name) in cases {
             XCTAssertEqual(Agents.name(for: source), name)
         }
@@ -486,7 +511,7 @@ final class LimitSubtitleTests: XCTestCase {
             (nil, false, t0 + 45 * 60_000, "5-hour window · resets in 45m"),
             (nil, false, t0 + 4 * hour + 59_000, "5-hour window · resets in 4h 0m"),
             ("3p", false, t0 + hour + 60_000, "3P pool · resets in 1h 1m"),
-            (nil, false, t0 - hour, "5-hour window · resets in 0m"), // already past
+            (nil, false, t0 - hour, "5-hour window · resets in 0m"),  // already past
         ]
         for (pool, week, at, want) in cases {
             XCTAssertEqual(AlertModel.limitSubtitle(pool: pool, isWeek: week, resetsAt: at, now: now0), want)
@@ -505,9 +530,9 @@ private func limitsFeed(_ limits: [NotchFeed.Limit]) -> NotchFeed {
 final class LimitsListTests: XCTestCase {
     func testDecodesLimits() throws {
         let json = #"""
-        [{"id":"codex-5h","agent":"codex","window":"5h","label":"Codex 5h","pct":0.4,"resetsAt":1800000600000},
-         {"id":"copilot-month","agent":"copilot","window":"month","label":"Copilot mo","pct":0,"resetsAt":0,"value":"6 req","noPct":true}]
-        """#
+            [{"id":"codex-5h","agent":"codex","window":"5h","label":"Codex 5h","pct":0.4,"resetsAt":1800000600000},
+             {"id":"copilot-month","agent":"copilot","window":"month","label":"Copilot mo","pct":0,"resetsAt":0,"value":"6 req","noPct":true}]
+            """#
         let list = try JSONDecoder().decode([NotchFeed.Limit].self, from: Data(json.utf8))
         XCTAssertEqual(list.map(\.id), ["codex-5h", "copilot-month"])
         XCTAssertTrue(list[0].hasPct)
@@ -521,8 +546,9 @@ final class LimitsListTests: XCTestCase {
     func testOlderFeedsRebuildTheListFromUsage() {
         // An older vibe-rpc sends no list: rebuilt from usage, with the ids
         // alerts were keyed on before.
-        let f = usageFeed(claude5h: Window(pct: 0.5, resetsAt: 1), claude7d: Window(pct: 0.2, resetsAt: 2),
-                          agyPool: "3p", agy5h: Window(pct: 0.9, resetsAt: 3))
+        let f = usageFeed(
+            claude5h: Window(pct: 0.5, resetsAt: 1), claude7d: Window(pct: 0.2, resetsAt: 2),
+            agyPool: "3p", agy5h: Window(pct: 0.9, resetsAt: 3))
         XCTAssertNil(f.limits)
         XCTAssertEqual(f.allLimits.map(\.id), ["claude-5h", "claude-7d", "agy-3p-5h"])
         XCTAssertEqual(f.allLimits.map(\.label), ["Claude 5h", "Claude 7d", "Agy 5h"])
@@ -536,14 +562,22 @@ final class LimitsListTests: XCTestCase {
         let reset = t0 + 2 * hour + 14 * 60_000
         // (limit, expected id, title, subtitle)
         let cases: [(NotchFeed.Limit, String, String, String)] = [
-            (.init(id: "codex-5h", agent: "codex", window: "5h", label: "Codex 5h", pct: 0.92, resetsAt: reset),
-             "codex-5h:\(reset):90", "Codex 5h limit at 92%", "5-hour window · resets in 2h 14m"),
-            (.init(id: "codex-week", agent: "codex", window: "week", label: "Codex 7d", pct: 1, resetsAt: 0),
-             "codex-week:0:100", "Codex weekly limit reached", "Weekly"),
-            (.init(id: "copilot-month", agent: "copilot", window: "month", label: "Copilot mo", pct: 0.96, resetsAt: 0, value: "288/300"),
-             "copilot-month:0:95", "Copilot monthly limit at 96%", "Monthly"),
-            (.init(id: "newagent-30d", agent: "newagent", window: "30d", label: "New 30d", pct: 0.9, resetsAt: 0),
-             "newagent-30d:0:90", "\(Agents.name(for: "newagent")) 30d limit at 90%", "30d window"),
+            (
+                .init(id: "codex-5h", agent: "codex", window: "5h", label: "Codex 5h", pct: 0.92, resetsAt: reset),
+                "codex-5h:\(reset):90", "Codex 5h limit at 92%", "5-hour window · resets in 2h 14m"
+            ),
+            (
+                .init(id: "codex-week", agent: "codex", window: "week", label: "Codex 7d", pct: 1, resetsAt: 0),
+                "codex-week:0:100", "Codex weekly limit reached", "Weekly"
+            ),
+            (
+                .init(id: "copilot-month", agent: "copilot", window: "month", label: "Copilot mo", pct: 0.96, resetsAt: 0, value: "288/300"),
+                "copilot-month:0:95", "Copilot monthly limit at 96%", "Monthly"
+            ),
+            (
+                .init(id: "newagent-30d", agent: "newagent", window: "30d", label: "New 30d", pct: 0.9, resetsAt: 0),
+                "newagent-30d:0:90", "\(Agents.name(for: "newagent")) 30d limit at 90%", "30d window"
+            ),
         ]
         for (limit, id, title, subtitle) in cases {
             var m = AlertModel()
@@ -557,8 +591,9 @@ final class LimitsListTests: XCTestCase {
 
     func testCountsWithoutALimitNeverAlert() {
         var m = AlertModel()
-        let l = NotchFeed.Limit(id: "copilot-month", agent: "copilot", window: "month", label: "Copilot mo",
-                                pct: 1, resetsAt: 0, value: "900 req", noPct: true)
+        let l = NotchFeed.Limit(
+            id: "copilot-month", agent: "copilot", window: "month", label: "Copilot mo",
+            pct: 1, resetsAt: 0, value: "900 req", noPct: true)
         XCTAssertTrue(m.run(limitsFeed([l])).added.isEmpty)
     }
 
@@ -577,9 +612,13 @@ final class LimitsListTests: XCTestCase {
         f.dateFormat = "MMM d"
         XCTAssertEqual(s, "Monthly · resets " + f.string(from: Date(timeIntervalSince1970: Double(t0 + 20 * 24 * hour) / 1000)))
         XCTAssertEqual(AlertModel.limitWindowKey(source: "codex", pool: nil, window: "week"), "codex-week")
-        XCTAssertEqual(AlertModel.limitResetSubtitle(source: "copilot", pool: nil, window: "month", resetAtMs: t0, now: now0),
-                       "Monthly window · ready to use")
-        XCTAssertEqual(AlertModel.limitResetAlert(id: "r", source: "codex", pool: nil, window: "week", resetAtMs: t0,
-                                                  isPreview: false, now: now0).title, "Codex weekly limit reset")
+        XCTAssertEqual(
+            AlertModel.limitResetSubtitle(source: "copilot", pool: nil, window: "month", resetAtMs: t0, now: now0),
+            "Monthly window · ready to use")
+        XCTAssertEqual(
+            AlertModel.limitResetAlert(
+                id: "r", source: "codex", pool: nil, window: "week", resetAtMs: t0,
+                isPreview: false, now: now0
+            ).title, "Codex weekly limit reset")
     }
 }

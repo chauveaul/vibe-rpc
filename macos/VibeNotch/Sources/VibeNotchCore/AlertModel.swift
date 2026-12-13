@@ -22,18 +22,20 @@ public struct LimitAlert: Equatable, Identifiable {
     public enum Kind: Equatable { case limit, finished, limitReset }
 
     public let id: String
-    public let source: String   // "claude" | "antigravity" | "opencode" | "codex" | "copilot" | "jcode"
+    public let source: String  // "claude" | "antigravity" | "opencode" | "codex" | "copilot" | "jcode"
     public let title: String
     public let subtitle: String
-    public let threshold: Int   // 90 | 95 | 100 (limit only)
+    public let threshold: Int  // 90 | 95 | 100 (limit only)
     public let pct: Int
     public let isPreview: Bool
     public var kind: Kind = .limit
-    public var badge: String = ""      // finished: turn length; limitReset: "0%"
+    public var badge: String = ""  // finished: turn length; limitReset: "0%"
     public var lifetime: Double = 10
 
-    public init(id: String, source: String, title: String, subtitle: String, threshold: Int, pct: Int,
-                isPreview: Bool, kind: Kind = .limit, badge: String = "", lifetime: Double = 10) {
+    public init(
+        id: String, source: String, title: String, subtitle: String, threshold: Int, pct: Int,
+        isPreview: Bool, kind: Kind = .limit, badge: String = "", lifetime: Double = 10
+    ) {
         self.id = id
         self.source = source
         self.title = title
@@ -123,23 +125,28 @@ public struct AlertModel {
     /// the frontmost app (then the user already sees it). `isQuiet` (a macOS
     /// Focus is on) holds "finished" and "limit reset" banners until it ends;
     /// limit warnings still show.
-    public mutating func update(feed: NotchFeed?, now: Date, mode: NotchMode, isUserAway: Bool,
-                                isQuiet: Bool = false,
-                                isHostFrontmost: (NotchFeed.Finished) -> Bool) -> Changes {
+    public mutating func update(
+        feed: NotchFeed?, now: Date, mode: NotchMode, isUserAway: Bool,
+        isQuiet: Bool = false,
+        isHostFrontmost: (NotchFeed.Finished) -> Bool
+    ) -> Changes {
         let before = banners
         var changes = Changes()
         checkUsageLimits(feed: feed, now: now, mode: mode, changes: &changes)
         checkLimitResets(feed: feed, now: now, mode: mode, isUserAway: isUserAway || isQuiet, changes: &changes)
-        checkFinished(feed: feed, now: now, mode: mode, hold: isUserAway || isQuiet, quiet: isQuiet,
-                      isHostFrontmost: isHostFrontmost, changes: &changes)
+        checkFinished(
+            feed: feed, now: now, mode: mode, hold: isUserAway || isQuiet, quiet: isQuiet,
+            isHostFrontmost: isHostFrontmost, changes: &changes)
         diffBanners(from: before, into: &changes)
         return changes
     }
 
     /// Only the limit-reset rule: after a banner goes away, a reset that was
     /// waiting for a free slot can take it.
-    public mutating func checkLimitResets(feed: NotchFeed?, now: Date, mode: NotchMode, isUserAway: Bool,
-                                          isQuiet: Bool = false) -> Changes {
+    public mutating func checkLimitResets(
+        feed: NotchFeed?, now: Date, mode: NotchMode, isUserAway: Bool,
+        isQuiet: Bool = false
+    ) -> Changes {
         let before = banners
         var changes = Changes()
         checkLimitResets(feed: feed, now: now, mode: mode, isUserAway: isUserAway || isQuiet, changes: &changes)
@@ -208,10 +215,7 @@ public struct AlertModel {
                 changes.tiersChanged = true
             }
             let threshold: Int
-            if pctInt >= 100 { threshold = 100 }
-            else if pctInt >= 95 { threshold = 95 }
-            else if pctInt >= 90 { threshold = 90 }
-            else { continue }
+            if pctInt >= 100 { threshold = 100 } else if pctInt >= 95 { threshold = 95 } else if pctInt >= 90 { threshold = 90 } else { continue }
 
             let prev = notifiedTiers[cycleKey] ?? 0
             guard threshold > prev else { continue }
@@ -224,19 +228,21 @@ public struct AlertModel {
 
             let agent = Self.limitAgentName(c.agent)
             let winLabel = Self.windowWord(c.window)
-            let title = threshold >= 100
+            let title =
+                threshold >= 100
                 ? "\(agent) \(winLabel) limit reached"
                 : "\(agent) \(winLabel) limit at \(pctInt)%"
             let subtitle = Self.limitSubtitle(pool: c.pool, window: c.window, resetsAt: c.resetsAt, now: now)
-            newlyAdded.append(LimitAlert(
-                id: "\(cycleKey):\(threshold)",
-                source: c.agent,
-                title: title,
-                subtitle: subtitle,
-                threshold: threshold,
-                pct: pctInt,
-                isPreview: false
-            ))
+            newlyAdded.append(
+                LimitAlert(
+                    id: "\(cycleKey):\(threshold)",
+                    source: c.agent,
+                    title: title,
+                    subtitle: subtitle,
+                    threshold: threshold,
+                    pct: pctInt,
+                    isPreview: false
+                ))
         }
 
         for item in newlyAdded {
@@ -252,8 +258,10 @@ public struct AlertModel {
     /// Shows a short banner when a 5-hour or weekly usage limit resets after
     /// non-zero usage, once per reset cycle. Waits while the user is away so
     /// overnight resets appear when they wake and unlock their Mac.
-    private mutating func checkLimitResets(feed: NotchFeed?, now: Date, mode: NotchMode, isUserAway: Bool,
-                                           changes: inout Changes) {
+    private mutating func checkLimitResets(
+        feed: NotchFeed?, now: Date, mode: NotchMode, isUserAway: Bool,
+        changes: inout Changes
+    ) {
         guard !isUserAway, let list = feed?.limitResets, !list.isEmpty else { return }
         var added: [(windowKey: String, alert: LimitAlert)] = []
 
@@ -288,18 +296,19 @@ public struct AlertModel {
 
             notifiedLimitResets[windowKey] = r.resetAt
             changes.resetsChanged = true
-            added.append((
-                windowKey: windowKey,
-                alert: Self.limitResetAlert(
-                    id: "reset-\(r.id)",
-                    source: r.source,
-                    pool: r.pool,
-                    window: r.window,
-                    resetAtMs: r.resetAt,
-                    isPreview: false,
-                    now: now
-                )
-            ))
+            added.append(
+                (
+                    windowKey: windowKey,
+                    alert: Self.limitResetAlert(
+                        id: "reset-\(r.id)",
+                        source: r.source,
+                        pool: r.pool,
+                        window: r.window,
+                        resetAtMs: r.resetAt,
+                        isPreview: false,
+                        now: now
+                    )
+                ))
         }
 
         guard !added.isEmpty else { return }
@@ -320,14 +329,18 @@ public struct AlertModel {
     /// During a Focus (`quiet`) new ones are held instead, one per agent and
     /// project; they show when it ends (`hold` false: the Focus is off and the
     /// user is at their Mac), unless the user has looked by then.
-    private mutating func checkFinished(feed: NotchFeed?, now: Date, mode: NotchMode, hold: Bool, quiet: Bool,
-                                        isHostFrontmost: (NotchFeed.Finished) -> Bool, changes: inout Changes) {
+    private mutating func checkFinished(
+        feed: NotchFeed?, now: Date, mode: NotchMode, hold: Bool, quiet: Bool,
+        isHostFrontmost: (NotchFeed.Finished) -> Bool, changes: inout Changes
+    ) {
         let nowMs = Int64(now.timeIntervalSince1970 * 1000)
         var added: [LimitAlert] = []
         if !hold, !heldFinished.isEmpty {
             for f in heldFinished where mode != .expanded && !isHostFrontmost(f) {
-                added.append(Self.finishedAlert(id: "finished-\(f.id)", source: f.source, project: f.project,
-                                                turnMs: f.turnMs, isPreview: false))
+                added.append(
+                    Self.finishedAlert(
+                        id: "finished-\(f.id)", source: f.source, project: f.project,
+                        turnMs: f.turnMs, isPreview: false))
             }
             heldFinished.removeAll()
         }
@@ -342,8 +355,10 @@ public struct AlertModel {
                 if heldFinished.count > Self.maxVisibleBanners { heldFinished.removeLast() }
                 continue
             }
-            added.append(Self.finishedAlert(id: "finished-\(f.id)", source: f.source, project: f.project,
-                                            turnMs: f.turnMs, isPreview: false))
+            added.append(
+                Self.finishedAlert(
+                    id: "finished-\(f.id)", source: f.source, project: f.project,
+                    turnMs: f.turnMs, isPreview: false))
         }
         if let list = feed?.finished, seenFinished.count > Self.seenFinishedCap { seenFinished = Set(list.map(\.id)) }
         guard !added.isEmpty else { return }
@@ -373,8 +388,10 @@ public struct AlertModel {
         }
     }
 
-    public static func limitResetAlert(id: String, source: String, pool: String?, window: String, resetAtMs: Int64,
-                                       isPreview: Bool, now: Date = Date()) -> LimitAlert {
+    public static func limitResetAlert(
+        id: String, source: String, pool: String?, window: String, resetAtMs: Int64,
+        isPreview: Bool, now: Date = Date()
+    ) -> LimitAlert {
         let agent = limitAgentName(source)
         let winLabel = windowWord(window)
         let subtitle = limitResetSubtitle(source: source, pool: pool, window: window, resetAtMs: resetAtMs, now: now)
@@ -394,8 +411,10 @@ public struct AlertModel {
 
     /// "5-hour window · ready to use" for a fresh reset, "· reset 07:00"
     /// (or "Mon 07:00" on another day) once it's a couple of minutes old.
-    public static func limitResetSubtitle(source: String, pool: String?, window: String, resetAtMs: Int64,
-                                          now: Date = Date()) -> String {
+    public static func limitResetSubtitle(
+        source: String, pool: String?, window: String, resetAtMs: Int64,
+        now: Date = Date()
+    ) -> String {
         let isWeek = window == "7d" || window == "week"
         let prefix: String = {
             if source == "antigravity", let pool, !pool.isEmpty {
@@ -421,9 +440,10 @@ public struct AlertModel {
 
     public static func finishedAlert(id: String, source: String, project: String, turnMs: Int64, isPreview: Bool) -> LimitAlert {
         let subtitle = project.isEmpty ? "Ready for your next prompt" : "\(project) · ready for your next prompt"
-        return LimitAlert(id: id, source: source, title: "\(Agents.name(for: source)) finished",
-                          subtitle: subtitle, threshold: 0, pct: 0, isPreview: isPreview,
-                          kind: .finished, badge: turnLength(ms: turnMs), lifetime: 6)
+        return LimitAlert(
+            id: id, source: source, title: "\(Agents.name(for: source)) finished",
+            subtitle: subtitle, threshold: 0, pct: 0, isPreview: isPreview,
+            kind: .finished, badge: turnLength(ms: turnMs), lifetime: 6)
     }
 
     /// "45s", "2m 14s", "1h 3m"; "done" when the length is unknown.
@@ -476,12 +496,15 @@ public struct AlertModel {
             let d = Date(timeIntervalSince1970: Double(resetsAt) / 1000)
             let f = DateFormatter()
             // A weekday is ambiguous past a week out (monthly windows): use the date.
-            f.dateFormat = Calendar.current.isDateInToday(d) ? "HH:mm"
+            f.dateFormat =
+                Calendar.current.isDateInToday(d)
+                ? "HH:mm"
                 : d.timeIntervalSince(now) > 6 * 86_400 ? "MMM d" : "EEE"
             return "\(prefix) · resets \(f.string(from: d))"
         }
         let s = max(0, Int(Double(resetsAt) / 1000 - now.timeIntervalSince1970))
-        let h = s / 3600, m = (s % 3600) / 60
+        let h = s / 3600
+        let m = (s % 3600) / 60
         let rel = h > 0 ? "\(h)h \(m)m" : "\(m)m"
         return "\(prefix) · resets in \(rel)"
     }

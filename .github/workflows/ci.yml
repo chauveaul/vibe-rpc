@@ -52,3 +52,15 @@ jobs:
       - uses: cachix/install-nix-action@v31
       - run: nix build .#vibe-rpc -L
       - run: ./result/bin/vibe-rpc --version
+
+  # VibeNotch was only compiled by the release workflow: build it the same
+  # way (universal) and run its Swift tests on every PR.
+  vibenotch:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: macos/VibeNotch
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build -c release --arch arm64 --arch x86_64
+      - run: swift test

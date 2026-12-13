@@ -21,6 +21,10 @@ public struct NotchGeometry: Equatable {
     /// Width of each live-activity ear. Shrinks further to end one gap before
     /// noren's islands when noren reserves a narrower `notch-margin`.
     public var earWidth: CGFloat = NotchMode.defaultEarWidth
+    /// A status bar (noren) runs along the top of this notch-less display and
+    /// shows vibe-rpc's own module there, so the resting pill and ears step
+    /// aside: only alerts, banners and the opened panel draw.
+    public var yieldsToBar = false
 
     public var notchWidth: CGFloat { notch.width }
     public var notchHeight: CGFloat { notch.height }
@@ -90,6 +94,7 @@ public enum NotchMode: Equatable {
 
     public func size(for g: NotchGeometry) -> CGSize {
         switch self {
+        case .hidden where g.yieldsToBar, .live where g.yieldsToBar: return .zero
         case .hidden: return CGSize(width: g.notchWidth, height: g.notchHeight)
         case .live: return CGSize(width: g.notchWidth + 2 * g.earWidth, height: g.notchHeight)
         case .expanded: return Self.expandedSize(notchHeight: g.notchHeight)

@@ -123,6 +123,9 @@ enum MakiEvent: Sendable {
     case focus(UInt64?)
     case overview(Bool)
     case urgency(UInt64, Bool)
+    /// Every workspace: its id, its output's name and whether it's focused.
+    case workspaces([(id: UInt64, output: String?, focused: Bool)])
+    case workspaceActivated(UInt64, focused: Bool)
 }
 
 /// Follows makiwm's niri-ipc event stream and sends it actions.
@@ -132,6 +135,11 @@ final class MakiClient: ObservableObject {
     @Published private(set) var windows: [UInt64: MakiWindow] = [:]
     @Published private(set) var focusedId: UInt64?
     @Published private(set) var overviewOpen = false
+    /// The output (display name, as NSScreen.localizedName) holding the
+    /// focused workspace, for `notch.display` "focused".
+    @Published private(set) var focusedOutput: String?
+    /// Workspace id -> output name, to resolve WorkspaceActivated.
+    private var workspaceOutputs: [UInt64: String] = [:]
 
     nonisolated let socketPath: String
 
@@ -202,6 +210,15 @@ final class MakiClient: ObservableObject {
         if let e = obj["WindowUrgencyChanged"] as? [String: Any], let id = (e["id"] as? NSNumber)?.uint64Value {
             return .urgency(id, e["urgent"] as? Bool ?? false)
         }
+        if let e = obj["WorkspacesChanged"] as? [String: Any], let list = e["workspaces"] as? [[String: Any]] {
+            return .workspaces(list.compactMap { w in
+                guard let id = (w["id"] as? NSNumber)?.uint64Value else { return nil }
+                return (id: id, output: w["output"] as? String, focused: w["is_focused"] as? Bool ?? false)
+            })
+        }
+        if let e = obj["WorkspaceActivated"] as? [String: Any], let id = (e["id"] as? NSNumber)?.uint64Value {
+            return .workspaceActivated(id, focused: e["focused"] as? Bool ?? false)
+        }
         return nil
     }
 
@@ -209,7 +226,7 @@ final class MakiClient: ObservableObject {
         switch event {
         case .connected(let up):
             connected = up
-            if !up { windows = [:]; focusedId = nil; overviewOpen = false }
+            if !up { windows = [:]; focusedId = nil; overviewOpen = false; focusedOutput = nil; workspaceOutputs = [:] }
         case .windows(let list):
             windows = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             if let f = list.first(where: \.isFocused) { focusedId = f.id }
@@ -225,6 +242,12 @@ final class MakiClient: ObservableObject {
             overviewOpen = open
         case .urgency(let id, let urgent):
             windows[id]?.isUrgent = urgent
+        case .workspaces(let list):
+            workspaceOutputs = Dictionary(list.compactMap { w in w.output.map { (w.id, $0) } },
+                                          uniquingKeysWith: { a, _ in a })
+            if let f = list.first(where: \.focused), let out = f.output, out != focusedOutput { focusedOutput = out }
+        case .workspaceActivated(let id, let focused):
+            if focused, let out = workspaceOutputs[id], out != focusedOutput { focusedOutput = out }
         }
     }
 
@@ -270,6 +293,12 @@ final class NorenBridge: ObservableObject {
     /// Ear width that ends one `spacing` before noren's islands, when noren
     /// runs a bar on the notched display; nil otherwise.
     @Published private(set) var earWidth: CGFloat?
+    /// noren shows a bar on VibeNotch's display.
+    @Published private(set) var barOnDisplay = false
+    /// VibeNotch's display, as NSScreen.localizedName (set by NotchController).
+    var displayName: String? {
+        didSet { if displayName != oldValue { refresh(force: false) } }
+    }
 
     /// "auto" | "mono", from the feed (vibe-rpc's `notch.theme`).
     var mode = "auto" {
@@ -295,7 +324,7 @@ final class NorenBridge: ObservableObject {
     }
 
     private func refresh(force: Bool) {
-        let notchDisplay = NotchGeometry.current().displayName
+        let notchDisplay = displayName
         let known = stamps
         let lastStyle = lastStyle
         queue.async { [weak self] in
@@ -314,6 +343,7 @@ final class NorenBridge: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.earWidth = probe.earWidth
+                if self.barOnDisplay != probe.barOnDisplay { self.barOnDisplay = probe.barOnDisplay }
                 if changed {
                     self.lastStyle = probe.stylePath
                     self.stamps = newStamps
@@ -336,6 +366,7 @@ enum NorenProbe {
     struct Result {
         var stylePath: String?
         var earWidth: CGFloat?
+        var barOnDisplay = false
     }
 
     static func socketPath() -> String {
@@ -362,7 +393,7 @@ enum NorenProbe {
             ear = NorenConfig.earWidth(margin: NorenConfig.number("notch-margin", config: config),
                                        spacing: NorenConfig.number("spacing", config: config))
         }
-        return Result(stylePath: style, earWidth: ear)
+        return Result(stylePath: style, earWidth: ear, barOnDisplay: onNotch)
     }
 
     static func mtime(_ path: String) -> Date? {

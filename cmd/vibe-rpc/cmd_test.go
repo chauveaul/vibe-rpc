@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -206,4 +207,24 @@ func TestArgumentValidation(t *testing.T) {
 			wantErr(t, execute(t, c.cmd, c.args...), c.want)
 		})
 	}
+}
+
+func TestNotchControlNotRunning(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("hotkey actions drive the macOS (and later Linux) VibeNotch")
+	}
+	isolate(t)
+	orig := notchProcessRunning
+	defer func() { notchProcessRunning = orig }()
+	notchProcessRunning = func() bool { return false }
+	for _, action := range []string{"toggle", "jump"} {
+		wantErr(t, execute(t, newNotchCmd(), action), "VibeNotch isn't running")
+	}
+	notchProcessRunning = func() bool { return true }
+	want := "too old for hotkey actions"
+	if runtime.GOOS == "linux" {
+		want = "doesn't take hotkey actions yet"
+	}
+	wantErr(t, execute(t, newNotchCmd(), "jump"), want)
+	wantErr(t, execute(t, newNotchCmd(), "jump", "now"), "unknown command")
 }

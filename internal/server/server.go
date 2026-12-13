@@ -1429,6 +1429,13 @@ func parseSettingsForm(r *http.Request, base config.Config) (config.Config, stri
 		edited.Notch.FinishAlerts = &finish
 		limitReset := r.FormValue("notchLimitResetAlerts") == "on"
 		edited.Notch.LimitResetAlerts = &limitReset
+		if runtime.GOOS != "linux" { // the Linux page has no Focus checkbox
+			quiet := r.FormValue("notchQuietFocus") == "on"
+			edited.Notch.QuietDuringFocus = &quiet
+		}
+		if d := r.FormValue("notchDisplay"); config.ValidNotchDisplay(d) && d != edited.Notch.DisplayName() {
+			edited.Notch.Display = d
+		}
 		if e := r.FormValue("notchEdge"); config.ValidNotchEdge(e) && e != edited.Notch.DockEdge() {
 			edited.Notch.Edge = e
 		}

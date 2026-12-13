@@ -40,6 +40,10 @@ type NotchFeed struct {
 	Offset float64 `json:"offset"` // 0–1 along the edge
 	// VibeNotch's palette on macOS: auto (noren's when set up) | mono.
 	Theme string `json:"theme"`
+	// The screen VibeNotch uses on macOS: builtin | main | focused.
+	Display string `json:"display"`
+	// Hold "finished" and "limit reset" banners while a macOS Focus is on.
+	QuietDuringFocus bool `json:"quietDuringFocus"`
 
 	// The live Discord card.
 	Status       string `json:"status"` // working|thinking|compacting|notification|shipped|idle|dual|stale|trigger
@@ -236,6 +240,8 @@ func BuildNotchFeed() NotchFeed {
 	f.Enabled = cfg.Notch.Enabled
 	f.Edge, f.Offset = cfg.Notch.DockEdge(), cfg.Notch.DockOffset()
 	f.Theme = cfg.Notch.ThemeName()
+	f.Display = cfg.Notch.DisplayName()
+	f.QuietDuringFocus = cfg.Notch.WantsQuietDuringFocus()
 	f.Today = notchTodayFrom(agg, cfg.Goals.DailyHours, format.BuildVars(st, cfg, agg))
 	f.Attention = listAttention(cfg, now)
 	f.Finished = []notchFinished{}

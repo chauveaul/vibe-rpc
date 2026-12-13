@@ -82,6 +82,16 @@ final class NotchController: ObservableObject {
     let feed: FeedClient
     let maki: MakiClient
     let noren: NorenBridge
+    /// Whether a macOS Focus is on; "finished" and "limit reset" banners wait it out.
+    let focusWatcher = FocusWatcher()
+    /// Serves `vibe-rpc notch toggle|jump`.
+    private var control: ControlServer?
+    /// The panel was opened with `vibe-rpc notch toggle`, not by hovering:
+    /// keep it open until the pointer has been over it and left, a click
+    /// lands elsewhere, or the action runs again.
+    private var keyOpened = false
+    /// The screen changed while the panel was open; move once it closes.
+    private var layoutPending = false
     /// makiwm window ids VibeNotch marked urgent, per attention prompt id.
     private var urgentMarks: [String: UInt64] = [:]
     private var ecosystemObservers: [AnyCancellable] = []
@@ -168,6 +178,11 @@ final class NotchController: ObservableObject {
         layoutPanel()
         panel.orderFrontRegardless()
 
+        // A click in another app closes a panel opened from the keyboard.
+        if let c = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown], handler: { [weak self] _ in
+            Task { @MainActor in self?.clickedElsewhere() }
+        }) { monitors.append(c) }
+
         let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged]
         if let g = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in
             Task { @MainActor in self?.mouseMoved() }
@@ -233,6 +248,7 @@ final class NotchController: ObservableObject {
                     return
                 }
                 self.noren.mode = f?.theme ?? "auto"
+                if self.display != self.laidOutFor { self.layoutPanel() }
                 self.refreshResting()
             }
         }
@@ -254,7 +270,26 @@ final class NotchController: ObservableObject {
             noren.$earWidth.removeDuplicates().sink { [weak self] _ in
                 Task { @MainActor in self?.layoutPanel() }
             },
+            // notch.display "focused": follow makiwm's focused output.
+            maki.$focusedOutput.removeDuplicates().sink { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.display == .focused else { return }
+                    self.layoutPanel()
+                }
+            },
+            noren.$barOnDisplay.removeDuplicates().sink { [weak self] _ in
+                Task { @MainActor in self?.layoutPanel() }
+            },
+            focusWatcher.$isActive.removeDuplicates().sink { [weak self] _ in
+                Task { @MainActor in self?.refreshResting() }
+            },
         ]
+        let control = ControlServer { [weak self] action in
+            self?.perform(action) ?? .failure("VibeNotch is shutting down")
+        }
+        control.start()
+        self.control = control
+        focusWatcher.start()
         maki.start()
         noren.start()
         feed.start()
@@ -262,6 +297,7 @@ final class NotchController: ObservableObject {
 
     /// Clears every urgency flag VibeNotch set, before quitting.
     func cleanup() {
+        control?.stop()
         let path = maki.socketPath
         for id in Set(urgentMarks.values) {
             _ = MakiClient.sendAction(path: path, name: "UnsetWindowUrgent", id: id)
@@ -269,11 +305,28 @@ final class NotchController: ObservableObject {
         urgentMarks.removeAll()
     }
 
-    /// Pins the panel to the top center of the notch's screen.
+    /// vibe-rpc's `notch.display`: which screen VibeNotch uses.
+    private var display: NotchDisplay { NotchDisplay(setting: feed.feed?.display) }
+    /// The setting the panel was last placed for.
+    private var laidOutFor: NotchDisplay = .builtin
+
+    /// Pins the panel to the top center of the chosen screen's notch (or of
+    /// its top edge, as a pill, when it has none).
     private func layoutPanel() {
-        var g = NotchGeometry.current()
+        var g = NotchGeometry.current(display: display, focusedOutput: maki.focusedOutput)
+        // Don't yank an open panel to another screen; move once it closes.
+        if mode == .expanded, g.displayName != geometry.displayName {
+            layoutPending = true
+            return
+        }
+        layoutPending = false
+        laidOutFor = display
+        noren.displayName = g.displayName
         // noren's margin only ever narrows the ears; it never widens them.
         g.earWidth = min(noren.earWidth ?? NotchMode.defaultEarWidth, NotchMode.defaultEarWidth)
+        // Without a notch, noren's bar runs across the top of the screen and
+        // carries vibe-rpc's own module, so the resting pill steps aside.
+        g.yieldsToBar = !g.hasPhysicalNotch && noren.barOnDisplay
         geometry = g
         let size = NotchMode.panelSize
         let frame = CGRect(x: geometry.notch.midX - size.width / 2,
@@ -314,6 +367,11 @@ final class NotchController: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
+    /// A Focus is on and "Quiet during Focus" is set.
+    private var isQuiet: Bool {
+        FocusStatus.isQuiet(focusActive: focusWatcher.isActive, setting: feed.feed?.quietDuringFocus)
+    }
+
     private static func isScreenCurrentlyLocked() -> Bool {
         guard let dict = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
         return (dict["CGSSessionScreenIsLocked"] as? Bool) ?? false
@@ -325,7 +383,8 @@ final class NotchController: ObservableObject {
     private func updateBanners() {
         guard pinned == nil else { return }
         let front = NSWorkspace.shared.frontmostApplication
-        let changes = alertModel.update(feed: feed.feed, now: Date(), mode: mode, isUserAway: presence.isAway) { f in
+        let changes = alertModel.update(feed: feed.feed, now: Date(), mode: mode, isUserAway: presence.isAway,
+                                        isQuiet: isQuiet) { f in
             self.isFrontApp(pid: f.hostAppPid, app: f.hostApp, front: front)
         }
         apply(changes)
@@ -372,7 +431,8 @@ final class NotchController: ObservableObject {
         }
         // A reset waiting for a free slot can take this one.
         if pinned == nil {
-            apply(alertModel.checkLimitResets(feed: feed.feed, now: Date(), mode: mode, isUserAway: presence.isAway))
+            apply(alertModel.checkLimitResets(feed: feed.feed, now: Date(), mode: mode, isUserAway: presence.isAway,
+                                              isQuiet: isQuiet))
         }
         if mode != .expanded && pinned == nil {
             setMode(restingMode)
@@ -524,8 +584,11 @@ final class NotchController: ObservableObject {
         let p = NSEvent.mouseLocation
         if mode == .expanded {
             if expandedRect().contains(p) {
+                keyOpened = false // from here on it closes like a hovered one
                 collapseWork?.cancel()
                 collapseWork = nil
+            } else if keyOpened {
+                return
             } else if collapseWork == nil {
                 let work = DispatchWorkItem { [weak self] in
                     Task { @MainActor in
@@ -546,14 +609,22 @@ final class NotchController: ObservableObject {
                 dismissAllLimitAlerts()
                 setMode(.expanded)
             }
-        } else if triggerRect().contains(p) {
+        } else if !(geometry.yieldsToBar && mode.size(for: geometry) == .zero), triggerRect().contains(p) {
+            // (Nothing to hover while the pill steps aside for noren.)
             setMode(.expanded)
         }
     }
 
+    private func clickedElsewhere() {
+        guard keyOpened, mode == .expanded, !expandedRect().contains(NSEvent.mouseLocation) else { return }
+        setMode(restingMode)
+    }
+
     func setMode(_ new: NotchMode) {
         guard new != mode else { return }
+        if new != .expanded { keyOpened = false }
         withAnimation(Motion.standard) { mode = new }
+        if layoutPending && new != .expanded { layoutPanel() }
         if case .alert = new {
             panel.ignoresMouseEvents = false
         } else {
@@ -562,6 +633,30 @@ final class NotchController: ObservableObject {
     }
 
     // MARK: Actions
+
+    /// Runs a `vibe-rpc notch toggle|jump` action.
+    func perform(_ action: NotchAction) -> NotchControlReply {
+        switch action {
+        case .toggle:
+            if mode == .expanded {
+                collapseWork?.cancel()
+                collapseWork = nil
+                setMode(restingMode)
+                return NotchControlReply(ok: true, message: "Closed the VibeNotch panel.")
+            }
+            dismissAllLimitAlerts()
+            setMode(.expanded)
+            keyOpened = !expandedRect().contains(NSEvent.mouseLocation)
+            return NotchControlReply(ok: true, message: "Opened the VibeNotch panel.")
+        case .jump:
+            guard let a = Waiting.oldest(attention: feed.feed?.attention ?? [], showing: alerts, dismissed: dismissed) else {
+                return NotchControlReply(ok: true, message: "No agent is waiting.")
+            }
+            if mode == .expanded { setMode(restingMode) }
+            focus(a)
+            return NotchControlReply(ok: true, message: "Focused \(Agents.name(for: a.source))\(a.project.isEmpty ? "" : " in \(a.project)").")
+        }
+    }
 
     func pauseToggle() {
         if feed.feed?.paused == true { feed.run(["pause", "off"]) } else { feed.run(["pause", "30m"]) }

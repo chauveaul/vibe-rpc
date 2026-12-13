@@ -13,6 +13,12 @@ public struct NotchFeed: Decodable, Equatable {
     public var pausedUntil: Int64?
     /// VibeNotch palette: "auto" (noren's when set up) | "mono". Optional for older vibe-rpc.
     public var theme: String?
+    /// The screen to use: "builtin" | "main" | "focused" (makiwm's focused
+    /// output). Optional for older vibe-rpc, which means "builtin".
+    public var display: String?
+    /// Hold "finished" and "limit reset" banners while a macOS Focus is on.
+    /// Optional for older vibe-rpc, which means on.
+    public var quietDuringFocus: Bool?
 
     public var status: String = "stale"
     public var statusLabel: String = ""

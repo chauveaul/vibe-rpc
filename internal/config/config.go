@@ -187,6 +187,14 @@ type NotchConfig struct {
 	// noren's @define-color palette when noren is set up, else "mono";
 	// "mono" always uses the built-in monochrome glass.
 	Theme string `json:"theme,omitempty"`
+	// Display is the screen VibeNotch uses on macOS: "builtin" (the default:
+	// the notched built-in display, else the main one, e.g. with the lid
+	// closed), "main" (the display with the menu bar) or "focused" (follows
+	// makiwm's focused output).
+	Display string `json:"display,omitempty"`
+	// QuietDuringFocus holds "finished" and "limit reset" banners while a
+	// macOS Focus (Do Not Disturb, Work, …) is on. Unset means on.
+	QuietDuringFocus *bool `json:"quietDuringFocus,omitempty"`
 }
 
 // DefaultMobilePort is the LAN port the daemon listens on when the Android
@@ -362,6 +370,33 @@ func (n NotchConfig) ThemeName() string {
 		return n.Theme
 	}
 	return "auto"
+}
+
+// NotchDisplays are the screens VibeNotch can pick on macOS.
+var NotchDisplays = []string{"builtin", "main", "focused"}
+
+// ValidNotchDisplay reports whether d is one of NotchDisplays.
+func ValidNotchDisplay(d string) bool {
+	for _, x := range NotchDisplays {
+		if d == x {
+			return true
+		}
+	}
+	return false
+}
+
+// DisplayName is the screen VibeNotch uses on macOS ("builtin" unless set).
+func (n NotchConfig) DisplayName() string {
+	if ValidNotchDisplay(n.Display) {
+		return n.Display
+	}
+	return "builtin"
+}
+
+// WantsQuietDuringFocus reports whether banners wait out a macOS Focus
+// (default on).
+func (n NotchConfig) WantsQuietDuringFocus() bool {
+	return n.QuietDuringFocus == nil || *n.QuietDuringFocus
 }
 
 // DockEdge is the edge VibeNotch docks to on Linux ("top" unless set).
@@ -888,6 +923,9 @@ func Validate(cfg Config) error {
 	}
 	if cfg.Notch.Theme != "" && !ValidNotchTheme(cfg.Notch.Theme) {
 		return errors.New("VibeNotch theme must be auto or mono")
+	}
+	if cfg.Notch.Display != "" && !ValidNotchDisplay(cfg.Notch.Display) {
+		return errors.New("VibeNotch display must be builtin, main or focused")
 	}
 	if o := cfg.Notch.Offset; o != nil && (math.IsNaN(*o) || *o < 0 || *o > 1) {
 		return errors.New("VibeNotch position must be between 0 and 1")

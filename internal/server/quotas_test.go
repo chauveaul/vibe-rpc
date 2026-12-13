@@ -43,7 +43,35 @@ func TestBuildDashboardQuotasAndGoals(t *testing.T) {
 		PlanTier:           "Google AI Pro",
 	}
 
+	if q := buildDashboardQuotas(cfg, nil, nil, "none", nil, "none", now); q.OtherGroups == nil {
+		t.Fatal("otherGroups must encode as [] not null")
+	}
+	codex := &limits.Codex{
+		Primary:   &limits.CodexWindow{Window: limits.Window{UsedPct: 96, ResetsAt: now.Unix() + 1800}, Minutes: 300},
+		Secondary: &limits.CodexWindow{Window: limits.Window{UsedPct: 20, ResetsAt: now.Unix() + 3*86400}, Minutes: 10080},
+	}
+	copilot := &limits.Copilot{Used: 37, ResetsAt: now.Unix() + 10*86400}
+	defer func(c, p any) {
+		loadCodexLimits = c.(func(config.Config) *limits.Codex)
+		loadCopilotLimits = p.(func(config.Config) *limits.Copilot)
+	}(loadCodexLimits, loadCopilotLimits)
+	loadCodexLimits = func(config.Config) *limits.Codex { return codex }
+	loadCopilotLimits = func(config.Config) *limits.Copilot { return copilot }
+
 	q := buildDashboardQuotas(cfg, agg, ccLim, "vibe-rpc", agyLim, "vibe-rpc", now)
+	if len(q.OtherGroups) != 2 {
+		t.Fatalf("other groups = %+v", q.OtherGroups)
+	}
+	cx, cp := q.OtherGroups[0], q.OtherGroups[1]
+	if cx.Title != "Codex" || len(cx.Bars) != 2 || cx.Bars[0].Label != "Codex 5h" || cx.Bars[0].Pct != 96 ||
+		cx.Bars[0].Level != "crit" || !strings.HasPrefix(cx.Bars[0].Reset, "resets in") ||
+		cx.Bars[1].Label != "Codex 7d" || strings.HasPrefix(cx.Bars[1].Reset, "resets in") {
+		t.Fatalf("codex group = %+v", cx)
+	}
+	if cp.Title != "Copilot" || len(cp.Bars) != 1 || cp.Bars[0].Value != "37 req" || cp.Bars[0].Pct != 0 ||
+		!strings.Contains(cp.Hint, "Settings") {
+		t.Fatalf("copilot group = %+v", cp)
+	}
 	if len(q.ClaudeBars) != 2 || q.ClaudeBars[0].Pct != 92 || q.ClaudeBars[0].Level != "warn" {
 		t.Fatalf("claude bars = %+v", q.ClaudeBars)
 	}

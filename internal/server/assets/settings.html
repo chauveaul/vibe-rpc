@@ -500,6 +500,13 @@
             <span class="unit"><input type="number" min="1" max="100" step="1" name="budgetWarnPct" value="{{.BudgetWarnPct}}"> %</span>
           </label>
         </div>
+        <div class="grid3">
+          <label class="field">
+            Copilot premium requests
+            <span class="unit"><input type="number" min="0" step="1" name="copilotPremiumRequests" value="{{if .CopilotPremium}}{{.CopilotPremium}}{{end}}" placeholder="Off"> / month</span>
+          </label>
+        </div>
+        <p class="set-note">Your Copilot plan's monthly allowance (e.g. 300 on Pro). Copilot CLI doesn't store it, so it's needed for the Copilot limit bar to show a percentage.</p>
         {{if .BudgetMonthly}}
         <div class="meter {{.BudgetLevel}}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{.BudgetBar}}" aria-label="Monthly budget used">
           <div class="meter-fill" style="width: {{.BudgetBar}}%"></div>

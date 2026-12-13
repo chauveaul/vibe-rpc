@@ -1277,6 +1277,7 @@ func handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 		"GoalLabel":           fmt.Sprint(vars["goalLabel"]),
 		"BudgetMonthly":       fmtNum(cfg.Budget.Monthly),
 		"BudgetWarnPct":       warnPct,
+		"CopilotPremium":      cfg.Budget.CopilotPremiumRequests,
 		"BudgetMTD":           pricing.FmtCost(mtd),
 		"BudgetPct":           budgetPct,
 		"BudgetBar":           budgetBar,
@@ -1457,6 +1458,7 @@ func parseAutomation(r *http.Request, edited *config.Config) {
 	edited.Goals.WeeklyHours = formFloat(r, "goalWeeklyHours", edited.Goals.WeeklyHours)
 	edited.Budget.Monthly = formFloat(r, "budgetMonthly", edited.Budget.Monthly)
 	edited.Budget.WarnAtPct = int(math.Round(formFloat(r, "budgetWarnPct", float64(edited.Budget.WarnAtPct))))
+	edited.Budget.CopilotPremiumRequests = int(math.Round(formFloat(r, "copilotPremiumRequests", float64(edited.Budget.CopilotPremiumRequests))))
 
 	edited.Webhook.URL = strings.TrimSpace(r.FormValue("webhookUrl"))
 	known := map[string]bool{}

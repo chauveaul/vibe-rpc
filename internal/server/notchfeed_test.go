@@ -42,7 +42,7 @@ func TestBuildNotchFeedShape(t *testing.T) {
 		}
 	}
 	b, _ := json.Marshal(f)
-	for _, key := range []string{`"status"`, `"active"`, `"today"`, `"running":[]`, `"limitResets":[]`, `"paused"`} {
+	for _, key := range []string{`"status"`, `"active"`, `"today"`, `"running":[]`, `"limits":[]`, `"limitResets":[]`, `"paused"`} {
 		if !strings.Contains(string(b), key) {
 			t.Fatalf("feed JSON missing %s: %s", key, b)
 		}
@@ -124,6 +124,65 @@ func TestBuildUsage(t *testing.T) {
 	u3p := buildUsage(agg, lim, "vibe-rpc", agyLim, "vibe-rpc", "claude-opus-4-6", now)
 	if u3p.Antigravity.Pool != "3p" || u3p.Antigravity.Session.Pct != 1 || u3p.Antigravity.Week.Pct != 0 {
 		t.Fatalf("agy 3p = %+v", u3p.Antigravity)
+	}
+}
+
+func TestBuildLimits(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	lim := &limits.Claude{
+		FiveHour: &limits.Window{UsedPct: 62, ResetsAt: now.Unix() + 3600},
+		SevenDay: &limits.Window{UsedPct: 31, ResetsAt: now.Unix() + 86400},
+	}
+	agyLim := &limits.Antigravity{
+		ThirdPartyFiveHour: &limits.Window{UsedPct: 91, ResetsAt: now.Unix() + 1800},
+		ActivePool:         "3p",
+	}
+	u := buildUsage(nil, lim, "vibe-rpc", agyLim, "vibe-rpc", "", now)
+	codex := &limits.Codex{
+		Primary:   &limits.CodexWindow{Window: limits.Window{UsedPct: 40, ResetsAt: now.Unix() + 600}, Minutes: 300},
+		Secondary: &limits.CodexWindow{Window: limits.Window{UsedPct: 70, ResetsAt: now.Unix() - 1}, Minutes: 10080}, // already reset
+	}
+	copilot := &limits.Copilot{Used: 45, Allowance: 300, ResetsAt: now.Unix() + 86400}
+
+	got := buildLimits(u, codex, copilot, now)
+	want := []notchLimit{
+		{ID: "claude-5h", Agent: "claude", Window: "5h", Label: "Claude 5h", Pct: 0.62, ResetsAt: (now.Unix() + 3600) * 1000},
+		{ID: "claude-7d", Agent: "claude", Window: "week", Label: "Claude 7d", Pct: 0.31, ResetsAt: (now.Unix() + 86400) * 1000},
+		{ID: "agy-3p-5h", Agent: "antigravity", Window: "5h", Label: "Agy 5h", Pool: "3p", Pct: 0.91, ResetsAt: (now.Unix() + 1800) * 1000},
+		{ID: "codex-5h", Agent: "codex", Window: "5h", Label: "Codex 5h", Pct: 0.4, ResetsAt: (now.Unix() + 600) * 1000},
+		{ID: "codex-week", Agent: "codex", Window: "week", Label: "Codex 7d", Pct: 0},
+		{ID: "copilot-month", Agent: "copilot", Window: "month", Label: "Copilot mo", Pct: 0.15, ResetsAt: (now.Unix() + 86400) * 1000, Value: "45/300"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("limits = %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("limit %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+
+	// Not set up: only what's recorded shows, and a Copilot count without an
+	// allowance carries no percentage.
+	got = buildLimits(buildUsage(nil, nil, "none", nil, "none", "", now), nil, &limits.Copilot{Used: 2.5}, now)
+	if len(got) != 1 || !got[0].NoPct || got[0].Value != "2.5 req" || got[0].Pct != 0 {
+		t.Fatalf("limits = %+v", got)
+	}
+	if got := buildLimits(notchUsage{}, nil, nil, now); got == nil || len(got) != 0 {
+		t.Fatalf("empty list must encode as [], got %#v", got)
+	}
+}
+
+func TestWindowNames(t *testing.T) {
+	for min, want := range map[int]string{0: "window", 300: "5h", 120: "2h", 10080: "week", 43200: "month", 44640: "month", 4320: "3d", 90: "90m"} {
+		if got := windowName(min); got != want {
+			t.Errorf("windowName(%d) = %q, want %q", min, got, want)
+		}
+	}
+	for n, want := range map[float64]string{0: "0", 3: "3", 2.33: "2.3", 12.6: "13", 300: "300"} {
+		if got := fmtRequests(n); got != want {
+			t.Errorf("fmtRequests(%v) = %q, want %q", n, got, want)
+		}
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/chauveaul/vibe-rpc/internal/config"
@@ -23,6 +24,61 @@ type quotaBarView struct {
 	Level string `json:"level"` // "" | "warn" | "crit"
 }
 
+type quotaGroupView struct {
+	Agent string         `json:"agent"`
+	Title string         `json:"title"`
+	Bars  []quotaBarView `json:"bars"`
+	Hint  string         `json:"hint,omitempty"`
+}
+
+// Codex's and Copilot's limits, swappable in tests.
+var (
+	loadCodexLimits   = limits.LoadCodexFor
+	loadCopilotLimits = limits.LoadCopilotFor
+)
+
+// isLongWindow reports whether a window spans days ("week", "month",
+// "30d"), so its reset reads as a date rather than a countdown.
+func isLongWindow(window string) bool {
+	return window == "week" || window == "month" || strings.HasSuffix(window, "d")
+}
+
+// otherQuotaGroups turns the limits list's agents other than Claude Code
+// and Antigravity (which have their own groups) into dashboard groups.
+func otherQuotaGroups(list []notchLimit, now time.Time) []quotaGroupView {
+	out := []quotaGroupView{}
+	idx := map[string]int{}
+	for _, l := range list {
+		if l.Agent == "claude" || l.Agent == "antigravity" {
+			continue
+		}
+		i, ok := idx[l.Agent]
+		if !ok {
+			i = len(out)
+			idx[l.Agent] = i
+			out = append(out, quotaGroupView{Agent: l.Agent, Title: agentLabel(l.Agent)})
+		}
+		bar := quotaBarView{Label: l.Label}
+		if !l.NoPct {
+			bar.Pct = int(math.Round(math.Max(0, math.Min(1, l.Pct)) * 100))
+			bar.Level = quotaLevel(bar.Pct)
+			bar.Value = fmt.Sprintf("%d%%", bar.Pct)
+		}
+		if l.Value != "" {
+			bar.Value = l.Value
+		}
+		bar.Reset = formatResetText(l.ResetsAt/1000, isLongWindow(l.Window), now)
+		out[i].Bars = append(out[i].Bars, bar)
+		if l.Agent == "copilot" {
+			out[i].Hint = "Premium requests from Copilot CLI on this computer; editors and other machines aren't counted."
+			if l.NoPct {
+				out[i].Hint = "Set your plan's monthly premium requests in Settings to see a percentage. " + out[i].Hint
+			}
+		}
+	}
+	return out
+}
+
 type goalBarView struct {
 	Label  string `json:"label"`
 	Detail string `json:"detail"`
@@ -32,18 +88,21 @@ type goalBarView struct {
 }
 
 type dashboardQuotasView struct {
-	ClaudeBars  []quotaBarView `json:"claudeBars"`
-	ClaudeHint  string         `json:"claudeHint,omitempty"`
-	AgyBars     []quotaBarView `json:"agyBars"`
-	AgyHint     string         `json:"agyHint,omitempty"`
-	AgyPlan     string         `json:"agyPlan,omitempty"`
-	Goals       []goalBarView  `json:"goals"`
-	HasBudget   bool           `json:"hasBudget"`
-	BudgetMTD   string         `json:"budgetMtd"`
-	BudgetCap   string         `json:"budgetCap,omitempty"`
-	BudgetPct   int            `json:"budgetPct"`
-	BudgetBar   int            `json:"budgetBar"`
-	BudgetLevel string         `json:"budgetLevel"` // "ok" | "warn" | "over"
+	ClaudeBars []quotaBarView `json:"claudeBars"`
+	ClaudeHint string         `json:"claudeHint,omitempty"`
+	AgyBars    []quotaBarView `json:"agyBars"`
+	AgyHint    string         `json:"agyHint,omitempty"`
+	AgyPlan    string         `json:"agyPlan,omitempty"`
+	// OtherGroups holds every other agent's limits (Codex, Copilot, …),
+	// one group per agent, built from the notch feed's limits list.
+	OtherGroups []quotaGroupView `json:"otherGroups"`
+	Goals       []goalBarView    `json:"goals"`
+	HasBudget   bool             `json:"hasBudget"`
+	BudgetMTD   string           `json:"budgetMtd"`
+	BudgetCap   string           `json:"budgetCap,omitempty"`
+	BudgetPct   int              `json:"budgetPct"`
+	BudgetBar   int              `json:"budgetBar"`
+	BudgetLevel string           `json:"budgetLevel"` // "ok" | "warn" | "over"
 }
 
 func quotaLevel(pct int) string {
@@ -158,6 +217,8 @@ func buildDashboardQuotas(
 			v.AgyHint = "Enable Antigravity CLI usage limits in Settings for real 5h & 7d quotas."
 		}
 	}
+
+	v.OtherGroups = otherQuotaGroups(buildLimits(notchUsage{}, loadCodexLimits(cfg), loadCopilotLimits(cfg), now), now)
 
 	// Goals (daily hours, daily prompts, weekly hours)
 	var todayMs int64

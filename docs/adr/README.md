@@ -11,5 +11,5 @@ decision means a new ADR that marks the old one **Superseded by ADR NNNN**; don'
 | [0004](0004-mobile-direct-lan.md) | The Android app talks to the computer directly, with a bearer token; no cloud relay | Accepted |
 | [0005](0005-gifs-from-jsdelivr.md) | Status GIFs are served to Discord from jsDelivr by default | Accepted |
 | [0006](0006-vibenotch-theming.md) | VibeNotch takes its palette from noren's style sheet | Accepted |
+| [0007](0007-vibenotch-signing.md) | Sign VibeNotch with a local certificate; Developer ID and notarization optional in releases | Accepted |
 
-0007 is reserved for VibeNotch code signing.

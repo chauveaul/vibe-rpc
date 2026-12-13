@@ -25,8 +25,8 @@ current tool call. vibe-rpc parses it into a fixed struct, keeps what it needs (
 working directory, model, tool name, the file the tool touches) and drops the rest. The prompt
 text, when an agent sends it, is only hashed to tell a new prompt from a repeated one. The hook
 always prints the acknowledgement its agent expects: `{"continue":true}` for Claude Code (`{}`
-for its `PermissionRequest`, so Claude Code still asks you), `{}` for Codex, OpenCode, Copilot
-CLI and jcode, and `{"decision":"allow"}` for Antigravity's `PreToolUse`, which is fail-closed
+for its `PermissionRequest`, so Claude Code still asks you, unless you answer from VibeNotch;
+see below), `{}` for Codex, OpenCode, Copilot CLI and jcode, and `{"decision":"allow"}` for Antigravity's `PreToolUse`, which is fail-closed
 and would refuse every tool call without it. The Copilot CLI hook command ignores vibe-rpc's
 exit status, so a missing or broken binary can't block a tool call.
 
@@ -37,6 +37,17 @@ source code or shell commands. File paths in stats become one-way hashes (for un
 counts) or basenames (for languages and "most edited" lists). Live session state keeps the
 session's working directory, the current file's basename and, while an agent waits on you, the
 text of its permission or question prompt, so VibeNotch can show it.
+
+**Answering prompts from VibeNotch.** Off by default (`decisions.enabled`, macOS and Claude Code
+only). When on, Claude Code's `PermissionRequest` hook waits up to `decisions.timeoutSec` (default
+30, 5–120) for an Allow once or Deny clicked in VibeNotch, which sends it with `vibe-rpc decide`.
+The channel is a per-request Unix socket in a `0700` directory under the state dir that must be a
+real directory owned by you; the socket is `0600`; both ends check the peer's user id; each
+128-bit request id works once. A timeout or any error means "no decision", so Claude Code asks
+you itself: nothing is ever allowed by default. While a prompt waits, live state holds the exact
+command, file or URL (up to 300 characters) so the notch can show it in full. The decision log,
+`decisions.jsonl`, records the tool name and outcome but never the command text. Details:
+[docs/privacy.md](docs/privacy.md#answering-prompts-from-the-notch).
 
 **Network.** vibe-rpc runs no server of its own on the internet and sends no telemetry.
 
@@ -49,6 +60,8 @@ text of its permission or question prompt, so VibeNotch can show it.
   HTTP: anyone who can see your network traffic can read the token and the feed. Use it on a
   network you trust, over Tailscale/WireGuard, or over USB with `adb reverse`. `vibe-rpc mobile
   rotate-token` invalidates paired devices; `vibe-rpc mobile off` closes the port.
+- VibeNotch's hotkey socket (`notch.sock` in the state dir) is `0600`, and VibeNotch checks the
+  caller's user id.
 - `vibe-rpc upgrade` and `vibe-rpc notch install` download from GitHub Releases and verify the
   SHA-256 checksum before installing.
 
@@ -57,7 +70,8 @@ text of its permission or question prompt, so VibeNotch can show it.
 In scope: anything that leaks prompts, code, commands or private repository names off the
 machine against your settings; the mobile listener answering without a valid token or changing
 anything; hooks that block or alter an agent's tool calls; files written readable by other
-users; an upgrade that installs an unverified binary.
+users; an upgrade that installs an unverified binary; a permission prompt answered from VibeNotch
+without your click, or by another user.
 
 Out of scope: what your own templates, webhook URL or command triggers send where you pointed
 them; data your agents themselves send to their providers; someone with access to your user

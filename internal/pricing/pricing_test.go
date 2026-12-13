@@ -41,6 +41,12 @@ func TestPricingKeyFor(t *testing.T) {
 		{"gemini-2.5-pro", "gemini-2-5-pro"},
 		{"gemini-2.5-flash", "gemini-2-5-flash"},
 		{"gemini-2.5-flash-lite", "gemini-2-5-flash-lite"},
+		// x.0 models keep their explicit minor version in the table.
+		{"gemini-2.0-flash", "gemini-2-0-flash"},
+		{"gemini-2.0-flash-001", "gemini-2-0-flash"},
+		{"gemini-2.0-pro-exp", "gemini-2-0-pro"},
+		// ...but an x.0 model without its own entry still finds the x entry.
+		{"gemini-3.0-pro", "gemini-3-pro"},
 		{"gemini-3-pro-preview", "gemini-3-pro"},
 		{"gemini-3-flash-high", "gemini-3-flash"},
 		{"gemini-4-neon", "gemini-4-neon"},
@@ -94,6 +100,24 @@ func TestRatesForUnknownIsGeminiPro(t *testing.T) {
 	}
 }
 
+func TestTableKeysResolveToThemselves(t *testing.T) {
+	// Every table key must be reachable from its own id, otherwise the rate
+	// can never be used.
+	for key := range Table {
+		if got := PricingKeyFor(key); got != key {
+			t.Errorf("PricingKeyFor(%q) = %q, table entry unreachable", key, got)
+		}
+	}
+}
+
+func TestModelKeyForDropsZeroMinor(t *testing.T) {
+	// Aggregates are keyed by ModelKeyFor: keep the historical key so old
+	// scan caches still line up.
+	if got := ModelKeyFor("gemini-2.0-flash"); got != "gemini-2-flash" {
+		t.Fatalf("ModelKeyFor(gemini-2.0-flash) = %q, want gemini-2-flash", got)
+	}
+}
+
 func TestCostFor(t *testing.T) {
 	const eps = 1e-9
 	tests := []struct {
@@ -127,6 +151,7 @@ func TestCostFor(t *testing.T) {
 			Usage{InputTokens: 1_000_000, OutputTokens: 1_000_000, CacheReadTokens: 1_000_000},
 			0.30 + 2.50 + 0.075,
 		},
+		{"gemini 2.0 flash", "gemini-2.0-flash", Usage{InputTokens: 1_000_000, OutputTokens: 1_000_000}, 0.10 + 0.40},
 		{"unknown model uses gemini-pro", "mystery", Usage{InputTokens: 1_000_000, OutputTokens: 1_000_000}, 2.00 + 12.00},
 	}
 	for _, tc := range tests {

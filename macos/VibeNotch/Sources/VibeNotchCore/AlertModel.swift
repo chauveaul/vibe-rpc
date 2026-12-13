@@ -89,6 +89,9 @@ public struct AlertModel {
     public private(set) var notifiedLimitResets: [String: Int64]
     /// Finished-turn ids already shown (or skipped), so each shows once.
     public private(set) var seenFinished: Set<String> = []
+    /// Finished turns held back during a Focus, newest first, at most one
+    /// per agent and project; they show once the Focus ends.
+    public private(set) var heldFinished: [NotchFeed.Finished] = []
 
     /// What one call changed, for the caller to act on.
     public struct Changes: Equatable {
@@ -117,24 +120,29 @@ public struct AlertModel {
     /// Runs every rule against a new feed, in the order the notch has always
     /// used: limit warnings, then limit resets, then finished turns.
     /// `isHostFrontmost` says whether a finished turn's terminal/editor is
-    /// the frontmost app (then the user already sees it).
+    /// the frontmost app (then the user already sees it). `isQuiet` (a macOS
+    /// Focus is on) holds "finished" and "limit reset" banners until it ends;
+    /// limit warnings still show.
     public mutating func update(feed: NotchFeed?, now: Date, mode: NotchMode, isUserAway: Bool,
+                                isQuiet: Bool = false,
                                 isHostFrontmost: (NotchFeed.Finished) -> Bool) -> Changes {
         let before = banners
         var changes = Changes()
         checkUsageLimits(feed: feed, now: now, mode: mode, changes: &changes)
-        checkLimitResets(feed: feed, now: now, mode: mode, isUserAway: isUserAway, changes: &changes)
-        checkFinished(feed: feed, now: now, mode: mode, isHostFrontmost: isHostFrontmost, changes: &changes)
+        checkLimitResets(feed: feed, now: now, mode: mode, isUserAway: isUserAway || isQuiet, changes: &changes)
+        checkFinished(feed: feed, now: now, mode: mode, hold: isUserAway || isQuiet, quiet: isQuiet,
+                      isHostFrontmost: isHostFrontmost, changes: &changes)
         diffBanners(from: before, into: &changes)
         return changes
     }
 
     /// Only the limit-reset rule: after a banner goes away, a reset that was
     /// waiting for a free slot can take it.
-    public mutating func checkLimitResets(feed: NotchFeed?, now: Date, mode: NotchMode, isUserAway: Bool) -> Changes {
+    public mutating func checkLimitResets(feed: NotchFeed?, now: Date, mode: NotchMode, isUserAway: Bool,
+                                          isQuiet: Bool = false) -> Changes {
         let before = banners
         var changes = Changes()
-        checkLimitResets(feed: feed, now: now, mode: mode, isUserAway: isUserAway, changes: &changes)
+        checkLimitResets(feed: feed, now: now, mode: mode, isUserAway: isUserAway || isQuiet, changes: &changes)
         diffBanners(from: before, into: &changes)
         return changes
     }
@@ -326,18 +334,36 @@ public struct AlertModel {
     /// Shows a short banner for each turn an agent just finished, once. Skips
     /// stale ones (e.g. from before launch), and ones the user is already
     /// looking at: the panel is open, or the agent's terminal/editor is frontmost.
-    private mutating func checkFinished(feed: NotchFeed?, now: Date, mode: NotchMode,
+    ///
+    /// During a Focus (`quiet`) new ones are held instead, one per agent and
+    /// project; they show when it ends (`hold` false: the Focus is off and the
+    /// user is at their Mac), unless the user has looked by then.
+    private mutating func checkFinished(feed: NotchFeed?, now: Date, mode: NotchMode, hold: Bool, quiet: Bool,
                                         isHostFrontmost: (NotchFeed.Finished) -> Bool, changes: inout Changes) {
-        guard let list = feed?.finished, !list.isEmpty else { return }
         let nowMs = Int64(now.timeIntervalSince1970 * 1000)
         var added: [LimitAlert] = []
-        for f in list where !seenFinished.contains(f.id) {
+        if !hold, !heldFinished.isEmpty {
+            for f in heldFinished where mode != .expanded && !isHostFrontmost(f) {
+                added.append(Self.finishedAlert(id: "finished-\(f.id)", source: f.source, project: f.project,
+                                                turnMs: f.turnMs, isPreview: false))
+            }
+            heldFinished.removeAll()
+        }
+        for f in feed?.finished ?? [] where !seenFinished.contains(f.id) {
             seenFinished.insert(f.id)
             guard nowMs - f.at < Self.finishedMaxAgeMs, mode != .expanded, !isHostFrontmost(f) else { continue }
+            if quiet {
+                // Keep only the newest turn per agent and project: after a
+                // long Focus one "finished" each is enough.
+                heldFinished.removeAll { $0.source == f.source && $0.project == f.project }
+                heldFinished.insert(f, at: 0)
+                if heldFinished.count > Self.maxVisibleBanners { heldFinished.removeLast() }
+                continue
+            }
             added.append(Self.finishedAlert(id: "finished-\(f.id)", source: f.source, project: f.project,
                                             turnMs: f.turnMs, isPreview: false))
         }
-        if seenFinished.count > Self.seenFinishedCap { seenFinished = Set(list.map(\.id)) }
+        if let list = feed?.finished, seenFinished.count > Self.seenFinishedCap { seenFinished = Set(list.map(\.id)) }
         guard !added.isEmpty else { return }
         banners.insert(contentsOf: added, at: 0)
         changes.added += added

@@ -601,6 +601,7 @@
         <div class="checks row">
           <label class="check"><input type="checkbox" name="notchFinishAlerts" {{if .Cfg.Notch.WantsFinishAlerts}}checked{{end}}> Show a short banner when an agent finishes a turn</label>
           <label class="check"><input type="checkbox" name="notchLimitResetAlerts" {{if .Cfg.Notch.WantsLimitResetAlerts}}checked{{end}}> Show a banner when a usage limit resets</label>
+          {{if not .NotchLinux}}<label class="check"><input type="checkbox" name="notchQuietFocus" {{if .Cfg.Notch.WantsQuietDuringFocus}}checked{{end}}> Quiet during Focus: hold these banners while a macOS Focus is on</label>{{end}}
         </div>
         {{if .NotchLinux}}
         <label class="field">
@@ -622,6 +623,14 @@
           <select name="notchTheme">
             <option value="auto" {{if eq .Cfg.Notch.ThemeName "auto"}}selected{{end}}>Match noren (its palette and font when set up)</option>
             <option value="mono" {{if eq .Cfg.Notch.ThemeName "mono"}}selected{{end}}>Monochrome</option>
+          </select>
+        </label>
+        <label class="field">
+          Display
+          <select name="notchDisplay">
+            <option value="builtin" {{if eq .Cfg.Notch.DisplayName "builtin"}}selected{{end}}>Built-in (the notch; the main display with the lid closed)</option>
+            <option value="main" {{if eq .Cfg.Notch.DisplayName "main"}}selected{{end}}>Main (the display with the menu bar)</option>
+            <option value="focused" {{if eq .Cfg.Notch.DisplayName "focused"}}selected{{end}}>Focused (follows makiwm's focused display)</option>
           </select>
         </label>
         <p class="set-note">While an agent works, a timer and status GIF appear beside the notch. Hover under the notch for your Discord card, today's stats, usage bars and quick actions. The daemon keeps it running, so it comes back at login.</p>

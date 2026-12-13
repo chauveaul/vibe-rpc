@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -42,7 +43,7 @@ func TestBuildNotchFeedShape(t *testing.T) {
 		}
 	}
 	b, _ := json.Marshal(f)
-	for _, key := range []string{`"status"`, `"active"`, `"today"`, `"running":[]`, `"limitResets":[]`, `"paused"`} {
+	for _, key := range []string{`"status"`, `"active"`, `"today"`, `"running":[]`, `"limitResets":[]`, `"paused"`, `"display":"builtin"`, `"quietDuringFocus":true`} {
 		if !strings.Contains(string(b), key) {
 			t.Fatalf("feed JSON missing %s: %s", key, b)
 		}
@@ -182,6 +183,36 @@ func TestSettingsNotchToggle(t *testing.T) {
 	postSettings(t, h, "/settings/save", form)
 	if config.Load().Notch.WantsLimitResetAlerts() {
 		t.Fatal("limit reset banner should be off after saving it unchecked")
+	}
+
+	// macOS only: "Quiet during Focus" saves both ways, and the display
+	// select keeps the default out of the config.
+	if runtime.GOOS != "linux" {
+		form.Set("notchQuietFocus", "on")
+		postSettings(t, h, "/settings/save", form)
+		if !config.Load().Notch.WantsQuietDuringFocus() {
+			t.Fatal("quiet during Focus should be on after saving it checked")
+		}
+		form.Del("notchQuietFocus")
+		postSettings(t, h, "/settings/save", form)
+		if config.Load().Notch.WantsQuietDuringFocus() {
+			t.Fatal("quiet during Focus should be off after saving it unchecked")
+		}
+	}
+	form.Set("notchDisplay", "builtin")
+	postSettings(t, h, "/settings/save", form)
+	if config.Load().Notch.Display != "" {
+		t.Fatalf("saving the default display wrote %q", config.Load().Notch.Display)
+	}
+	form.Set("notchDisplay", "focused")
+	postSettings(t, h, "/settings/save", form)
+	if got := config.Load().Notch.DisplayName(); got != "focused" {
+		t.Fatalf("display = %q, want focused", got)
+	}
+	form.Set("notchDisplay", "sideways")
+	postSettings(t, h, "/settings/save", form)
+	if got := config.Load().Notch.DisplayName(); got != "focused" {
+		t.Fatalf("an unknown display changed the setting to %q", got)
 	}
 }
 

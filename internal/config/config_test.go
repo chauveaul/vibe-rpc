@@ -84,3 +84,30 @@ func TestJoinAgentNames(t *testing.T) {
 		}
 	}
 }
+
+func TestNotchDisplayAndFocus(t *testing.T) {
+	var n NotchConfig
+	if n.DisplayName() != "builtin" || !n.WantsQuietDuringFocus() {
+		t.Fatalf("defaults: display %q, quiet %v", n.DisplayName(), n.WantsQuietDuringFocus())
+	}
+	n.Display = "focused"
+	n.QuietDuringFocus = BoolPtr(false)
+	if n.DisplayName() != "focused" || n.WantsQuietDuringFocus() {
+		t.Fatal("set values not honoured")
+	}
+	n.Display = "left-ish"
+	if n.DisplayName() != "builtin" {
+		t.Fatal("an unknown display falls back to builtin")
+	}
+	c := Default()
+	for _, d := range []string{"", "builtin", "main", "focused"} {
+		c.Notch.Display = d
+		if err := Validate(c); err != nil {
+			t.Errorf("Validate(display %q) = %v", d, err)
+		}
+	}
+	c.Notch.Display = "left-ish"
+	if err := Validate(c); err == nil {
+		t.Error("Validate accepted an unknown display")
+	}
+}

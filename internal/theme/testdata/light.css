@@ -1,0 +1,6 @@
+/* A light theme whose bar is dark: the page must not end up dark on dark. */
+@define-color fg #2e3440;
+@define-color warning #d08770;
+@define-color critical #bf616a;
+
+window#waybar { background-color: #3b4252; }

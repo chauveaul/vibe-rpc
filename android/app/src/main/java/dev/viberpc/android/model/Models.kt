@@ -1,6 +1,17 @@
 package dev.viberpc.android.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/**
+ * Decoder for the daemon's JSON. Lenient on purpose: newer daemons add
+ * fields, and Go encodes empty slices as `null`, which falls back to the
+ * Kotlin default instead of failing the whole feed.
+ */
+val VibeJson = Json {
+    ignoreUnknownKeys = true
+    coerceInputValues = true
+}
 
 @Serializable
 data class ConnectionConfig(

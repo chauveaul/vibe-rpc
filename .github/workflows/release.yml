@@ -86,10 +86,65 @@ jobs:
       - name: Build VibeNotch.app
         env:
           VIBE_NOTCH_VERSION: ${{ github.ref_name }}
+        run: VIBE_NOTCH_VERSION="${VIBE_NOTCH_VERSION#v}" sh macos/VibeNotch/build-app.sh
+
+      # Optional: swap the ad-hoc signature for a Developer ID and notarize, so
+      # Gatekeeper opens a browser-downloaded VibeNotch without warnings and
+      # its identity stays stable for everyone (docs/adr/0007). Needs a paid
+      # Apple Developer account. Skipped with a warning unless every secret is
+      # set; the zip then ships ad-hoc signed and users can run
+      # `vibe-rpc notch sign`. APPLE_DEVELOPER_ID_P12 is the base64 of the
+      # exported "Developer ID Application" certificate and key.
+      - name: Sign with Developer ID and notarize (optional)
+        env:
+          P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          VER="${VIBE_NOTCH_VERSION#v}"
-          ZIP="VibeNotch_${VER}_darwin_all.zip"
-          VIBE_NOTCH_VERSION="$VER" sh macos/VibeNotch/build-app.sh
+          if [ -z "$P12" ] || [ -z "$P12_PASSWORD" ] || [ -z "$APPLE_ID" ] || [ -z "$APPLE_TEAM_ID" ] || [ -z "$APPLE_APP_PASSWORD" ]; then
+            echo "::warning::Developer ID secrets (APPLE_DEVELOPER_ID_P12, APPLE_DEVELOPER_ID_P12_PASSWORD, APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD) are not all set; VibeNotch.app ships ad-hoc signed."
+            exit 0
+          fi
+          APP=macos/VibeNotch/build/VibeNotch.app
+          # A throwaway keychain holds the identity for this job only.
+          KC="$RUNNER_TEMP/signing.keychain-db"
+          KC_PW="$(openssl rand -hex 16)"
+          security create-keychain -p "$KC_PW" "$KC"
+          trap 'security delete-keychain "$KC"; rm -f "$RUNNER_TEMP/id.p12" "$RUNNER_TEMP/notarize.zip"' EXIT
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KC_PW" "$KC"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/id.p12"
+          security import "$RUNNER_TEMP/id.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          # Let codesign use the key without a (headless, unanswerable) prompt.
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PW" "$KC" >/dev/null
+
+          # Notarization requires the hardened runtime and a secure timestamp.
+          codesign --force --options runtime --timestamp --keychain "$KC" \
+            --sign "Developer ID Application" "$APP"
+          codesign --verify --strict --verbose=2 "$APP"
+
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/notarize.zip"
+          out="$(xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --wait --output-format json \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD")"
+          echo "$out"
+          status="$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')"
+          if [ "$status" != "Accepted" ]; then
+            id="$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))')"
+            [ -n "$id" ] && xcrun notarytool log "$id" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" || true
+            echo "::error::Notarization finished with status '$status'."
+            exit 1
+          fi
+          # Staple the ticket so Gatekeeper can check it offline.
+          xcrun stapler staple "$APP"
+          spctl --assess --type execute --verbose "$APP"
+
+      - name: Zip VibeNotch.app
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          ZIP="VibeNotch_${TAG#v}_darwin_all.zip"
           ditto -c -k --sequesterRsrc --keepParent macos/VibeNotch/build/VibeNotch.app "$ZIP"
           shasum -a 256 "$ZIP" > "${ZIP}.sha256"
 
@@ -100,6 +155,72 @@ jobs:
         run: |
           ZIP="VibeNotch_${TAG#v}_darwin_all.zip"
           gh release upload "$TAG" "$ZIP" "${ZIP}.sha256" --clobber
+
+  # Builds the Android companion app, signed with the release keystore
+  # (base64 in ANDROID_KEYSTORE_BASE64, plus ANDROID_KEYSTORE_PASSWORD,
+  # ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD), and attaches the APK.
+  # Skipped with a warning if the keystore is unset, and for prereleases.
+  release-android:
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for the signing key
+        id: key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; skipping the Android APK."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.present == 'true'
+
+      - uses: actions/setup-java@v4
+        if: steps.key.outputs.present == 'true'
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.key.outputs.present == 'true'
+        with:
+          cache-read-only: true
+
+      - name: Build signed APK
+        if: steps.key.outputs.present == 'true'
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_PATH"
+          ./gradlew :app:assembleRelease -PvibeVersionName="${TAG#v}" --stacktrace
+
+          APK="vibe-rpc-android-${TAG#v}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "../$APK"
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$BUILD_TOOLS/apksigner" verify "../$APK"
+          cd ..
+          sha256sum "$APK" > "${APK}.sha256"
+
+      - name: Attach APK to GitHub release
+        if: steps.key.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          APK="vibe-rpc-android-${TAG#v}.apk"
+          gh release upload "$TAG" "$APK" "${APK}.sha256" --clobber
 
   # Publishes Formula/vibe-rpc.rb to chauveaul/homebrew-tap over SSH using a
   # write-enabled deploy key scoped to that repo only (private half in the

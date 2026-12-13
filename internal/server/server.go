@@ -37,6 +37,7 @@ import (
 	"github.com/chauveaul/vibe-rpc/internal/scanner"
 	"github.com/chauveaul/vibe-rpc/internal/state"
 	"github.com/chauveaul/vibe-rpc/internal/stats"
+	"github.com/chauveaul/vibe-rpc/internal/theme"
 )
 
 const DefaultPort = 47475
@@ -230,6 +231,10 @@ func NewHandler() http.Handler {
 		_, _ = w.Write(b)
 	}))
 
+	// The pages' colors: VibeNotch's design tokens, from the same palette the
+	// notch draws with. Pages link it before their own style sheets.
+	mux.HandleFunc("GET /theme.css", guard(handleThemeCSS))
+
 	// Embedded Antigravity animated GIFs
 	mux.HandleFunc("GET /assets/gifs/{file}", guard(func(w http.ResponseWriter, r *http.Request) {
 		file := filepath.Base(r.PathValue("file"))
@@ -291,6 +296,26 @@ func NewHandler() http.Handler {
 	return mux
 }
 
+// themeSource keeps the generated /theme.css between requests; it re-reads
+// the noren style sheet only when the sheet moves or changes.
+var themeSource = theme.NewSource()
+
+// handleThemeCSS serves the palette for the notch theme in the config:
+// "auto" follows noren's style sheet when there is one, "mono" (or no sheet)
+// is the built-in monochrome palette with its light variant. The ETag lets
+// each page load revalidate with a 304 instead of re-sending the sheet.
+func handleThemeCSS(w http.ResponseWriter, r *http.Request) {
+	sheet := themeSource.Sheet(config.Load().Notch.ThemeName())
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("ETag", sheet.ETag)
+	if r.Header.Get("If-None-Match") == sheet.ETag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	_, _ = w.Write(sheet.CSS)
+}
+
 // IsRunningAt reports whether a vibe-rpc dashboard already answers at addr,
 // so `vibe-rpc serve` can reuse it instead of failing to bind.
 func IsRunningAt(addr string) bool {
@@ -349,7 +374,7 @@ type langRow struct {
 	Name  string
 	Edits int
 	Pct   int
-	Color string
+	Tone  int // which .lang-N grey; colors live in the theme, not here
 }
 
 type lbRow struct {
@@ -396,12 +421,18 @@ type projDrawerView struct {
 	Removed  string
 }
 
+// langPalette is the languages card's greys as hex, for the mobile JSON: the
+// Android client draws them itself and has no theme.css. The web page uses
+// the .lang-0 … .lang-5 classes instead, which follow the theme.
 var langPalette = []string{"#f5f5f7", "#d1d5db", "#9ca3af", "#6b7280", "#4b5563", "#374151"}
+
+// langTones is how many greys the web languages card has.
+const langTones = 6
 
 func renderActivitySVG(rows []stats.WeekRow) template.HTML {
 	const w, h = 480.0, 110.0
 	if len(rows) == 0 {
-		return template.HTML(`<svg class="chart" viewBox="0 0 480 110"><text x="240" y="60" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="11" fill="#8c9099">No activity yet</text></svg>`)
+		return template.HTML(`<svg class="chart" viewBox="0 0 480 110"><text x="240" y="60" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="11" class="empty">No activity yet</text></svg>`)
 	}
 	var maxMs int64 = 1
 	for _, r := range rows {
@@ -417,18 +448,18 @@ func renderActivitySVG(rows []stats.WeekRow) template.HTML {
 		y := h - 8 - (float64(r.ActiveMs)/float64(maxMs))*(h-20)
 		pts = append(pts, fmt.Sprintf("%.1f,%.1f", x, y))
 		if r.ActiveMs > 0 {
-			fmt.Fprintf(&dots, `<circle cx="%.1f" cy="%.1f" r="3.2" fill="#f5f5f7" stroke="#0c0d10" stroke-width="1.5"><title>%s: %s (%d prompts)</title></circle>`,
+			fmt.Fprintf(&dots, `<circle cx="%.1f" cy="%.1f" r="3.2" class="pt" stroke-width="1.5"><title>%s: %s (%d prompts)</title></circle>`,
 				x, y, html.EscapeString(r.Day), html.EscapeString(format.FmtHours(r.ActiveMs)), r.Prompts)
 		}
 	}
 	poly := strings.Join(pts, " ")
 	area := fmt.Sprintf("0,%.1f %s %.1f,%.1f", h, poly, w, h)
 	svg := fmt.Sprintf(`<svg class="chart" viewBox="0 0 480 110" preserveAspectRatio="none">
-  <defs><linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%%" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="100%%" stop-color="#ffffff" stop-opacity="0.01"/></linearGradient></defs>
-  <line x1="0" y1="30" x2="480" y2="30" stroke="#ffffff" stroke-dasharray="2 4" stroke-width="1" opacity="0.08"/>
-  <line x1="0" y1="70" x2="480" y2="70" stroke="#ffffff" stroke-dasharray="2 4" stroke-width="1" opacity="0.08"/>
+  <defs><linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%%" class="area-stop" stop-opacity="0.22"/><stop offset="100%%" class="area-stop" stop-opacity="0.01"/></linearGradient></defs>
+  <line x1="0" y1="30" x2="480" y2="30" class="grid" stroke-dasharray="2 4" stroke-width="1"/>
+  <line x1="0" y1="70" x2="480" y2="70" class="grid" stroke-dasharray="2 4" stroke-width="1"/>
   <polygon points="%s" fill="url(#areaGrad)"/>
-  <polyline points="%s" fill="none" stroke="#e5e7eb" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+  <polyline points="%s" fill="none" class="line" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
   %s
 </svg>`, area, poly, dots.String())
 	return template.HTML(svg)
@@ -449,7 +480,7 @@ func renderChurnSVG(agg *scanner.Aggregate) template.HTML {
 		}
 	}
 	var b strings.Builder
-	b.WriteString(`<svg viewBox="0 0 420 64" preserveAspectRatio="none"><line x1="0" y1="32" x2="420" y2="32" stroke="#ffffff" opacity="0.14" stroke-width="1"/>`)
+	b.WriteString(`<svg viewBox="0 0 420 64" preserveAspectRatio="none"><line x1="0" y1="32" x2="420" y2="32" class="axis" stroke-width="1"/>`)
 	for i, r := range rows {
 		x := i*20 + 3
 		var add, rem int
@@ -459,11 +490,11 @@ func renderChurnSVG(agg *scanner.Aggregate) template.HTML {
 		}
 		if add > 0 {
 			ah := math.Max(3, float64(add)/float64(maxL)*28)
-			fmt.Fprintf(&b, `<rect x="%d" y="%.1f" width="13" height="%.1f" rx="3" fill="#e5e7eb" opacity="0.9"><title>%s: +%d lines</title></rect>`, x, 32-ah, ah, r.Day, add)
+			fmt.Fprintf(&b, `<rect x="%d" y="%.1f" width="13" height="%.1f" rx="3" class="add" opacity="0.9"><title>%s: +%d lines</title></rect>`, x, 32-ah, ah, r.Day, add)
 		}
 		if rem > 0 {
 			rh := math.Max(3, float64(rem)/float64(maxL)*28)
-			fmt.Fprintf(&b, `<rect x="%d" y="33" width="13" height="%.1f" rx="3" fill="#6b7280" opacity="0.8"><title>%s: -%d lines</title></rect>`, x, rh, r.Day, rem)
+			fmt.Fprintf(&b, `<rect x="%d" y="33" width="13" height="%.1f" rx="3" class="rem" opacity="0.8"><title>%s: -%d lines</title></rect>`, x, rh, r.Day, rem)
 		}
 	}
 	b.WriteString(`</svg>`)
@@ -580,7 +611,7 @@ func handleDashboard(w http.ResponseWriter, r *http.Request) {
 		if totalLangEdits > 0 {
 			pct = int(math.Round(float64(l.edits) / float64(totalLangEdits) * 100))
 		}
-		langs = append(langs, langRow{Name: l.name, Edits: l.edits, Pct: pct, Color: langPalette[i%len(langPalette)]})
+		langs = append(langs, langRow{Name: l.name, Edits: l.edits, Pct: pct, Tone: i % langTones})
 	}
 
 	// Projects leaderboard

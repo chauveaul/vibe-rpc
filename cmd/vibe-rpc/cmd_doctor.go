@@ -26,7 +26,15 @@ func newDoctorCmd() *cobra.Command {
 				}
 				fmt.Println()
 			}
+			section := ""
 			for _, c := range doctor.Run() {
+				// Grouped checks (makiwm/noren) get a heading of their own.
+				if c.Section != section {
+					section = c.Section
+					if section != "" {
+						fmt.Printf("\n  %s\n", section)
+					}
+				}
 				sym := "✓"
 				switch c.Status {
 				case doctor.Warn:

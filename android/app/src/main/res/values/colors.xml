@@ -1,13 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- VibeNotch's mono tokens (macos/VibeNotch/Sources/VibeNotch/Theme.swift, NotchTheme.mono). -->
     <color name="vibe_bg">#08090B</color>
-    <color name="vibe_card">#12141A</color>
-    <color name="vibe_card_border">#22FFFFFF</color>
-    <color name="vibe_text">#F5F5F7</color>
-    <color name="vibe_text_soft">#C7CAD1</color>
-    <color name="vibe_text_mute">#8C9099</color>
+    <color name="vibe_island">#EB000000</color>     <!-- the notch's black silhouette, slightly see-through -->
+    <color name="vibe_veil">#0FFFFFFF</color>       <!-- veil: white 6% -->
+    <color name="vibe_veil2">#1CFFFFFF</color>      <!-- veil2: white 11% -->
+    <color name="vibe_edge">#1FFFFFFF</color>       <!-- edge: white 12% -->
+    <color name="vibe_text">#F5F5F5</color>         <!-- fg: white 0.96 -->
+    <color name="vibe_text_soft">#CCCCCC</color>
+    <color name="vibe_text_mute">#A8A8A8</color>    <!-- fg-dim: white 0.66 -->
+    <color name="vibe_text_faint">#6B6B6B</color>   <!-- faint: white 0.42 -->
+    <color name="vibe_meter">#D9F5F5F5</color>      <!-- meter fill: fg at 85% -->
     <color name="vibe_green">#4ADE80</color>
-    <color name="vibe_amber">#FACC15</color>
-    <color name="vibe_coral">#F87171</color>
-    <color name="vibe_silver">#D4D7DE</color>
+    <color name="vibe_amber">#FACC14</color>
+    <color name="vibe_coral">#F77070</color>
 </resources>

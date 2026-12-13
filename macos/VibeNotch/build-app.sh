@@ -5,6 +5,11 @@
 #   macos/VibeNotch/build-app.sh --install  # also copies it to ~/Applications
 #
 # Then run `vibe-rpc notch` to launch it.
+#
+# The ad-hoc signature changes with every build. After `vibe-rpc notch sign`
+# has created the local vibe-rpc-cert identity, vibe-rpc re-signs each new
+# build with it before launching, so macOS keeps its permissions (see
+# docs/adr/0007-vibenotch-signing.md).
 set -eu
 
 cd "$(dirname "$0")"

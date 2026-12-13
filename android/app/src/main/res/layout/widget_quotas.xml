@@ -60,6 +60,7 @@
 
             <TextView
                 android:id="@+id/q_val_1"
+                android:fontFamily="monospace"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="—"
@@ -105,6 +106,7 @@
 
             <TextView
                 android:id="@+id/q_val_2"
+                android:fontFamily="monospace"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="—"
@@ -150,6 +152,7 @@
 
             <TextView
                 android:id="@+id/q_val_3"
+                android:fontFamily="monospace"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="—"
@@ -195,6 +198,7 @@
 
             <TextView
                 android:id="@+id/q_val_4"
+                android:fontFamily="monospace"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="—"

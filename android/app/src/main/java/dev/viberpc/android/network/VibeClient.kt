@@ -4,10 +4,10 @@ import dev.viberpc.android.model.ConnectionConfig
 import dev.viberpc.android.model.MobileDashboard
 import dev.viberpc.android.model.NotchFeed
 import dev.viberpc.android.model.PingResponse
+import dev.viberpc.android.model.VibeJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -19,10 +19,7 @@ import java.util.concurrent.TimeUnit
  * or USB (`adb reverse`), authenticated with the Bearer pairing token.
  */
 class VibeClient {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        coerceInputValues = true
-    }
+    private val json = VibeJson
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)

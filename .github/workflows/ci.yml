@@ -22,8 +22,13 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test ./...
-      - name: Check the Linux VibeNotch compiles
-        run: python3 -m py_compile linux/vibenotch/vibenotch.py
+      - name: Test the Linux VibeNotch
+        # A throwaway venv: the runners' system Pythons refuse pip installs.
+        run: |
+          python3 -m venv "$RUNNER_TEMP/vibenotch-venv"
+          "$RUNNER_TEMP/vibenotch-venv/bin/pip" install --quiet pytest
+          "$RUNNER_TEMP/vibenotch-venv/bin/python" -m compileall -q linux/vibenotch
+          "$RUNNER_TEMP/vibenotch-venv/bin/python" -m pytest -q linux/vibenotch/tests
 
   cross-build:
     runs-on: ubuntu-latest
@@ -52,3 +57,15 @@ jobs:
       - uses: cachix/install-nix-action@v31
       - run: nix build .#vibe-rpc -L
       - run: ./result/bin/vibe-rpc --version
+
+  # VibeNotch was only compiled by the release workflow: build it the same
+  # way (universal) and run its Swift tests on every PR.
+  vibenotch:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: macos/VibeNotch
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build -c release --arch arm64 --arch x86_64
+      - run: swift test

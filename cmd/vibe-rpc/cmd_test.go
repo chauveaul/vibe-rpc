@@ -133,13 +133,14 @@ func TestNotchArgs(t *testing.T) {
 		t.Skip("VibeNotch is macOS and Linux only")
 	}
 	dir := isolate(t)
-	if got := newNotchCmd().ValidArgs; !slices.Equal(got, []string{"on", "off", "install", "move"}) {
+	if got := newNotchCmd().ValidArgs; !slices.Equal(got, []string{"on", "off", "install", "sign", "move"}) {
 		t.Errorf("ValidArgs = %v", got)
 	}
 
 	wantErr(t, execute(t, newNotchCmd(), "move", "left", "0.5", "extra"), "accepts at most 3 arg(s)")
 	wantErr(t, execute(t, newNotchCmd(), "sideways"), "use `vibe-rpc notch on`")
 	wantErr(t, execute(t, newNotchCmd(), "on", "off"), "use `vibe-rpc notch on`")
+	wantErr(t, execute(t, newNotchCmd(), "sign", "now"), "use `vibe-rpc notch on`")
 	wantErr(t, execute(t, newNotchCmd(), "move"), "notch move <top|bottom|left|right>")
 	wantErr(t, execute(t, newNotchCmd(), "move", "diagonal"), "notch move <top|bottom|left|right>")
 	wantErr(t, execute(t, newNotchCmd(), "move", "left", "2"), "offset must be a number from 0 to 1")

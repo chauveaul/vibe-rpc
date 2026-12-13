@@ -39,8 +39,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,7 +56,9 @@ import dev.viberpc.android.model.NotchCopy
 import dev.viberpc.android.model.agentDisplayName
 import dev.viberpc.android.ui.theme.GlassCard
 import dev.viberpc.android.ui.theme.StatusDot
+import dev.viberpc.android.ui.theme.ControlRadius
 import dev.viberpc.android.ui.theme.VibeColors
+import dev.viberpc.android.ui.theme.VibeMono
 import dev.viberpc.android.ui.theme.quotaColor
 import dev.viberpc.android.ui.theme.statusColor
 
@@ -240,18 +240,18 @@ private fun EmptyPairingPrompt(onOpenConnect: () -> Unit) {
             Text(
                 text = "On your PC, run:\n  vibe-rpc mobile pair",
                 color = VibeColors.Silver,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = VibeMono,
                 fontSize = 13.sp,
             )
             Spacer(Modifier.height(18.dp))
             Button(
                 onClick = onOpenConnect,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = VibeColors.Text,
-                    contentColor = Color(0xFF08090B),
+                    containerColor = VibeColors.Accent,
+                    contentColor = VibeColors.OnAccent,
                 ),
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(ControlRadius),
             ) {
                 Text("Pair with PC", fontWeight = FontWeight.SemiBold)
             }
@@ -322,10 +322,10 @@ private fun DashboardHeader(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(if (selected) VibeColors.Text else Color(0x14FFFFFF))
+                        .background(if (selected) VibeColors.Accent else VibeColors.Veil)
                         .border(
                             1.dp,
-                            if (selected) VibeColors.Text else VibeColors.BorderSoft,
+                            if (selected) VibeColors.Accent else VibeColors.BorderSoft,
                             RoundedCornerShape(999.dp),
                         )
                         .clickable { onSelectRange(key) }
@@ -333,7 +333,7 @@ private fun DashboardHeader(
                 ) {
                     Text(
                         text = label,
-                        color = if (selected) Color(0xFF08090B) else VibeColors.TextSoft,
+                        color = if (selected) VibeColors.OnAccent else VibeColors.TextSoft,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -410,7 +410,7 @@ private fun LiveRailCard(feed: NotchFeed?, dash: MobileDashboard?) {
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0x16FFFFFF))
+                    .background(VibeColors.Veil2)
                     .padding(horizontal = 10.dp, vertical = 3.dp),
             ) {
                 Text(
@@ -518,7 +518,7 @@ private fun RunningSessionsCard(running: List<NotchSession>) {
                             Text(
                                 text = s.elapsed,
                                 color = VibeColors.TextMute,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = VibeMono,
                                 fontSize = 11.sp,
                             )
                         }
@@ -565,7 +565,7 @@ private fun HeroActivityCard(dash: MobileDashboard) {
             color = VibeColors.Text,
             fontSize = 36.sp,
             fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = VibeMono,
         )
         Text(
             text = dash.hero.caption,
@@ -589,7 +589,7 @@ private fun HeroActivityCard(dash: MobileDashboard) {
             Text(
                 text = "+${dash.hero.linesAdded} / -${dash.hero.linesRemoved} (${dash.hero.linesNet})",
                 color = VibeColors.TextSoft,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = VibeMono,
                 fontSize = 11.sp,
             )
         }
@@ -598,6 +598,8 @@ private fun HeroActivityCard(dash: MobileDashboard) {
 
 @Composable
 private fun DailyActivityChart(series: List<MobileDayPoint>) {
+    val activeColor = VibeColors.Text.copy(alpha = 0.85f)
+    val emptyColor = VibeColors.Veil2
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
@@ -613,7 +615,7 @@ private fun DailyActivityChart(series: List<MobileDayPoint>) {
             val x = idx * (barWidth + gap)
             val y = size.height - barH
             drawRoundRect(
-                color = if (pt.activeMs > 0) Color(0xD9F5F5F7) else Color(0x1CFFFFFF),
+                color = if (pt.activeMs > 0) activeColor else emptyColor,
                 topLeft = Offset(x, y),
                 size = Size(barWidth, barH),
                 cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
@@ -624,12 +626,13 @@ private fun DailyActivityChart(series: List<MobileDayPoint>) {
 
 @Composable
 private fun HeatmapCard(hm: MobileHeatmapView) {
+    val ink = VibeColors.Text
     val heatColors = listOf(
-        Color(0x12FFFFFF),
-        Color(0x36FFFFFF),
-        Color(0x6EFFFFFF),
-        Color(0xB0FFFFFF),
-        Color(0xFFF5F5F7),
+        ink.copy(alpha = 0.07f),
+        ink.copy(alpha = 0.21f),
+        ink.copy(alpha = 0.43f),
+        ink.copy(alpha = 0.69f),
+        ink,
     )
     val scroll = rememberScrollState(initial = Int.MAX_VALUE)
     val colCount = hm.weeks.size
@@ -666,7 +669,7 @@ private fun HeatmapCard(hm: MobileHeatmapView) {
                             Text(
                                 text = lbl,
                                 color = VibeColors.TextFaint,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = VibeMono,
                                 fontSize = 9.sp,
                             )
                         }
@@ -679,7 +682,7 @@ private fun HeatmapCard(hm: MobileHeatmapView) {
                         Text(
                             text = m.name,
                             color = VibeColors.TextMute,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = VibeMono,
                             fontSize = 9.sp,
                             modifier = Modifier.padding(start = pitchDp * m.col),
                         )
@@ -719,14 +722,14 @@ private fun HeatmapCard(hm: MobileHeatmapView) {
             Text(
                 text = "${hm.activeDays} active days · ${hm.totalHours}",
                 color = VibeColors.TextSoft,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = VibeMono,
                 fontSize = 11.sp,
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Text("Less", color = VibeColors.TextMute, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                Text("Less", color = VibeColors.TextMute, fontFamily = VibeMono, fontSize = 10.sp)
                 heatColors.forEach { c ->
                     Box(
                         modifier = Modifier
@@ -735,7 +738,7 @@ private fun HeatmapCard(hm: MobileHeatmapView) {
                             .background(c),
                     )
                 }
-                Text("More", color = VibeColors.TextMute, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                Text("More", color = VibeColors.TextMute, fontFamily = VibeMono, fontSize = 10.sp)
             }
         }
     }
@@ -792,7 +795,7 @@ private fun MiniStatCard(label: String, value: String, meta: String, modifier: M
             color = VibeColors.Text,
             fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = VibeMono,
         )
         Spacer(Modifier.height(2.dp))
         Text(
@@ -856,7 +859,7 @@ private fun QuotaBarRow(bar: QuotaBarView, isAgy: Boolean) {
             Text(
                 text = bar.value,
                 color = VibeColors.Text,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = VibeMono,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -873,7 +876,7 @@ private fun QuotaBarRow(bar: QuotaBarView, isAgy: Boolean) {
                 .height(6.dp)
                 .clip(RoundedCornerShape(4.dp)),
             color = quotaColor(bar.level, isAgy = isAgy),
-            trackColor = Color(0x1EFFFFFF),
+            trackColor = VibeColors.Veil2,
         )
     }
 }
@@ -893,7 +896,7 @@ private fun GoalsBudgetCard(q: DashboardQuotasView) {
                         Text(
                             text = "${g.detail} · ${g.pct}%" + if (g.met) " ✓" else "",
                             color = if (g.met) VibeColors.Green else VibeColors.Text,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = VibeMono,
                             fontSize = 12.sp,
                         )
                     }
@@ -905,7 +908,7 @@ private fun GoalsBudgetCard(q: DashboardQuotasView) {
                             .height(6.dp)
                             .clip(RoundedCornerShape(4.dp)),
                         color = if (g.met) VibeColors.Green else VibeColors.Text,
-                        trackColor = Color(0x1EFFFFFF),
+                        trackColor = VibeColors.Veil2,
                     )
                 }
             }
@@ -916,7 +919,7 @@ private fun GoalsBudgetCard(q: DashboardQuotasView) {
             Text(
                 text = if (q.hasBudget) "${q.budgetMtd} / ${q.budgetCap} · ${q.budgetPct}%" else "${q.budgetMtd} this month",
                 color = if (q.hasBudget) quotaColor(q.budgetLevel) else VibeColors.Text,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = VibeMono,
                 fontSize = 12.sp,
             )
         }
@@ -929,7 +932,7 @@ private fun GoalsBudgetCard(q: DashboardQuotasView) {
                     .height(6.dp)
                     .clip(RoundedCornerShape(4.dp)),
                 color = quotaColor(q.budgetLevel),
-                trackColor = Color(0x1EFFFFFF),
+                trackColor = VibeColors.Veil2,
             )
         }
     }
@@ -951,7 +954,7 @@ private fun ModelsAndLanguagesCard(dash: MobileDashboard) {
                     Text(
                         text = "${m.cost} · ${m.pct}%",
                         color = VibeColors.Text,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = VibeMono,
                         fontSize = 12.sp,
                     )
                 }
@@ -973,7 +976,7 @@ private fun ModelsAndLanguagesCard(dash: MobileDashboard) {
                     Text(
                         text = "${l.edits} edits · ${l.pct}%",
                         color = VibeColors.Text,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = VibeMono,
                         fontSize = 12.sp,
                     )
                 }
@@ -1007,7 +1010,7 @@ private fun RankCard(title: String, subtitle: String, rows: List<MobileRankRow>)
                 Text(
                     text = r.value,
                     color = VibeColors.Text,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = VibeMono,
                     fontSize = 12.sp,
                 )
             }
@@ -1023,7 +1026,7 @@ private fun AchievementsCard(dash: MobileDashboard) {
             Text(
                 text = "${dash.achievements.unlocked} / ${dash.achievements.total}",
                 color = VibeColors.TextMute,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = VibeMono,
                 fontSize = 12.sp,
             )
         }

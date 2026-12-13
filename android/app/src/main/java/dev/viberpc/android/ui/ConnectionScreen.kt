@@ -30,16 +30,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.viberpc.android.ui.theme.GlassCard
 import dev.viberpc.android.ui.theme.StatusDot
+import dev.viberpc.android.ui.theme.ControlRadius
 import dev.viberpc.android.ui.theme.VibeColors
+import dev.viberpc.android.ui.theme.VibeMono
 import dev.viberpc.android.widget.HeatmapWidgetProvider
 import dev.viberpc.android.widget.LiveStatusWidgetProvider
 import dev.viberpc.android.widget.QuotasWidgetProvider
@@ -67,13 +67,13 @@ fun ConnectionScreen(controller: VibeController) {
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = VibeColors.Text,
+        focusedBorderColor = VibeColors.Accent,
         unfocusedBorderColor = VibeColors.Border,
         focusedTextColor = VibeColors.Text,
         unfocusedTextColor = VibeColors.Text,
         focusedLabelColor = VibeColors.TextSoft,
         unfocusedLabelColor = VibeColors.TextMute,
-        cursorColor = VibeColors.Text,
+        cursorColor = VibeColors.Accent,
     )
 
     LazyColumn(
@@ -142,10 +142,10 @@ fun ConnectionScreen(controller: VibeController) {
                         }
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = VibeColors.Text,
-                        contentColor = Color(0xFF08090B),
+                        containerColor = VibeColors.Accent,
+                        contentColor = VibeColors.OnAccent,
                     ),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(ControlRadius),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Import & Connect", fontWeight = FontWeight.SemiBold)
@@ -200,10 +200,10 @@ fun ConnectionScreen(controller: VibeController) {
                 Button(
                     onClick = { controller.saveAndTestConnection(host, port, token, pcName) },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = VibeColors.Text,
-                        contentColor = Color(0xFF08090B),
+                        containerColor = VibeColors.Accent,
+                        contentColor = VibeColors.OnAccent,
                     ),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(ControlRadius),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Save & Test Connection", fontWeight = FontWeight.SemiBold)
@@ -212,7 +212,7 @@ fun ConnectionScreen(controller: VibeController) {
                 Text(
                     text = "Over USB without Wi-Fi: run `adb reverse tcp:47476 tcp:47476` and set Host to `127.0.0.1`.",
                     color = VibeColors.TextMute,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = VibeMono,
                     fontSize = 11.sp,
                 )
             }

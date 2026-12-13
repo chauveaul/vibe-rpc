@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -47,6 +48,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Bar icons follow the system light/dark mode, matching the Material You theme.
+        enableEdgeToEdge()
         val app = application as VibeApp
         controller = VibeController(app)
 
@@ -114,7 +117,7 @@ private fun VibeRoot(controller: VibeController) {
                         selectedTextColor = VibeColors.Text,
                         unselectedIconColor = VibeColors.TextMute,
                         unselectedTextColor = VibeColors.TextMute,
-                        indicatorColor = VibeColors.SurfaceElevated,
+                        indicatorColor = VibeColors.Veil2,
                     ),
                 )
                 NavigationBarItem(
@@ -127,7 +130,7 @@ private fun VibeRoot(controller: VibeController) {
                         selectedTextColor = VibeColors.Text,
                         unselectedIconColor = VibeColors.TextMute,
                         unselectedTextColor = VibeColors.TextMute,
-                        indicatorColor = VibeColors.SurfaceElevated,
+                        indicatorColor = VibeColors.Veil2,
                     ),
                 )
             }

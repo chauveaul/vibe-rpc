@@ -30,6 +30,10 @@ func TestOf(t *testing.T) {
 		{"data.json", "JSON"},
 		// File names are case-sensitive.
 		{"makefile", ""},
+		// Dotfiles listed in the extension table match by their whole name.
+		{".gitignore", "Git"},
+		{"/repo/.env", "Env"},
+		{".ENV", "Env"},
 		// Unknown dotfiles have no language.
 		{"/repo/.bashrc", ""},
 		{".env.local", ""},

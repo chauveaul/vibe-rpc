@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/rand"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/chauveaul/vibe-rpc/internal/config"
@@ -576,7 +577,7 @@ func formatMultiAppName(sources []string) string {
 	case 3:
 		return names[0] + ", " + names[1] + " & " + names[2]
 	default:
-		return names[0] + ", " + names[1] + " +" + string(rune('0'+len(names)-2))
+		return names[0] + ", " + names[1] + " +" + strconv.Itoa(len(names)-2)
 	}
 }
 

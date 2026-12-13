@@ -14,8 +14,8 @@ It supports [Antigravity](https://antigravity.google), [Claude Code](https://cla
 
 Around the core there are a few clients that read the same live state:
 
-- **VibeNotch**, a status panel in the MacBook notch on macOS, or on any screen edge on Linux, with
-  usage-limit bars, permission prompts and "finished" banners.
+- **VibeNotch**, a status panel in the MacBook notch on macOS, on any screen edge on Linux, or in
+  the Windows notification area, with usage-limit bars, permission prompts and "finished" banners.
 - **The Android app**, with the dashboard, home-screen widgets and the same alerts, talking
   directly to your computer.
 - **A status line** for tmux, shell prompts, waybar and noren.

@@ -13,6 +13,12 @@ public struct NotchFeed: Decodable, Equatable {
     public var pausedUntil: Int64?
     /// VibeNotch palette: "auto" (noren's when set up) | "mono". Optional for older vibe-rpc.
     public var theme: String?
+    /// The screen to use: "builtin" | "main" | "focused" (makiwm's focused
+    /// output). Optional for older vibe-rpc, which means "builtin".
+    public var display: String?
+    /// Hold "finished" and "limit reset" banners while a macOS Focus is on.
+    /// Optional for older vibe-rpc, which means on.
+    public var quietDuringFocus: Bool?
 
     public var status: String = "stale"
     public var statusLabel: String = ""
@@ -32,6 +38,10 @@ public struct NotchFeed: Decodable, Equatable {
     public var today: Today = Today()
     public var running: [Session] = []
     public var usage: Usage = Usage()
+    /// Every recorded usage-limit window, one per agent and window (Codex,
+    /// Copilot, … as well as Claude and Antigravity). Optional: an older
+    /// vibe-rpc only sends `usage`; read `allLimits`, which covers both.
+    public var limits: [Limit]?
     public var attention: [Attention] = []
     /// Turns an agent just finished (optional so an older vibe-rpc still decodes).
     public var finished: [Finished]?
@@ -49,9 +59,20 @@ public struct NotchFeed: Decodable, Equatable {
         public var since: Int64  // unix ms
         public var hostApp: String?
         public var hostAppPid: Int32?
+        /// Set when the agent's hook is waiting for an Allow / Deny from the
+        /// notch (opt-in). Optional so an older vibe-rpc still decodes.
+        public var decidable: Bool?
+        public var requestId: String?
+        /// Exactly what the agent asked for: the tool, and its command, file
+        /// or input.
+        public var tool: String?
+        public var detail: String?
+        public var decideBy: Int64?  // unix ms
 
         public init(id: String, source: String, project: String, kind: String, text: String, since: Int64,
-                    hostApp: String? = nil, hostAppPid: Int32? = nil) {
+                    hostApp: String? = nil, hostAppPid: Int32? = nil,
+                    decidable: Bool? = nil, requestId: String? = nil, tool: String? = nil,
+                    detail: String? = nil, decideBy: Int64? = nil) {
             self.id = id
             self.source = source
             self.project = project
@@ -60,6 +81,42 @@ public struct NotchFeed: Decodable, Equatable {
             self.since = since
             self.hostApp = hostApp
             self.hostAppPid = hostAppPid
+            self.decidable = decidable
+            self.requestId = requestId
+            self.tool = tool
+            self.detail = detail
+            self.decideBy = decideBy
+        }
+
+        /// Characters of `detail` per line in the row's monospaced box.
+        public static let detailLineChars = 44
+        /// The most detail lines a decision row can show in full.
+        public static let maxDetailLines = 6
+
+        /// Lines `detail` takes when wrapped in the row.
+        public var detailLines: Int {
+            guard let detail, !detail.isEmpty else { return 0 }
+            return detail.split(separator: "\n", omittingEmptySubsequences: false)
+                .map { max(1, ($0.count + Self.detailLineChars - 1) / Self.detailLineChars) }
+                .reduce(0, +)
+        }
+
+        /// Whether this row shows Allow once / Deny. Only for a well-formed
+        /// request whose command fits in the row in full: nobody should
+        /// approve text they can't see. Everything else keeps Jump.
+        public var canDecide: Bool {
+            guard decidable == true, kind == "permission", let id = requestId,
+                  id.count == 26, id.allSatisfy({ ("a"..."z").contains($0) || ("2"..."7").contains($0) })
+            else { return false }
+            return detailLines <= Self.maxDetailLines
+        }
+
+        /// Alert slots (NotchMode.alertRowHeight each) this row needs: one
+        /// for a plain alert; a decision row adds room for the command and
+        /// the buttons.
+        public var slots: Int {
+            guard canDecide else { return 1 }
+            return detailLines <= 2 ? 2 : 3
         }
     }
 
@@ -100,6 +157,63 @@ public struct NotchFeed: Decodable, Equatable {
             self.resetAt = resetAt
             self.prevPct = prevPct
         }
+    }
+
+    /// One usage-limit window of one agent (server.notchLimit in Go).
+    public struct Limit: Decodable, Equatable, Identifiable {
+        /// Stable per window ("claude-5h", "agy-gemini-7d", "codex-week",
+        /// "copilot-month"): alert tiers and resets are keyed on it.
+        public var id: String
+        public var agent: String
+        /// "5h" | "week" | "month", or a length like "30d"
+        public var window: String
+        /// Short row label, e.g. "Claude 5h", "Copilot mo"
+        public var label: String
+        public var pct: Double      // 0–1
+        public var resetsAt: Int64  // unix ms, 0 when unknown
+        public var pool: String?    // Antigravity's "gemini" | "3p"
+        /// Replaces the "42%" text when set, e.g. "37/300".
+        public var value: String?
+        /// A count without a known limit: show `value`, no bar, no alerts.
+        public var noPct: Bool?
+
+        public init(id: String, agent: String, window: String, label: String, pct: Double, resetsAt: Int64,
+                    pool: String? = nil, value: String? = nil, noPct: Bool? = nil) {
+            self.id = id
+            self.agent = agent
+            self.window = window
+            self.label = label
+            self.pct = pct
+            self.resetsAt = resetsAt
+            self.pool = pool
+            self.value = value
+            self.noPct = noPct
+        }
+
+        public var hasPct: Bool { noPct != true }
+        /// Whether the window spans days, so its reset reads as a date.
+        public var isLong: Bool { window == "week" || window == "month" || window.hasSuffix("d") }
+    }
+
+    /// The feed's limits list, or for an older vibe-rpc without one, the
+    /// same entries rebuilt from `usage`.
+    public var allLimits: [Limit] {
+        if let limits { return limits }
+        var out: [Limit] = []
+        func add(_ id: String, _ agent: String, _ window: String, _ label: String, _ pool: String?, _ w: Usage.Window?) {
+            guard let w else { return }
+            out.append(Limit(id: id, agent: agent, window: window, label: label, pct: w.pct, resetsAt: w.resetsAt, pool: pool))
+        }
+        if usage.claude.source == "statusline" {
+            add("claude-5h", "claude", "5h", "Claude 5h", nil, usage.claude.session)
+            add("claude-7d", "claude", "week", "Claude 7d", nil, usage.claude.week)
+        }
+        if usage.antigravity.source == "statusline" {
+            let pool = (usage.antigravity.pool?.isEmpty == false) ? usage.antigravity.pool! : "gemini"
+            add("agy-\(pool)-5h", "antigravity", "5h", "Agy 5h", pool, usage.antigravity.session)
+            add("agy-\(pool)-7d", "antigravity", "week", "Agy 7d", pool, usage.antigravity.week)
+        }
+        return out
     }
 
     public struct Usage: Decodable, Equatable {

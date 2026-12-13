@@ -21,6 +21,10 @@ public struct NotchGeometry: Equatable {
     /// Width of each live-activity ear. Shrinks further to end one gap before
     /// noren's islands when noren reserves a narrower `notch-margin`.
     public var earWidth: CGFloat = NotchMode.defaultEarWidth
+    /// A status bar (noren) runs along the top of this notch-less display and
+    /// shows vibe-rpc's own module there, so the resting pill and ears step
+    /// aside: only alerts, banners and the opened panel draw.
+    public var yieldsToBar = false
 
     public var notchWidth: CGFloat { notch.width }
     public var notchHeight: CGFloat { notch.height }
@@ -40,7 +44,7 @@ public enum NotchMode: Equatable {
     case hidden          // exactly the hardware notch
     case live            // notch + "ears" showing a live activity
     case expanded        // the full panel
-    case alert(Int)      // N agents waiting on a permission prompt or question
+    case alert(Int)      // N alert slots: agents waiting on a permission prompt or question (see alertSlots)
     case limitAlert(Int) // N transient usage-limit warnings (90% / 95% / 100%)
 
     // Corners are concentric: each shape's bottom radius is the radius of the
@@ -82,8 +86,15 @@ public enum NotchMode: Equatable {
     /// Rows are inset this much top and bottom inside their 46 pt slot.
     public static let alertRowGap: CGFloat = 3
 
+    /// The `.alert` size for these rows: a row with Allow / Deny takes more
+    /// than one slot.
+    public static func alertSlots(_ rows: [NotchFeed.Attention]) -> Int {
+        rows.reduce(0) { $0 + $1.slots }
+    }
+
     public func size(for g: NotchGeometry) -> CGSize {
         switch self {
+        case .hidden where g.yieldsToBar, .live where g.yieldsToBar: return .zero
         case .hidden: return CGSize(width: g.notchWidth, height: g.notchHeight)
         case .live: return CGSize(width: g.notchWidth + 2 * g.earWidth, height: g.notchHeight)
         case .expanded: return Self.expandedSize(notchHeight: g.notchHeight)

@@ -1268,6 +1268,7 @@ func handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 		"NotchSupported":      notch.Supported(),
 		"NotchProblem":        notch.Problem(exeOrEmpty()),
 		"NotchLinux":          runtime.GOOS == "linux",
+		"NotchWindows":        runtime.GOOS == "windows",
 		"NotchRunning":        notch.Running(),
 		"ClaudeStatusLine":    install.ClaudeStatusLineState(""),
 		"AgyStatusLine":       install.AgyStatusLineState(""),
@@ -1277,6 +1278,7 @@ func handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 		"GoalLabel":           fmt.Sprint(vars["goalLabel"]),
 		"BudgetMonthly":       fmtNum(cfg.Budget.Monthly),
 		"BudgetWarnPct":       warnPct,
+		"CopilotPremium":      cfg.Budget.CopilotPremiumRequests,
 		"BudgetMTD":           pricing.FmtCost(mtd),
 		"BudgetPct":           budgetPct,
 		"BudgetBar":           budgetBar,
@@ -1428,11 +1430,28 @@ func parseSettingsForm(r *http.Request, base config.Config) (config.Config, stri
 		edited.Notch.FinishAlerts = &finish
 		limitReset := r.FormValue("notchLimitResetAlerts") == "on"
 		edited.Notch.LimitResetAlerts = &limitReset
+		if runtime.GOOS != "linux" { // the Linux page has no Focus checkbox
+			quiet := r.FormValue("notchQuietFocus") == "on"
+			edited.Notch.QuietDuringFocus = &quiet
+		}
+		if d := r.FormValue("notchDisplay"); config.ValidNotchDisplay(d) && d != edited.Notch.DisplayName() {
+			edited.Notch.Display = d
+		}
 		if e := r.FormValue("notchEdge"); config.ValidNotchEdge(e) && e != edited.Notch.DockEdge() {
 			edited.Notch.Edge = e
 		}
 		if t := r.FormValue("notchTheme"); config.ValidNotchTheme(t) && t != edited.Notch.ThemeName() {
 			edited.Notch.Theme = t
+		}
+	}
+	// Answering permission prompts from the notch: its own sentinel, since
+	// only the macOS page shows it.
+	if r.FormValue("decisions_section") == "1" {
+		edited.Decisions.Enabled = r.FormValue("decisionsEnabled") == "on"
+		if v := strings.TrimSpace(r.FormValue("decisionsTimeoutSec")); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n != edited.Decisions.EffectiveTimeoutSec() {
+				edited.Decisions.TimeoutSec = n // Validate rejects out-of-range values
+			}
 		}
 	}
 
@@ -1457,6 +1476,7 @@ func parseAutomation(r *http.Request, edited *config.Config) {
 	edited.Goals.WeeklyHours = formFloat(r, "goalWeeklyHours", edited.Goals.WeeklyHours)
 	edited.Budget.Monthly = formFloat(r, "budgetMonthly", edited.Budget.Monthly)
 	edited.Budget.WarnAtPct = int(math.Round(formFloat(r, "budgetWarnPct", float64(edited.Budget.WarnAtPct))))
+	edited.Budget.CopilotPremiumRequests = int(math.Round(formFloat(r, "copilotPremiumRequests", float64(edited.Budget.CopilotPremiumRequests))))
 
 	edited.Webhook.URL = strings.TrimSpace(r.FormValue("webhookUrl"))
 	known := map[string]bool{}

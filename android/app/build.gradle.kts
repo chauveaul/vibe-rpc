@@ -77,6 +77,19 @@ android {
     }
 }
 
+// The notch feed's golden fixtures live at the repo root (testdata/notchfeed,
+// written by internal/server/notchfeed_golden_test.go) and are shared with the
+// Swift and Python clients, so the unit tests read them in place rather than
+// from a copy. Declared as an input so a fixture change reruns the tests.
+val notchFeedFixtures = layout.projectDirectory.dir("../../testdata/notchfeed")
+
+tasks.withType<Test>().configureEach {
+    inputs.dir(notchFeedFixtures)
+        .withPropertyName("notchFeedFixtures")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("vibe.notchfeed.dir", notchFeedFixtures.asFile.absolutePath)
+}
+
 dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.activity:activity-compose:1.13.0")

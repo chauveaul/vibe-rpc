@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -42,7 +43,7 @@ func TestBuildNotchFeedShape(t *testing.T) {
 		}
 	}
 	b, _ := json.Marshal(f)
-	for _, key := range []string{`"status"`, `"active"`, `"today"`, `"running":[]`, `"limitResets":[]`, `"paused"`} {
+	for _, key := range []string{`"status"`, `"active"`, `"today"`, `"running":[]`, `"limits":[]`, `"limitResets":[]`, `"paused"`, `"display":"builtin"`, `"quietDuringFocus":true`} {
 		if !strings.Contains(string(b), key) {
 			t.Fatalf("feed JSON missing %s: %s", key, b)
 		}
@@ -127,6 +128,65 @@ func TestBuildUsage(t *testing.T) {
 	}
 }
 
+func TestBuildLimits(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	lim := &limits.Claude{
+		FiveHour: &limits.Window{UsedPct: 62, ResetsAt: now.Unix() + 3600},
+		SevenDay: &limits.Window{UsedPct: 31, ResetsAt: now.Unix() + 86400},
+	}
+	agyLim := &limits.Antigravity{
+		ThirdPartyFiveHour: &limits.Window{UsedPct: 91, ResetsAt: now.Unix() + 1800},
+		ActivePool:         "3p",
+	}
+	u := buildUsage(nil, lim, "vibe-rpc", agyLim, "vibe-rpc", "", now)
+	codex := &limits.Codex{
+		Primary:   &limits.CodexWindow{Window: limits.Window{UsedPct: 40, ResetsAt: now.Unix() + 600}, Minutes: 300},
+		Secondary: &limits.CodexWindow{Window: limits.Window{UsedPct: 70, ResetsAt: now.Unix() - 1}, Minutes: 10080}, // already reset
+	}
+	copilot := &limits.Copilot{Used: 45, Allowance: 300, ResetsAt: now.Unix() + 86400}
+
+	got := buildLimits(u, codex, copilot, now)
+	want := []notchLimit{
+		{ID: "claude-5h", Agent: "claude", Window: "5h", Label: "Claude 5h", Pct: 0.62, ResetsAt: (now.Unix() + 3600) * 1000},
+		{ID: "claude-7d", Agent: "claude", Window: "week", Label: "Claude 7d", Pct: 0.31, ResetsAt: (now.Unix() + 86400) * 1000},
+		{ID: "agy-3p-5h", Agent: "antigravity", Window: "5h", Label: "Agy 5h", Pool: "3p", Pct: 0.91, ResetsAt: (now.Unix() + 1800) * 1000},
+		{ID: "codex-5h", Agent: "codex", Window: "5h", Label: "Codex 5h", Pct: 0.4, ResetsAt: (now.Unix() + 600) * 1000},
+		{ID: "codex-week", Agent: "codex", Window: "week", Label: "Codex 7d", Pct: 0},
+		{ID: "copilot-month", Agent: "copilot", Window: "month", Label: "Copilot mo", Pct: 0.15, ResetsAt: (now.Unix() + 86400) * 1000, Value: "45/300"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("limits = %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("limit %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+
+	// Not set up: only what's recorded shows, and a Copilot count without an
+	// allowance carries no percentage.
+	got = buildLimits(buildUsage(nil, nil, "none", nil, "none", "", now), nil, &limits.Copilot{Used: 2.5}, now)
+	if len(got) != 1 || !got[0].NoPct || got[0].Value != "2.5 req" || got[0].Pct != 0 {
+		t.Fatalf("limits = %+v", got)
+	}
+	if got := buildLimits(notchUsage{}, nil, nil, now); got == nil || len(got) != 0 {
+		t.Fatalf("empty list must encode as [], got %#v", got)
+	}
+}
+
+func TestWindowNames(t *testing.T) {
+	for min, want := range map[int]string{0: "window", 300: "5h", 120: "2h", 10080: "week", 43200: "month", 44640: "month", 4320: "3d", 90: "90m"} {
+		if got := windowName(min); got != want {
+			t.Errorf("windowName(%d) = %q, want %q", min, got, want)
+		}
+	}
+	for n, want := range map[float64]string{0: "0", 3: "3", 2.33: "2.3", 12.6: "13", 300: "300"} {
+		if got := fmtRequests(n); got != want {
+			t.Errorf("fmtRequests(%v) = %q, want %q", n, got, want)
+		}
+	}
+}
+
 func TestSettingsNotchToggle(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("VIBE_RPC_CONFIG", filepath.Join(tmp, "config.json"))
@@ -182,6 +242,36 @@ func TestSettingsNotchToggle(t *testing.T) {
 	postSettings(t, h, "/settings/save", form)
 	if config.Load().Notch.WantsLimitResetAlerts() {
 		t.Fatal("limit reset banner should be off after saving it unchecked")
+	}
+
+	// macOS only: "Quiet during Focus" saves both ways, and the display
+	// select keeps the default out of the config.
+	if runtime.GOOS != "linux" {
+		form.Set("notchQuietFocus", "on")
+		postSettings(t, h, "/settings/save", form)
+		if !config.Load().Notch.WantsQuietDuringFocus() {
+			t.Fatal("quiet during Focus should be on after saving it checked")
+		}
+		form.Del("notchQuietFocus")
+		postSettings(t, h, "/settings/save", form)
+		if config.Load().Notch.WantsQuietDuringFocus() {
+			t.Fatal("quiet during Focus should be off after saving it unchecked")
+		}
+	}
+	form.Set("notchDisplay", "builtin")
+	postSettings(t, h, "/settings/save", form)
+	if config.Load().Notch.Display != "" {
+		t.Fatalf("saving the default display wrote %q", config.Load().Notch.Display)
+	}
+	form.Set("notchDisplay", "focused")
+	postSettings(t, h, "/settings/save", form)
+	if got := config.Load().Notch.DisplayName(); got != "focused" {
+		t.Fatalf("display = %q, want focused", got)
+	}
+	form.Set("notchDisplay", "sideways")
+	postSettings(t, h, "/settings/save", form)
+	if got := config.Load().Notch.DisplayName(); got != "focused" {
+		t.Fatalf("an unknown display changed the setting to %q", got)
 	}
 }
 
@@ -351,5 +441,84 @@ func TestListLimitResets(t *testing.T) {
 	cfg.Notch.LimitResetAlerts = config.BoolPtr(false)
 	if cfg.Notch.WantsLimitResetAlerts() {
 		t.Fatal("LimitResetAlerts=false should turn the banner off")
+	}
+}
+
+// A permission prompt whose hook is waiting for an answer carries the
+// request id and the exact command, only while decisions are on and the
+// wait hasn't ended.
+func TestListAttentionDecidable(t *testing.T) {
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, "state")
+	_ = os.MkdirAll(dir, 0o755)
+	t.Setenv("VIBE_RPC_STATE_DIR", dir)
+	t.Setenv("CLAUDE_RPC_STATE_DIR", filepath.Join(tmp, "none"))
+	now := time.Now()
+	ms := now.UnixMilli()
+	write := func(id string, st state.SessionState) {
+		b, _ := json.Marshal(st)
+		_ = os.WriteFile(filepath.Join(dir, "state-"+id+".json"), b, 0o644)
+	}
+	perm := func(cwd string, until int64) state.SessionState {
+		return state.SessionState{Source: "claude", Status: "notification", Cwd: cwd, AttentionKind: "permission",
+			AttentionText: "Claude needs your permission: make", LastNotification: ms - 1_000, LastActivity: ms - 1_000,
+			DecisionID: "abcdefghijklmnopqrstuvwxyz", DecisionTool: "Bash", DecisionDetail: "make deploy", DecisionUntil: until}
+	}
+	write("open", perm("/w/open", ms+20_000))
+	write("ended", perm("/w/ended", ms-1))
+
+	cfg := config.Default()
+	cfg.Decisions.Enabled = true
+	byProject := map[string]notchAttention{}
+	for _, a := range listAttention(cfg, now) {
+		byProject[a.Project] = a
+	}
+	if a := byProject["open"]; !a.Decidable || a.RequestID != "abcdefghijklmnopqrstuvwxyz" || a.Tool != "Bash" || a.Detail != "make deploy" || a.DecideBy != ms+20_000 {
+		t.Fatalf("open prompt = %+v", a)
+	}
+	if a := byProject["ended"]; a.Decidable || a.RequestID != "" || a.Detail != "" {
+		t.Fatalf("a prompt whose wait ended must fall back to Jump: %+v", a)
+	}
+	for _, a := range listAttention(config.Default(), now) {
+		if a.Decidable {
+			t.Fatalf("decisions off, but %+v is decidable", a)
+		}
+	}
+	// Old apps decode by field name: an undecidable alert adds no new keys.
+	b, _ := json.Marshal(byProject["ended"])
+	if strings.Contains(string(b), "decidable") || strings.Contains(string(b), "requestId") {
+		t.Fatalf("undecidable alert JSON = %s", b)
+	}
+}
+
+func TestSettingsDecisions(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("VIBE_RPC_CONFIG", filepath.Join(tmp, "config.json"))
+	t.Setenv("VIBE_RPC_STATE_DIR", filepath.Join(tmp, "state"))
+	t.Setenv("VIBE_RPC_DATA_DIR", filepath.Join(tmp, "data"))
+	orig := applyNotchToggle
+	applyNotchToggle = func(bool) error { return nil }
+	defer func() { applyNotchToggle = orig }()
+	h := NewHandler()
+
+	form := baseSettingsForm()
+	form.Set("decisions_section", "1")
+	form.Set("decisionsEnabled", "on")
+	form.Set("decisionsTimeoutSec", "45")
+	postSettings(t, h, "/settings/save", form)
+	if d := config.Load().Decisions; !d.Enabled || d.TimeoutSec != 45 {
+		t.Fatalf("saved decisions = %+v", d)
+	}
+	form.Del("decisionsEnabled")
+	postSettings(t, h, "/settings/save", form)
+	if config.Load().Decisions.Enabled {
+		t.Fatal("decisions should be off after saving unchecked")
+	}
+	// Forms without the section never turn it on or off.
+	form.Set("decisionsEnabled", "on")
+	postSettings(t, h, "/settings/save", form)
+	postSettings(t, h, "/settings/save", baseSettingsForm())
+	if !config.Load().Decisions.Enabled {
+		t.Fatal("a save without decisions_section changed the setting")
 	}
 }

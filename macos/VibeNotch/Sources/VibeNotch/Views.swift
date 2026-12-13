@@ -711,51 +711,73 @@ struct ActionButton: View {
 
 // MARK: - Limits
 
-/// Real 5-hour and weekly plan limits for Claude Code and Antigravity CLI
-/// (auto-switching between Gemini & 3P pools), falling back to rolling 5-hour
-/// active time for Antigravity until its status line is enabled.
+/// Every agent's plan limits from the feed's limits list: Claude Code and
+/// Antigravity CLI (auto-switching between Gemini & 3P pools) first, then
+/// any other agent (Codex, Copilot, …) with no code of its own here. Claude
+/// and Antigravity keep their setup hints, and Antigravity falls back to
+/// rolling 5-hour active time until its status line is enabled.
 struct LimitsIsland: View {
     let feed: NotchFeed?
     let openSettings: () -> Void
     @Environment(\.notchTheme) private var t
 
+    /// Rows that fit the island without scrolling at the roomier spacing.
+    private static let roomyRows = 4
+
     var body: some View {
         let u = feed?.usage ?? NotchFeed.Usage()
-        let agyPool = u.antigravity.pool == "3p" ? "3P" : "Gemini"
+        let all = feed?.allLimits ?? []
+        let claude = all.filter { $0.agent == "claude" }
+        let agy = all.filter { $0.agent == "antigravity" }
+        let others = all.filter { $0.agent != "claude" && $0.agent != "antigravity" }
+        let agyRows = agy.isEmpty ? 2 : agy.count
+        let rows = max(1, claude.count) + agyRows + others.count
         Island(title: "Limits") {
-            VStack(alignment: .leading, spacing: 5) {
-                switch u.claude.source {
-                case "statusline":
-                    UsageRow(label: "Claude 5h", window: u.claude.session, isWeek: false, a11y: "Claude 5-hour")
-                    UsageRow(label: "Claude 7d", window: u.claude.week, isWeek: true, a11y: "Claude weekly")
-                default:
-                    LimitHint(source: u.claude.source, agent: "Claude", openSettings: openSettings)
-                }
-                switch u.antigravity.source {
-                case "statusline":
-                    UsageRow(label: "Agy 5h", window: u.antigravity.session, isWeek: false, a11y: "Antigravity \(agyPool) 5-hour")
-                    UsageRow(label: "Agy 7d", window: u.antigravity.week, isWeek: true, a11y: "Antigravity \(agyPool) weekly")
-                default:
-                    UsageRow(label: "Agy 5h", window: .init(pct: u.antigravity.pct, resetsAt: 0), isWeek: false,
-                             a11y: "Antigravity active time", value: u.antigravity.windowHours)
-                        .help("Active time in the last 5h")
-                    LimitHint(source: u.antigravity.source, agent: "Agy", openSettings: openSettings)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: rows > Self.roomyRows ? 3 : 5) {
+                    if claude.isEmpty {
+                        LimitHint(source: u.claude.source, agent: "Claude", openSettings: openSettings)
+                    }
+                    ForEach(claude) { LimitRow(limit: $0) }
+                    if agy.isEmpty {
+                        UsageRow(label: "Agy 5h", pct: u.antigravity.pct, resetsAt: 0, isLong: false,
+                                 a11y: "Antigravity active time", value: u.antigravity.windowHours)
+                            .help("Active time in the last 5h")
+                        LimitHint(source: u.antigravity.source, agent: "Agy", openSettings: openSettings)
+                    }
+                    ForEach(agy) { LimitRow(limit: $0) }
+                    ForEach(others) { LimitRow(limit: $0) }
                 }
             }
         }
     }
 }
 
+/// One limit from the feed's list as a usage row.
+struct LimitRow: View {
+    let limit: NotchFeed.Limit
+
+    var body: some View {
+        let pool = limit.pool.map { $0 == "3p" ? " 3P" : " Gemini" } ?? ""
+        UsageRow(label: limit.label, pct: limit.hasPct ? limit.pct : nil, resetsAt: limit.resetsAt,
+                 isLong: limit.isLong,
+                 a11y: "\(AlertModel.limitAgentName(limit.agent))\(pool) \(AlertModel.windowWord(limit.window))",
+                 value: limit.value)
+    }
+}
+
 struct UsageRow: View {
     let label: String
-    let window: NotchFeed.Usage.Window?
-    let isWeek: Bool
+    /// 0–1, or nil for a count without a known limit (no bar).
+    let pct: Double?
+    let resetsAt: Int64  // unix ms, 0 when unknown
+    /// The window spans days: show the reset's day rather than a countdown.
+    let isLong: Bool
     let a11y: String
     var value: String?
     @Environment(\.notchTheme) private var t
 
     var body: some View {
-        let pct = window?.pct
         HStack(spacing: 6) {
             Text(label)
                 .font(t.mono(9.5, .medium))
@@ -778,11 +800,15 @@ struct UsageRow: View {
             Text(value ?? pctText)
                 .font(t.mono(10, .semibold))
                 .foregroundStyle(t.fg)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .frame(width: 32, alignment: .trailing)
             TimelineView(.periodic(from: .now, by: 30)) { ctx in
                 Text(resetText(now: ctx.date))
                     .font(t.mono(9))
                     .foregroundStyle(t.faint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             .frame(width: 34, alignment: .trailing)
         }
@@ -794,28 +820,30 @@ struct UsageRow: View {
     }
 
     private var pctText: String {
-        guard let w = window else { return "—" }
-        return "\(Int((w.pct * 100).rounded()))%"
+        guard let pct else { return "—" }
+        return "\(Int((pct * 100).rounded()))%"
     }
 
-    /// "2h14m", "38m", or the weekday a weekly window resets.
+    /// "2h14m", "38m", the weekday a weekly window resets, or the date of a
+    /// monthly one.
     private func resetText(now: Date) -> String {
-        guard let w = window, w.resetsAt > 0 else { return "" }
-        let d = Date(timeIntervalSince1970: Double(w.resetsAt) / 1000)
-        if isWeek, d.timeIntervalSince(now) > 86_400 {
+        guard resetsAt > 0 else { return "" }
+        let d = Date(timeIntervalSince1970: Double(resetsAt) / 1000)
+        let ahead = d.timeIntervalSince(now)
+        if isLong, ahead > 86_400 {
             let f = DateFormatter()
-            f.dateFormat = "EEE"
+            f.dateFormat = ahead > 6 * 86_400 ? "MMM d" : "EEE"
             return f.string(from: d)
         }
-        let s = max(0, Int(d.timeIntervalSince(now)))
+        let s = max(0, Int(ahead))
         let h = s / 3600, m = (s % 3600) / 60
         return h > 0 ? "\(h)h\(m)m" : "\(m)m"
     }
 
     private var resetHelp: String {
-        guard let w = window, w.resetsAt > 0 else { return "" }
-        let d = Date(timeIntervalSince1970: Double(w.resetsAt) / 1000)
-        return "resets " + d.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+        guard resetsAt > 0 else { return "" }
+        let d = Date(timeIntervalSince1970: Double(resetsAt) / 1000)
+        return "resets " + d.formatted(.dateTime.month(.abbreviated).day().weekday(.abbreviated).hour().minute())
     }
 }
 
@@ -954,7 +982,8 @@ struct AccentBar: View {
 
 /// Rows that drop below the notch when an agent needs a permission or an
 /// answer. Clicking a row jumps to the agent's window (through makiwm when it
-/// runs); × dismisses it.
+/// runs); × dismisses it. A prompt the agent's hook is holding for the notch
+/// (opt-in) gets Allow once / Deny instead, with exactly what it asked for.
 struct AlertStack: View {
     @ObservedObject var controller: NotchController
     let notchHeight: CGFloat
@@ -963,9 +992,16 @@ struct AlertStack: View {
         VStack(spacing: 0) {
             Spacer().frame(height: notchHeight + 6)
             ForEach(controller.alerts) { a in
-                AlertRow(alert: a, focus: { controller.focus(a) }, dismiss: { controller.dismiss(a) })
-                    .frame(height: NotchMode.alertRowHeight)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                Group {
+                    if a.canDecide {
+                        DecisionRow(alert: a, focus: { controller.focus(a) }, dismiss: { controller.dismiss(a) },
+                                    decide: { allow, done in controller.decide(a, allow: allow, done: done) })
+                    } else {
+                        AlertRow(alert: a, focus: { controller.focus(a) }, dismiss: { controller.dismiss(a) })
+                    }
+                }
+                .frame(height: CGFloat(a.slots) * NotchMode.alertRowHeight)
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
             Spacer(minLength: 0)
         }
@@ -1041,6 +1077,141 @@ struct AlertRow: View {
         .background(RoundedRectangle(cornerRadius: NotchTheme.islandRadius, style: .continuous).fill(hover ? t.veil2 : t.veil))
         .overlay(RoundedRectangle(cornerRadius: NotchTheme.islandRadius, style: .continuous).strokeBorder(t.edge, lineWidth: 1))
         .padding(.vertical, NotchMode.alertRowGap)
+    }
+}
+
+/// A permission prompt the notch can answer: who asks, the exact tool and
+/// command or file, and Allow once / Deny. Clicking the title still jumps to
+/// the agent; × only hides the row (the agent's own prompt follows when the
+/// wait ends).
+struct DecisionRow: View {
+    let alert: NotchFeed.Attention
+    let focus: () -> Void
+    let dismiss: () -> Void
+    let decide: (_ allow: Bool, _ done: @escaping @MainActor (Bool) -> Void) -> Void
+    @State private var busy = false
+    @State private var missed = false
+    @Environment(\.notchTheme) private var t
+
+    private var agent: String { AgentLogo.name(for: alert.source) }
+    private var tool: String { alert.tool ?? "a tool" }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            AccentBar(color: t.yellow)
+            AgentLogo(source: alert.source)
+                .frame(width: 26, height: 26)
+                .padding(.top, 9)
+            VStack(alignment: .leading, spacing: 3) {
+                Button(action: focus) {
+                    Text("\(agent) wants to use \(tool)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(t.fg)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .buttonStyle(.plain)
+                .help("Switch to the agent")
+                HStack(spacing: 4) {
+                    if missed {
+                        Text("No longer waiting. Answer in the agent.").foregroundStyle(t.yellow)
+                    } else {
+                        if !alert.project.isEmpty { Text(alert.project); Text("·") }
+                        SinceText(ms: alert.since)
+                        if let by = alert.decideBy { Text("·"); LeftText(ms: by) }
+                    }
+                }
+                .font(t.mono(9.5))
+                .foregroundStyle(t.fgDim)
+                .lineLimit(1)
+                if let detail = alert.detail, !detail.isEmpty {
+                    // In full, never truncated: canDecide only allows text that fits.
+                    Text(detail)
+                        .font(t.mono(9.5))
+                        .foregroundStyle(t.fg)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: NotchTheme.controlRadius, style: .continuous).fill(t.veil2))
+                        .accessibilityLabel("\(tool): \(detail)")
+                }
+            }
+            .padding(.vertical, 8)
+            VStack(spacing: 5) {
+                DecisionButton(label: "Allow once", color: t.green, disabled: busy || missed) { answer(true) }
+                DecisionButton(label: "Deny", color: t.red, disabled: busy || missed) { answer(false) }
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 8)
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(t.fgDim)
+                    .frame(width: 20, height: 20)
+                    .background(Circle().fill(t.veil2))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help("Hide (the agent will ask again in its own window)")
+            .accessibilityLabel("Hide")
+            .padding(.top, 8)
+            .padding(.trailing, 8)
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(RoundedRectangle(cornerRadius: NotchTheme.islandRadius, style: .continuous).fill(t.veil))
+        .overlay(RoundedRectangle(cornerRadius: NotchTheme.islandRadius, style: .continuous).strokeBorder(t.edge, lineWidth: 1))
+        .padding(.vertical, NotchMode.alertRowGap)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(agent) wants permission to use \(tool)")
+    }
+
+    private func answer(_ allow: Bool) {
+        busy = true
+        decide(allow) { ok in
+            busy = false
+            if !ok { missed = true }
+        }
+    }
+}
+
+/// Allow once / Deny: tinted with the answer's color, filled on hover.
+struct DecisionButton: View {
+    let label: String
+    let color: Color
+    let disabled: Bool
+    let action: () -> Void
+    @State private var hover = false
+    @Environment(\.notchTheme) private var t
+
+    var body: some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(hover && !disabled ? t.onAccent : color)
+                .frame(width: 76, height: 22)
+                .background(RoundedRectangle(cornerRadius: NotchTheme.controlRadius, style: .continuous)
+                    .fill(hover && !disabled ? color : color.opacity(0.14)))
+                .contentShape(RoundedRectangle(cornerRadius: NotchTheme.controlRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.5 : 1)
+        .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+/// "25s left" until a held prompt goes back to the agent, ticking.
+struct LeftText: View {
+    let ms: Int64
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            let s = max(0, Int(ms / 1000) - Int(ctx.date.timeIntervalSince1970))
+            Text("\(s)s left").monospacedDigit()
+        }
     }
 }
 

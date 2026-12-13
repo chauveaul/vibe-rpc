@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +41,10 @@ type NotchFeed struct {
 	Offset float64 `json:"offset"` // 0–1 along the edge
 	// VibeNotch's palette on macOS: auto (noren's when set up) | mono.
 	Theme string `json:"theme"`
+	// The screen VibeNotch uses on macOS: builtin | main | focused.
+	Display string `json:"display"`
+	// Hold "finished" and "limit reset" banners while a macOS Focus is on.
+	QuietDuringFocus bool `json:"quietDuringFocus"`
 
 	// The live Discord card.
 	Status       string `json:"status"` // working|thinking|compacting|notification|shipped|idle|dual|stale|trigger
@@ -59,7 +64,13 @@ type NotchFeed struct {
 
 	Today   notchToday     `json:"today"`
 	Running []notchSession `json:"running"`
-	Usage   notchUsage     `json:"usage"`
+	// Usage is the old Claude + Antigravity shape, kept filled for clients
+	// that predate Limits (the Linux notch and Android app read it).
+	Usage notchUsage `json:"usage"`
+	// Limits is every recorded usage-limit window, one entry per agent and
+	// window, so clients can draw bars and raise alerts for an agent they
+	// have never heard of.
+	Limits []notchLimit `json:"limits"`
 	// Sessions waiting on a permission prompt or a question, newest first.
 	Attention   []notchAttention  `json:"attention"`
 	Finished    []notchFinished   `json:"finished"`
@@ -75,6 +86,15 @@ type notchAttention struct {
 	Since      int64  `json:"since"` // unix ms
 	HostApp    string `json:"hostApp,omitempty"`
 	HostAppPID int32  `json:"hostAppPid,omitempty"`
+	// Set when the notch can answer this prompt (Allow once / Deny, opt-in
+	// via decisions.enabled): send `vibe-rpc decide <requestId> allow|deny`
+	// before decideBy. Tool and Detail are exactly what the agent asked to
+	// run. Optional, so older apps ignore them and keep jumping to the agent.
+	Decidable bool   `json:"decidable,omitempty"`
+	RequestID string `json:"requestId,omitempty"`
+	Tool      string `json:"tool,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+	DecideBy  int64  `json:"decideBy,omitempty"` // unix ms
 }
 
 // notchFinished is a turn an agent just finished, for VibeNotch's short
@@ -136,6 +156,25 @@ type agyUsage struct {
 	WindowActiveMs int64        `json:"windowActiveMs"` // fallback: active in the last 5h
 	WindowHours    string       `json:"windowHours"`
 	Pct            float64      `json:"pct"` // fallback: share of the 5h window spent active, 0–1
+}
+
+// notchLimit is one usage-limit window of one agent.
+type notchLimit struct {
+	// ID names the window for good, e.g. "claude-5h", "agy-gemini-7d",
+	// "codex-week", "copilot-month": clients key "already alerted at 90%"
+	// on it, so it matches the keys VibeNotch used before this list existed.
+	ID       string  `json:"id"`
+	Agent    string  `json:"agent"`          // claude | antigravity | codex | copilot | …
+	Window   string  `json:"window"`         // "5h" | "week" | "month", or a length like "30d"
+	Label    string  `json:"label"`          // short row label, e.g. "Claude 5h", "Copilot mo"
+	Pct      float64 `json:"pct"`            // 0–1
+	ResetsAt int64   `json:"resetsAt"`       // unix ms, 0 when unknown
+	Pool     string  `json:"pool,omitempty"` // Antigravity's "gemini" | "3p"
+	// Value replaces the "42%" text when set, e.g. "37/300" premium requests.
+	Value string `json:"value,omitempty"`
+	// NoPct marks a count without a known limit (Copilot before its monthly
+	// allowance is set): show Value, no bar, no alerts.
+	NoPct bool `json:"noPct,omitempty"`
 }
 
 type notchToday struct {
@@ -227,6 +266,8 @@ func BuildNotchFeed() NotchFeed {
 	f.Enabled = cfg.Notch.Enabled
 	f.Edge, f.Offset = cfg.Notch.DockEdge(), cfg.Notch.DockOffset()
 	f.Theme = cfg.Notch.ThemeName()
+	f.Display = cfg.Notch.DisplayName()
+	f.QuietDuringFocus = cfg.Notch.WantsQuietDuringFocus()
 	f.Today = notchTodayFrom(agg, cfg.Goals.DailyHours, format.BuildVars(st, cfg, agg))
 	f.Attention = listAttention(cfg, now)
 	f.Finished = []notchFinished{}
@@ -253,6 +294,7 @@ func BuildNotchFeed() NotchFeed {
 		agyLim, install.AgyStatusLineState(""), agyModel,
 		now,
 	)
+	f.Limits = buildLimits(f.Usage, limits.LoadCodexFor(cfg), limits.LoadCopilotFor(cfg), now)
 	for _, r := range listRunning(cfg, st.SessionID) {
 		f.Running = append(f.Running, notchSession{
 			Source: r.SourceKey, Project: r.Project, Status: r.Status, StatusText: r.StatusText,
@@ -341,6 +383,104 @@ func buildUsage(agg *scanner.Aggregate, ccLim *limits.Claude, ccStatusLine strin
 		}
 	}
 	return u
+}
+
+// windowName turns a window length into the feed's window name: "5h",
+// "week", "month", or the length itself ("30d" is a month, "2h", "3d").
+func windowName(minutes int) string {
+	switch {
+	case minutes <= 0:
+		return "window"
+	case minutes == 7*24*60:
+		return "week"
+	case minutes >= 28*24*60 && minutes <= 31*24*60:
+		return "month"
+	case minutes%(24*60) == 0:
+		return fmt.Sprintf("%dd", minutes/(24*60))
+	case minutes%60 == 0:
+		return fmt.Sprintf("%dh", minutes/60)
+	}
+	return fmt.Sprintf("%dm", minutes)
+}
+
+// windowShort is a window's name in a row label: "week" reads "7d" like the
+// old Claude rows, "month" reads "mo".
+func windowShort(window string) string {
+	switch window {
+	case "week":
+		return "7d"
+	case "month":
+		return "mo"
+	}
+	return window
+}
+
+// limitAgentShort is an agent's name in a row label.
+func limitAgentShort(agent string) string {
+	switch agent {
+	case "claude":
+		return "Claude"
+	case "antigravity":
+		return "Agy"
+	}
+	return agentLabel(agent)
+}
+
+// fmtRequests prints a premium-request count: whole numbers, or one decimal
+// below 10 since some models cost a fraction of a request.
+func fmtRequests(n float64) string {
+	if n >= 10 || n == math.Trunc(n) {
+		return fmt.Sprintf("%.0f", math.Round(n))
+	}
+	return strconv.FormatFloat(math.Round(n*10)/10, 'f', -1, 64)
+}
+
+// buildLimits lists every recorded usage-limit window: Claude Code's and
+// Antigravity's from the usage they already report (so both shapes agree),
+// then Codex's and Copilot's.
+func buildLimits(u notchUsage, codex *limits.Codex, copilot *limits.Copilot, now time.Time) []notchLimit {
+	out := []notchLimit{}
+	add := func(id, agent, window, pool string, w *usageWindow) {
+		if w == nil {
+			return
+		}
+		out = append(out, notchLimit{
+			ID: id, Agent: agent, Window: window, Pool: pool,
+			Label: limitAgentShort(agent) + " " + windowShort(window),
+			Pct:   w.Pct, ResetsAt: w.ResetsAt,
+		})
+	}
+	if u.Claude.Source == "statusline" {
+		add("claude-5h", "claude", "5h", "", u.Claude.Session)
+		add("claude-7d", "claude", "week", "", u.Claude.Week)
+	}
+	if a := u.Antigravity; a.Source == "statusline" {
+		pool := a.Pool
+		if pool == "" {
+			pool = "gemini"
+		}
+		add("agy-"+pool+"-5h", "antigravity", "5h", pool, a.Session)
+		add("agy-"+pool+"-7d", "antigravity", "week", pool, a.Week)
+	}
+	for _, w := range codex.Windows() {
+		name := windowName(w.Minutes)
+		add("codex-"+name, "codex", name, "", convertWindow(&w.Window, now))
+	}
+	if copilot != nil {
+		l := notchLimit{
+			ID: "copilot-month", Agent: "copilot", Window: "month",
+			Label: limitAgentShort("copilot") + " " + windowShort("month"), ResetsAt: copilot.ResetsAt * 1000,
+		}
+		if pct := copilot.UsedPct(); pct >= 0 {
+			l.Pct = math.Max(0, math.Min(1, pct/100))
+			l.Value = fmtRequests(copilot.Used) + "/" + strconv.Itoa(copilot.Allowance)
+		} else {
+			l.NoPct = true
+			l.Value = fmtRequests(copilot.Used) + " req"
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 // limitResetMaxAge keeps reset events available across overnight sleep or a
@@ -489,6 +629,10 @@ func listAttention(cfg config.Config, now time.Time) []notchAttention {
 		}
 		if a.Text == "" {
 			a.Text = "Needs your attention"
+		}
+		if cfg.Decisions.Enabled && a.Kind == "permission" && s.DecisionID != "" && now.UnixMilli() < s.DecisionUntil {
+			a.Decidable, a.RequestID, a.DecideBy = true, s.DecisionID, s.DecisionUntil
+			a.Tool, a.Detail = s.DecisionTool, s.DecisionDetail
 		}
 		out = append(out, a)
 	}

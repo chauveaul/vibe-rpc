@@ -1,0 +1,201 @@
+{
+  "version": "2.11.2",
+  "enabled": true,
+  "daemonUp": true,
+  "paused": true,
+  "pausedUntil": 1780326900000,
+  "edge": "left",
+  "offset": 0.25,
+  "theme": "mono",
+  "display": "focused",
+  "quietDuringFocus": true,
+  "status": "working",
+  "statusLabel": "Editing main.go",
+  "active": true,
+  "appName": "Claude Code",
+  "details": "Editing main.go",
+  "state": "demo-app · Opus 4.5",
+  "source": "claude",
+  "model": "Opus 4.5",
+  "project": "demo-app",
+  "sessionStart": 1780321680000,
+  "gifPath": "/tmp/vibe-rpc-fixture/gifs/working.gif",
+  "gifUrl": "https://example.com/vibe-rpc/working.gif",
+  "antigravity": true,
+  "claude": true,
+  "today": {
+    "hours": "3.2h",
+    "activeMs": 11520000,
+    "prompts": 42,
+    "tokens": "1.2M",
+    "cost": "$4.20",
+    "streak": 9,
+    "goalLabel": "3.2h / 4h · 80%",
+    "goalPct": 0.8,
+    "dualHours": "0.5h"
+  },
+  "running": [
+    {
+      "source": "claude",
+      "project": "demo-app",
+      "status": "working",
+      "statusText": "Working",
+      "doing": "Editing main.go",
+      "elapsed": "42m",
+      "onDiscord": true
+    },
+    {
+      "source": "antigravity",
+      "project": "sample-api",
+      "status": "thinking",
+      "statusText": "Thinking",
+      "elapsed": "7m",
+      "onDiscord": false
+    }
+  ],
+  "usage": {
+    "claude": {
+      "source": "statusline",
+      "session": {
+        "pct": 0.42,
+        "resetsAt": 1780331400000
+      },
+      "week": {
+        "pct": 0.91,
+        "resetsAt": 1780583400000
+      },
+      "updatedAt": 1780324140000
+    },
+    "antigravity": {
+      "source": "statusline",
+      "pool": "gemini",
+      "session": {
+        "pct": 0.15,
+        "resetsAt": 1780335000000
+      },
+      "week": {
+        "pct": 0.33,
+        "resetsAt": 1780756200000
+      },
+      "updatedAt": 1780324080000,
+      "windowActiveMs": 5400000,
+      "windowHours": "1.5h",
+      "pct": 0.3
+    }
+  },
+  "limits": [
+    {
+      "id": "claude-5h",
+      "agent": "claude",
+      "window": "5h",
+      "label": "Claude 5h",
+      "pct": 0.42,
+      "resetsAt": 1780331400000
+    },
+    {
+      "id": "claude-7d",
+      "agent": "claude",
+      "window": "week",
+      "label": "Claude 7d",
+      "pct": 0.91,
+      "resetsAt": 1780583400000
+    },
+    {
+      "id": "agy-gemini-5h",
+      "agent": "antigravity",
+      "window": "5h",
+      "label": "Agy 5h",
+      "pct": 0.15,
+      "resetsAt": 1780335000000,
+      "pool": "gemini"
+    },
+    {
+      "id": "agy-gemini-7d",
+      "agent": "antigravity",
+      "window": "week",
+      "label": "Agy 7d",
+      "pct": 0.33,
+      "resetsAt": 1780756200000,
+      "pool": "gemini"
+    },
+    {
+      "id": "codex-5h",
+      "agent": "codex",
+      "window": "5h",
+      "label": "Codex 5h",
+      "pct": 0.64,
+      "resetsAt": 1780329600000
+    },
+    {
+      "id": "codex-week",
+      "agent": "codex",
+      "window": "week",
+      "label": "Codex 7d",
+      "pct": 0.2,
+      "resetsAt": 1780669800000
+    },
+    {
+      "id": "copilot-month",
+      "agent": "copilot",
+      "window": "month",
+      "label": "Copilot mo",
+      "pct": 0,
+      "resetsAt": 1782864000000,
+      "value": "37 req",
+      "noPct": true
+    }
+  ],
+  "attention": [
+    {
+      "id": "sess-a1:1780324170000",
+      "source": "claude",
+      "project": "demo-app",
+      "kind": "permission",
+      "text": "Run go test ./...",
+      "since": 1780324170000,
+      "hostApp": "/Applications/Terminal.app",
+      "hostAppPid": 4242,
+      "decidable": true,
+      "requestId": "abcdefghijklmnopqrstuvwx23",
+      "tool": "Bash",
+      "detail": "go test ./...",
+      "decideBy": 1780324230000
+    },
+    {
+      "id": "sess-b2:1780324110000",
+      "source": "antigravity",
+      "project": "sample-api",
+      "kind": "question",
+      "text": "Which database should I use?",
+      "since": 1780324110000
+    }
+  ],
+  "finished": [
+    {
+      "id": "sess-c3:1780324195000",
+      "source": "codex",
+      "project": "demo-app",
+      "at": 1780324195000,
+      "turnMs": 95000,
+      "hostApp": "/Applications/Terminal.app",
+      "hostAppPid": 4243
+    }
+  ],
+  "limitResets": [
+    {
+      "id": "claude-5h:1780323600",
+      "source": "claude",
+      "window": "5h",
+      "resetAt": 1780323600000,
+      "prevPct": 87
+    },
+    {
+      "id": "agy-gemini-7d:1780320600",
+      "source": "antigravity",
+      "pool": "gemini",
+      "window": "7d",
+      "resetAt": 1780320600000,
+      "prevPct": 64
+    }
+  ]
+}

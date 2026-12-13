@@ -164,6 +164,22 @@
               <div class="q-hint">{{.Quotas.AgyHint}}</div>
             {{end}}
           </div>
+          {{range .Quotas.OtherGroups}}
+            <div class="quota-group">
+              <div class="quota-sub">{{.Title}}</div>
+              {{range .Bars}}
+                <div class="q-row">
+                  <span class="q-label">{{.Label}}</span>
+                  <span class="q-track"><span class="q-fill {{.Level}}" style="width:{{.Pct}}%"></span></span>
+                  <span class="q-val num">{{.Value}}</span>
+                  <span class="q-reset">{{.Reset}}</span>
+                </div>
+              {{end}}
+              {{if .Hint}}
+                <div class="q-hint">{{.Hint}}</div>
+              {{end}}
+            </div>
+          {{end}}
         </div>
       </div>
 

@@ -1,0 +1,59 @@
+name: Bug report
+description: Something in vibe-rpc, VibeNotch or the Android app doesn't work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you saw instead. Screenshots help.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Discord card
+        - Hooks or setup
+        - Stats, dashboard or terminal UI
+        - VibeNotch (macOS)
+        - VibeNotch (Linux)
+        - Android app
+        - statusline, waybar or noren
+        - Install or upgrade
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: agents
+    attributes:
+      label: Agents involved
+      multiple: true
+      options: [Antigravity, Claude Code, OpenCode, Codex, Copilot CLI, jcode]
+  - type: input
+    id: version
+    attributes:
+      label: vibe-rpc version
+      description: Output of `vibe-rpc --version`.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and how you installed vibe-rpc
+      placeholder: macOS 26.1 (MacBook Pro, notch), Homebrew
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: vibe-rpc doctor
+      description: Output of `vibe-rpc doctor`. Remove anything you'd rather not share (paths, project names).
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The relevant part of `vibe-rpc logs` (and `vibenotch.log` in the state directory for the Linux notch).
+      render: text

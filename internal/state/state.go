@@ -61,6 +61,14 @@ type SessionState struct {
 	// Antigravity: what the tool call in progress would ask permission for,
 	// shown if the CLI's log says it surfaced a confirmation (see agylog).
 	PendingToolText string `json:"pendingToolText,omitempty"`
+	// A permission prompt VibeNotch can answer (Allow once / Deny): the hook
+	// waiting for the answer listens under this request id until
+	// DecisionUntil (unix ms). DecisionTool and DecisionDetail are exactly
+	// what the agent asked to run, shown next to the buttons.
+	DecisionID     string `json:"decisionId,omitempty"`
+	DecisionTool   string `json:"decisionTool,omitempty"`
+	DecisionDetail string `json:"decisionDetail,omitempty"`
+	DecisionUntil  int64  `json:"decisionUntil,omitempty"`
 	// The GUI app hosting the agent (terminal or editor), found by walking
 	// the process tree; used to hide alerts while that app is frontmost.
 	HostApp            string         `json:"hostApp,omitempty"`

@@ -7,6 +7,7 @@ import (
 
 	"github.com/chauveaul/vibe-rpc/internal/daemon"
 	"github.com/chauveaul/vibe-rpc/internal/hook"
+	"github.com/chauveaul/vibe-rpc/internal/notch"
 	"github.com/chauveaul/vibe-rpc/internal/paths"
 	"github.com/chauveaul/vibe-rpc/internal/server"
 	"github.com/chauveaul/vibe-rpc/internal/tui"
@@ -16,6 +17,7 @@ func main() {
 	// Wired here rather than in newRootCmd so tests can build the command
 	// tree without hooks being able to spawn a daemon.
 	hook.EnsureDaemonFn = daemon.EnsureRunning
+	hook.DecisionUIUp = notch.Running
 	daemon.MobileHandlerFn = server.NewMobileHandler
 
 	if err := newRootCmd().Execute(); err != nil {
@@ -51,9 +53,11 @@ func newRootCmd() *cobra.Command {
 		newUpgradeCmd(),
 		newNotchCmd(),
 		newNotchFeedCmd(),
+		newNotchTrayCmd(),
 		newMobileCmd(),
 		newReadmeSyncCmd(),
 		newHookCmd(),
+		newDecideCmd(),
 		newStatusCmd(),
 		newTodayCmd(),
 		newWeekCmd(),

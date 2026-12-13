@@ -212,6 +212,7 @@ func TestSettingsAutomationSections(t *testing.T) {
 	form.Set("goalWeeklyHours", "20")
 	form.Set("budgetMonthly", "150")
 	form.Set("budgetWarnPct", "75")
+	form.Set("copilotPremiumRequests", "300")
 	form.Set("webhookUrl", hook.URL)
 	form["webhookOn"] = []string{"shipped", "stale"}
 	form.Set("triggerFrameSec", "30")
@@ -227,7 +228,7 @@ func TestSettingsAutomationSections(t *testing.T) {
 	if cfg.Goals.DailyHours != 4.5 || cfg.Goals.DailyPrompts != 0 || cfg.Goals.WeeklyHours != 20 {
 		t.Fatalf("goals not persisted: %+v", cfg.Goals)
 	}
-	if cfg.Budget.Monthly != 150 || cfg.Budget.WarnAtPct != 75 {
+	if cfg.Budget.Monthly != 150 || cfg.Budget.WarnAtPct != 75 || cfg.Budget.CopilotPremiumRequests != 300 {
 		t.Fatalf("budget not persisted: %+v", cfg.Budget)
 	}
 	if cfg.Webhook.URL != hook.URL || strings.Join(cfg.Webhook.On, ",") != "shipped,stale" {
@@ -241,7 +242,7 @@ func TestSettingsAutomationSections(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:47475/settings", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	for _, want := range []string{`name="goalDailyHours" value="4.5"`, `value="^git push"`, `value="stale" checked`} {
+	for _, want := range []string{`name="goalDailyHours" value="4.5"`, `name="copilotPremiumRequests" value="300"`, `value="^git push"`, `value="stale" checked`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Fatalf("settings page missing %q", want)
 		}

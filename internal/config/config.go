@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/chauveaul/vibe-rpc/internal/paths"
 )
@@ -146,6 +147,10 @@ type GoalsConfig struct {
 type BudgetConfig struct {
 	Monthly   float64 `json:"monthly,omitempty"`
 	WarnAtPct int     `json:"warnAtPct,omitempty"`
+	// CopilotPremiumRequests is the Copilot plan's monthly premium-request
+	// allowance (e.g. 300 on Pro). Copilot CLI doesn't store it locally, so
+	// the Copilot limit bar needs it to show a percentage; 0 shows a count.
+	CopilotPremiumRequests int `json:"copilotPremiumRequests,omitempty"`
 }
 
 type WebhookConfig struct {
@@ -186,6 +191,14 @@ type NotchConfig struct {
 	// noren's @define-color palette when noren is set up, else "mono";
 	// "mono" always uses the built-in monochrome glass.
 	Theme string `json:"theme,omitempty"`
+	// Display is the screen VibeNotch uses on macOS: "builtin" (the default:
+	// the notched built-in display, else the main one, e.g. with the lid
+	// closed), "main" (the display with the menu bar) or "focused" (follows
+	// makiwm's focused output).
+	Display string `json:"display,omitempty"`
+	// QuietDuringFocus holds "finished" and "limit reset" banners while a
+	// macOS Focus (Do Not Disturb, Work, …) is on. Unset means on.
+	QuietDuringFocus *bool `json:"quietDuringFocus,omitempty"`
 }
 
 // DefaultMobilePort is the LAN port the daemon listens on when the Android
@@ -363,6 +376,33 @@ func (n NotchConfig) ThemeName() string {
 	return "auto"
 }
 
+// NotchDisplays are the screens VibeNotch can pick on macOS.
+var NotchDisplays = []string{"builtin", "main", "focused"}
+
+// ValidNotchDisplay reports whether d is one of NotchDisplays.
+func ValidNotchDisplay(d string) bool {
+	for _, x := range NotchDisplays {
+		if d == x {
+			return true
+		}
+	}
+	return false
+}
+
+// DisplayName is the screen VibeNotch uses on macOS ("builtin" unless set).
+func (n NotchConfig) DisplayName() string {
+	if ValidNotchDisplay(n.Display) {
+		return n.Display
+	}
+	return "builtin"
+}
+
+// WantsQuietDuringFocus reports whether banners wait out a macOS Focus
+// (default on).
+func (n NotchConfig) WantsQuietDuringFocus() bool {
+	return n.QuietDuringFocus == nil || *n.QuietDuringFocus
+}
+
 // DockEdge is the edge VibeNotch docks to on Linux ("top" unless set).
 func (n NotchConfig) DockEdge() string {
 	if ValidNotchEdge(n.Edge) {
@@ -385,6 +425,51 @@ func (n NotchConfig) WantsFinishAlerts() bool { return n.FinishAlerts == nil || 
 // WantsLimitResetAlerts reports whether limit-reset banners are on (default on).
 func (n NotchConfig) WantsLimitResetAlerts() bool {
 	return n.LimitResetAlerts == nil || *n.LimitResetAlerts
+}
+
+// DecisionsConfig lets VibeNotch answer an agent's permission prompt (Allow
+// once / Deny). Off by default: while it is on, the agent's hook holds the
+// prompt for up to TimeoutSec waiting for an answer from the notch, then
+// falls back to the agent's own prompt. Nothing is ever allowed on a timeout.
+type DecisionsConfig struct {
+	Enabled bool `json:"enabled"`
+	// TimeoutSec is how long the hook waits for an answer; 0 means
+	// DefaultDecisionTimeoutSec.
+	TimeoutSec int `json:"timeoutSec,omitempty"`
+}
+
+const (
+	DefaultDecisionTimeoutSec = 30
+	MinDecisionTimeoutSec     = 5
+	// MaxDecisionTimeoutSec stays well under the agents' own hook timeouts
+	// (Claude Code allows a command hook 600 s), and the terminal prompt
+	// waits behind the hook, so a long wait only delays it.
+	MaxDecisionTimeoutSec = 120
+)
+
+// Timeout is how long a hook waits for a decision; 0 when decisions are off.
+func (d DecisionsConfig) Timeout() time.Duration {
+	if !d.Enabled {
+		return 0
+	}
+	sec := d.TimeoutSec
+	switch {
+	case sec <= 0:
+		sec = DefaultDecisionTimeoutSec
+	case sec < MinDecisionTimeoutSec:
+		sec = MinDecisionTimeoutSec
+	case sec > MaxDecisionTimeoutSec:
+		sec = MaxDecisionTimeoutSec
+	}
+	return time.Duration(sec) * time.Second
+}
+
+// EffectiveTimeoutSec is the wait shown in Settings (the default when unset).
+func (d DecisionsConfig) EffectiveTimeoutSec() int {
+	if d.TimeoutSec <= 0 {
+		return DefaultDecisionTimeoutSec
+	}
+	return d.TimeoutSec
 }
 
 type PrivacyConfig struct {
@@ -477,6 +562,7 @@ type Config struct {
 	TriggerFrameSec         int                  `json:"triggerFrameSec"`
 	Privacy                 PrivacyConfig        `json:"privacy"`
 	Notch                   NotchConfig          `json:"notch"`
+	Decisions               DecisionsConfig      `json:"decisions"`
 	Mobile                  MobileConfig         `json:"mobile"`
 	ReadmeSync              ReadmeSyncConfig     `json:"readmeSync,omitempty"`
 	ShowElapsed             *bool                `json:"showElapsed,omitempty"`
@@ -830,6 +916,9 @@ func Validate(cfg Config) error {
 	if cfg.Budget.WarnAtPct < 0 || cfg.Budget.WarnAtPct > 100 {
 		return errors.New("Budget warning must be between 0 and 100%")
 	}
+	if cfg.Budget.CopilotPremiumRequests < 0 {
+		return errors.New("Copilot premium requests must be 0 (off) or greater")
+	}
 	if u := strings.ToLower(strings.TrimSpace(cfg.Webhook.URL)); u != "" && !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 		return errors.New("Webhook URL must start with http:// or https://")
 	}
@@ -842,8 +931,14 @@ func Validate(cfg Config) error {
 	if cfg.Notch.Theme != "" && !ValidNotchTheme(cfg.Notch.Theme) {
 		return errors.New("VibeNotch theme must be auto or mono")
 	}
+	if cfg.Notch.Display != "" && !ValidNotchDisplay(cfg.Notch.Display) {
+		return errors.New("VibeNotch display must be builtin, main or focused")
+	}
 	if o := cfg.Notch.Offset; o != nil && (math.IsNaN(*o) || *o < 0 || *o > 1) {
 		return errors.New("VibeNotch position must be between 0 and 1")
+	}
+	if t := cfg.Decisions.TimeoutSec; t != 0 && (t < MinDecisionTimeoutSec || t > MaxDecisionTimeoutSec) {
+		return fmt.Errorf("Notch decision timeout must be between %d and %d seconds", MinDecisionTimeoutSec, MaxDecisionTimeoutSec)
 	}
 	if cfg.ReadmeSync.Enabled && strings.TrimSpace(cfg.ReadmeSync.Remote) == "" {
 		return errors.New("README sync needs a remote repository (e.g. owner/repo or git URL)")

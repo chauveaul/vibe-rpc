@@ -1,0 +1,16 @@
+/* noren's own palette names: one to one with VibeNotch's tokens. */
+@define-color bg        #11131a;
+@define-color fg        #e6e9ef;
+@define-color fg-dim    #a5adcb;
+@define-color edge      alpha(@fg, 0.2);
+@define-color veil      rgba(230, 233, 239, 0.05);
+@define-color veil2     rgba(230, 233, 239, 10%);
+@define-color accent    #8aadf4;
+@define-color on-accent #0b0d12;
+@define-color green     #a6da95;
+@define-color yellow    #eed49f;
+@define-color orange    #f5a97f;
+@define-color red       #ed8796;
+@define-color blue      #7dc4e4;
+@define-color magenta   #c6a0f6;
+@define-color pink      #f5bde6;

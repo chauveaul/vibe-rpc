@@ -1,0 +1,14 @@
+/* Catppuccin Mocha as waybar themes ship it: none of noren's names. */
+@define-color base      #1e1e2e;
+@define-color text      #cdd6f4;
+@define-color subtext0  #a6adc8;
+@define-color lavender  #b4befe;
+@define-color peach     #fab387;
+@define-color yellow    #f9e2af;
+@define-color red       #f38ba8;
+@define-color green     #a6e3a1;
+@define-color sapphire  #74c7ec;
+@define-color mauve     #cba6f7;
+@define-color flamingo  #f2cdcd;
+
+window#waybar { background: alpha(@base, 0.9); color: @text; }

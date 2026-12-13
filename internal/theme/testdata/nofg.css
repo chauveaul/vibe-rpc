@@ -1,0 +1,4 @@
+/* A palette fragment with nothing to draw text in. */
+@define-color red #ff0000;
+@define-color green #00ff00;
+window#waybar { background: #000; }

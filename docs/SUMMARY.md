@@ -28,4 +28,5 @@
   - [0004: Direct-LAN mobile](adr/0004-mobile-direct-lan.md)
   - [0005: GIFs from jsDelivr](adr/0005-gifs-from-jsdelivr.md)
   - [0006: VibeNotch theming](adr/0006-vibenotch-theming.md)
+  - [0007: VibeNotch signing](adr/0007-vibenotch-signing.md)
   - [Template](adr/0000-template.md)

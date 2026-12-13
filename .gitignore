@@ -13,3 +13,6 @@ config.json
 /.playwright-mcp/
 /dist/
 __pycache__/
+
+# mdBook output
+/book/

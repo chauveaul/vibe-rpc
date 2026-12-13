@@ -184,7 +184,7 @@ func ReconnectPlan(delayMs int64, absent bool) (waitMs int64, nextDelayMs int64)
 	if step > capMs {
 		step = capMs
 	}
-	wait := int64(math.Round(float64(step) * (0.7 + rand.Float64()*0.6)))
+	wait := int64(math.Round(float64(step) * (0.7 + rand.Float64()*0.6))) //nolint:gosec // G404: reconnect jitter, not a secret
 	next := step * 2
 	if next > capMs {
 		next = capMs

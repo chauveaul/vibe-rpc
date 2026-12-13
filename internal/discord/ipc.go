@@ -137,7 +137,7 @@ func EncodeFrame(op uint32, payload any) ([]byte, error) {
 	}
 	buf := bytes.NewBuffer(make([]byte, 0, 8+len(body)))
 	_ = binary.Write(buf, binary.LittleEndian, op)
-	_ = binary.Write(buf, binary.LittleEndian, uint32(len(body)))
+	_ = binary.Write(buf, binary.LittleEndian, uint32(len(body))) //nolint:gosec // G115: a Discord payload is a few KB, far below 4 GiB
 	buf.Write(body)
 	return buf.Bytes(), nil
 }

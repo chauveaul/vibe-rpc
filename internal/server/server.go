@@ -99,7 +99,7 @@ var BuiltinGifs = []struct {
 
 // ExportGifs writes all embedded Antigravity animated GIFs to dir.
 func ExportGifs(dir string) ([]string, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: GIFs exported to a folder the user picked
 		return nil, err
 	}
 	var written []string
@@ -109,7 +109,7 @@ func ExportGifs(dir string) ([]string, error) {
 			return written, err
 		}
 		out := filepath.Join(dir, g.File)
-		if err := os.WriteFile(out, b, 0o644); err != nil {
+		if err := os.WriteFile(out, b, 0o644); err != nil { //nolint:gosec // G306: GIFs exported to a folder the user picked
 			return written, err
 		}
 		written = append(written, out)
@@ -462,7 +462,7 @@ func renderActivitySVG(rows []stats.WeekRow) template.HTML {
   <polyline points="%s" fill="none" class="line" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
   %s
 </svg>`, area, poly, dots.String())
-	return template.HTML(svg)
+	return template.HTML(svg) //nolint:gosec // G203: the SVG holds only numbers we formatted
 }
 
 func renderChurnSVG(agg *scanner.Aggregate) template.HTML {
@@ -498,7 +498,7 @@ func renderChurnSVG(agg *scanner.Aggregate) template.HTML {
 		}
 	}
 	b.WriteString(`</svg>`)
-	return template.HTML(b.String())
+	return template.HTML(b.String()) //nolint:gosec // G203: the SVG holds only numbers and day keys we formatted
 }
 
 func topMapRows(m map[string]int, limit int, pretty func(string) string) []lbRow {
@@ -1236,7 +1236,7 @@ func handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 		"PreviewBecameDual":   effStatus == "dual" && selStatus != "dual",
 		"PreviewImageInput":   previewImageInput(selAgent, selStatus, effStatus),
 		"PreviewAppLive":      !previewSt.ClaudeActive || !cfg.IsDynamicAppName(),
-		"PreviewVarsJSON":     template.JS(varsJSONSafe),
+		"PreviewVarsJSON":     template.JS(varsJSONSafe), //nolint:gosec // G203: json.Marshal escapes <, > and &, and </ is escaped above
 		"StatusDetails":       stTpl.Details,
 		"StatusState":         stTpl.State,
 		"StatusImage":         curImg,
@@ -1937,7 +1937,7 @@ func handleAPIInsights(w http.ResponseWriter, _ *http.Request) {
 func handleAPIBadge(w http.ResponseWriter, r *http.Request) {
 	_, agg, _ := loadLive()
 	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
-	_, _ = w.Write([]byte(stats.BadgeSVG(agg, r.URL.Query().Get("metric"))))
+	_, _ = w.Write([]byte(stats.BadgeSVG(agg, r.URL.Query().Get("metric")))) //nolint:gosec // G705: BadgeSVG HTML-escapes its text, and metric only picks a case
 }
 
 func handleAPICard(w http.ResponseWriter, _ *http.Request) {

@@ -80,7 +80,7 @@ func InstallCopilotHooks(binPath string) (bool, error) {
 	if orig, err := os.ReadFile(p); err == nil && bytes.Equal(orig, out) {
 		return false, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // G301: the agent's own config dir, with the mode it would use
 		return false, err
 	}
 	return true, paths.WriteFileAtomic(p, out, 0o644)

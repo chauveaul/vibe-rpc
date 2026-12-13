@@ -97,7 +97,7 @@ func newStatcardsCmd() *cobra.Command {
 				svg = stats.PosterCardSVG(agg)
 			}
 			if cardOut != "" {
-				return os.WriteFile(cardOut, []byte(svg), 0o644)
+				return os.WriteFile(cardOut, []byte(svg), 0o644) //nolint:gosec // G306: a file the user asked for, readable like any other
 			}
 			fmt.Println(svg)
 			return nil

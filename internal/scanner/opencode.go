@@ -43,7 +43,7 @@ var openCodeQuery = func(bin, sql string) ([]map[string]any, error) {
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	cmd := exec.CommandContext(ctx, bin, "db", "--pure", "--format", "json", sql)
+	cmd := exec.CommandContext(ctx, bin, "db", "--pure", "--format", "json", sql) //nolint:gosec // G204: the opencode binary found on PATH, with a fixed query
 	cmd.Stdout = f
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("opencode db: %w", err)

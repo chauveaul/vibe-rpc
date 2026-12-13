@@ -107,7 +107,7 @@ func writeEmbedded() error {
 		if old, err := os.ReadFile(p); err == nil && bytes.Equal(old, b) {
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // G301: our own Python package under the data dir in $HOME
 			return err
 		}
 		if err := paths.WriteFileAtomic(p, b, 0o644); err != nil {
@@ -138,7 +138,7 @@ func linuxProblem(exe string) string {
 	if err != nil {
 		return "VibeNotch needs Python 3 with PyGObject and GTK 3. " + DepsHint
 	}
-	if exec.Command(py, "-c", depCheck).Run() != nil {
+	if exec.Command(py, "-c", depCheck).Run() != nil { //nolint:gosec // G204: python3 from PATH with a fixed import check
 		return "VibeNotch needs PyGObject and GTK 3 for Python 3. " + DepsHint
 	}
 	return ""
@@ -189,9 +189,9 @@ func launchLinux(exe string) (string, error) {
 		if err != nil {
 			return app, err
 		}
-		cmd = exec.Command(py, app, "--vibe-rpc", exe)
+		cmd = exec.Command(py, app, "--vibe-rpc", exe) //nolint:gosec // G204: runs our own notch app with our own binary's path
 	} else {
-		cmd = exec.Command(app, "--vibe-rpc", exe)
+		cmd = exec.Command(app, "--vibe-rpc", exe) //nolint:gosec // G204: runs our own notch app with our own binary's path
 	}
 	cmd.Env = env
 	if err := startApp(cmd); err != nil {

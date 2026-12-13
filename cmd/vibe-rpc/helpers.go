@@ -31,11 +31,11 @@ func openBrowserNow(u string) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("open", u)
+		cmd = exec.Command("open", u) //nolint:gosec // G204: u is the 127.0.0.1 dashboard URL built in cmd_serve.go
 	case "windows":
-		cmd = exec.Command("cmd", "/c", "start", u)
+		cmd = exec.Command("cmd", "/c", "start", u) //nolint:gosec // G204: u is the 127.0.0.1 dashboard URL built in cmd_serve.go
 	default:
-		cmd = exec.Command("xdg-open", u)
+		cmd = exec.Command("xdg-open", u) //nolint:gosec // G204: u is the 127.0.0.1 dashboard URL built in cmd_serve.go
 	}
 	_ = cmd.Run()
 }

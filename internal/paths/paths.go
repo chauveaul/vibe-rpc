@@ -37,7 +37,7 @@ func migrateOnce(oldDir, newDir string) {
 		return
 	}
 	if fi, err := os.Stat(oldDir); err == nil && fi.IsDir() {
-		_ = os.MkdirAll(filepath.Dir(newDir), 0o755)
+		_ = os.MkdirAll(filepath.Dir(newDir), 0o755) //nolint:gosec // G301: the parent of the data dir, e.g. ~/.config, which everyone creates 0755
 		_ = os.Rename(oldDir, newDir)
 	}
 }
@@ -187,7 +187,7 @@ func EnsurePrivateDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	_ = os.Chmod(dir, 0o700)
+	_ = os.Chmod(dir, 0o700) //nolint:gosec // G302: dir is a directory and 0700 is owner-only
 	return nil
 }
 

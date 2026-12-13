@@ -994,7 +994,7 @@ func refreshHostApp(s *state.SessionState) {
 	if s.HostAppPID > 0 && proc.Alive(s.HostAppPID) {
 		return
 	}
-	s.HostApp, s.HostAppPID = proc.HostApp(int32(os.Getppid()))
+	s.HostApp, s.HostAppPID = proc.HostApp(int32(os.Getppid())) //nolint:gosec // G115: pids fit in int32 on every OS we support
 }
 
 // firstPatchFile returns the first file named in a Codex apply_patch body.

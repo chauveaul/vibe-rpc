@@ -76,6 +76,16 @@ prompts), `limit90`, `limit95`, `limit100`, `finished` and `reset`. `VIBENOTCH_D
 logs button actions to the file instead of running them. `VIBE_RPC_BIN` points either app at a
 vibe-rpc binary when `--vibe-rpc` isn't given.
 
+The notch screenshots in `assets/screenshots/notch-*.png` come from VibeNotch's snapshot mode,
+which renders each shape offscreen (SwiftUI `ImageRenderer`, 2x, transparent outside the shape)
+from a fixed demo feed (`Sources/VibeNotch/Snapshot.swift`) and exits: no window, socket or feed
+process, and nothing read from the screen. From the repo root:
+`macos/VibeNotch/.build/debug/VibeNotch --snapshot assets/screenshots` after `swift build` in
+`macos/VibeNotch` (or `cd macos/VibeNotch && swift run VibeNotch --snapshot ../../assets/screenshots`).
+It writes `notch-{live,expanded,alerts,decide,limit,limit-reset,finished}.png` in mono and the
+same names with `-palette` in a fixed noren-style palette; `--theme mono|palette` writes one set.
+Agent logos come from the apps installed on the machine, as in the real notch.
+
 ## Tests
 
 Go tests sit next to the code (`internal/<pkg>/*_test.go`, `cmd/vibe-rpc/*_test.go`). Tests that

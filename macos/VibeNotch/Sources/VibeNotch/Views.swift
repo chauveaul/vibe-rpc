@@ -49,71 +49,113 @@ struct NotchShape: Shape {
 
 // MARK: - Root
 
+/// What the notch's buttons and rows do. The app wires them to
+/// NotchController; `--snapshot` renders with the no-op defaults.
+struct NotchActions {
+    var open: @MainActor (_ page: String) -> Void = { _ in }
+    var pauseToggle: @MainActor () -> Void = {}
+    var focus: @MainActor (NotchFeed.Attention) -> Void = { _ in }
+    var dismiss: @MainActor (NotchFeed.Attention) -> Void = { _ in }
+    var decide: @MainActor (NotchFeed.Attention, _ allow: Bool, _ done: @escaping @MainActor (Bool) -> Void) -> Void = { _, _, done in done(false) }
+}
+
+/// Everything a shape draws, as plain values: the controller's state in the
+/// app, a fixed demo in `--snapshot`.
+struct NotchState {
+    var mode: NotchMode
+    var geometry: NotchGeometry
+    var feed: NotchFeed?
+    var problem: String?
+    var alerts: [NotchFeed.Attention] = []
+    var limitAlerts: [LimitAlert] = []
+}
+
 struct NotchRootView: View {
     @ObservedObject var controller: NotchController
     @ObservedObject var feed: FeedClient
     @ObservedObject var noren: NorenBridge
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let t = noren.theme
-        let g = controller.geometry
         let mode = controller.mode
-        let size = mode.size(for: g)
         let expanded = mode == .expanded
-        let isAlert: Bool = {
-            switch mode {
-            case .alert, .limitAlert: return true
-            default: return false
-            }
-        }()
-        let shape = NotchShape(
-            topRadius: expanded ? NotchMode.expandedFlare : (isAlert ? NotchMode.alertFlare : NotchMode.liveFlare),
-            bottomRadius: expanded ? NotchMode.expandedRadius : (isAlert ? NotchMode.alertRadius : NotchMode.liveRadius))
-
         VStack(spacing: 0) {
-            ZStack(alignment: .top) {
-                shape.fill(Color.black)
-
-                // An island edge around the grown silhouette, fading in below
-                // the menu bar so the top still melts into the hardware notch.
-                if expanded || isAlert {
-                    shape
-                        .stroke(t.edge, lineWidth: 2)
-                        .mask(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .clear, location: 0),
-                                    .init(color: .white, location: min(0.9, (g.notchHeight + 6) / max(size.height, 1))),
-                                ], startPoint: .top, endPoint: .bottom)
-                        )
-                        .transition(.opacity)
+            NotchSilhouette(state: controller.state, actions: controller.actions)
+                .shadow(color: .black.opacity(expanded ? 0.55 : (mode.isAlert ? 0.4 : 0)), radius: expanded ? 24 : 16, y: expanded ? 10 : 6)
+                .contextMenu {
+                    Button("Settings…") { controller.open("settings") }
+                    Divider()
+                    Button("Turn Off VibeNotch") { controller.turnOff() }
                 }
-
-                Group {
-                    switch mode {
-                    case .hidden: EmptyView()
-                    case .live: LiveEars(feed: feed.feed, notchWidth: g.notchWidth, earWidth: g.earWidth, height: g.notchHeight)
-                    case .expanded: ExpandedPanel(controller: controller, feed: feed, notchHeight: g.notchHeight, notchWidth: g.notchWidth)
-                    case .alert: AlertStack(controller: controller, notchHeight: g.notchHeight)
-                    case .limitAlert: LimitAlertStack(controller: controller, notchHeight: g.notchHeight)
-                    }
-                }
-                .transition(contentTransition)
-            }
-            .frame(width: size.width, height: size.height)
-            .clipShape(shape)
-            .shadow(color: .black.opacity(expanded ? 0.55 : (isAlert ? 0.4 : 0)), radius: expanded ? 24 : 16, y: expanded ? 10 : 6)
-            .contextMenu {
-                Button("Settings…") { controller.open("settings") }
-                Divider()
-                Button("Turn Off VibeNotch") { controller.turnOff() }
-            }
             Spacer(minLength: 0)
         }
         .frame(width: NotchMode.panelSize.width, height: NotchMode.panelSize.height, alignment: .top)
         .environment(\.notchTheme, t)
         .animation(Motion.standard, value: t)
+    }
+}
+
+extension NotchMode {
+    /// A row stack hangs below the notch (attention alerts or banners).
+    var isAlert: Bool {
+        switch self {
+        case .alert, .limitAlert: return true
+        default: return false
+        }
+    }
+}
+
+/// The black shape and what it holds, sized to the mode: the panel draws it
+/// with a shadow, `--snapshot` renders it to a PNG.
+struct NotchSilhouette: View {
+    let state: NotchState
+    var actions = NotchActions()
+    @Environment(\.notchTheme) private var t
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let g = state.geometry
+        let mode = state.mode
+        let size = mode.size(for: g)
+        let expanded = mode == .expanded
+        let isAlert = mode.isAlert
+        let shape = NotchShape(
+            topRadius: expanded ? NotchMode.expandedFlare : (isAlert ? NotchMode.alertFlare : NotchMode.liveFlare),
+            bottomRadius: expanded ? NotchMode.expandedRadius : (isAlert ? NotchMode.alertRadius : NotchMode.liveRadius))
+
+        ZStack(alignment: .top) {
+            shape.fill(Color.black)
+
+            // An island edge around the grown silhouette, fading in below
+            // the menu bar so the top still melts into the hardware notch.
+            if expanded || isAlert {
+                shape
+                    .stroke(t.edge, lineWidth: 2)
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: .white, location: min(0.9, (g.notchHeight + 6) / max(size.height, 1))),
+                            ], startPoint: .top, endPoint: .bottom)
+                    )
+                    .transition(.opacity)
+            }
+
+            Group {
+                switch mode {
+                case .hidden: EmptyView()
+                case .live: LiveEars(feed: state.feed, notchWidth: g.notchWidth, earWidth: g.earWidth, height: g.notchHeight)
+                case .expanded:
+                    ExpandedPanel(
+                        feed: state.feed, problem: state.problem, actions: actions, notchHeight: g.notchHeight, notchWidth: g.notchWidth)
+                case .alert: AlertStack(alerts: state.alerts, actions: actions, notchHeight: g.notchHeight)
+                case .limitAlert: LimitAlertStack(alerts: state.limitAlerts, notchHeight: g.notchHeight)
+                }
+            }
+            .transition(contentTransition)
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(shape)
     }
 
     private var contentTransition: AnyTransition {
@@ -212,10 +254,11 @@ struct ActivityBars: View {
     /// Tallest bar; widths and gaps scale with it.
     var height: CGFloat = 12
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.notchStill) private var still
     private static let rest: [Double] = [0.45, 0.85, 0.6, 0.35]
 
     var body: some View {
-        let animate = style != .still && !reduceMotion
+        let animate = style != .still && !reduceMotion && !still
         TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !animate)) { ctx in
             let time = ctx.date.timeIntervalSinceReferenceDate
             let k = height / 12
@@ -280,10 +323,14 @@ struct StatusArt: View {
     let size: CGFloat
     let corner: CGFloat
     @Environment(\.notchTheme) private var t
+    @Environment(\.notchStill) private var still
 
     var body: some View {
         Group {
-            if let path = feed?.gifPath {
+            if still, let path = feed?.gifPath, let img = NSImage(contentsOfFile: path) {
+                // ImageRenderer can't draw an NSImageView: the GIF's first frame.
+                Image(nsImage: img).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+            } else if let path = feed?.gifPath {
                 AnimatedImage(url: URL(fileURLWithPath: path))
             } else if let s = feed?.gifUrl, let u = URL(string: s) {
                 AnimatedImage(url: u)
@@ -295,6 +342,19 @@ struct StatusArt: View {
         .background(t.veil)
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .accessibilityHidden(true)
+    }
+}
+
+/// Set by `--snapshot`: draw still images, since ImageRenderer can't draw
+/// AppKit views.
+struct NotchStillKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var notchStill: Bool {
+        get { self[NotchStillKey.self] }
+        set { self[NotchStillKey.self] = newValue }
     }
 }
 
@@ -387,14 +447,15 @@ struct Chip<Label: View>: View {
 // MARK: - Expanded panel
 
 struct ExpandedPanel: View {
-    @ObservedObject var controller: NotchController
-    @ObservedObject var feed: FeedClient
+    let feed: NotchFeed?
+    let problem: String?
+    let actions: NotchActions
     let notchHeight: CGFloat
     let notchWidth: CGFloat
     @Environment(\.notchTheme) private var t
 
     var body: some View {
-        let f = feed.feed
+        let f = feed
         VStack(spacing: 9) {
             // The header shares the menu-bar strip with the notch: brand on
             // the left of it, status on the right.
@@ -416,7 +477,7 @@ struct ExpandedPanel: View {
             .frame(height: NotchMode.headerHeight(notchHeight))
             .padding(.horizontal, NotchMode.expandedPadding)
 
-            if let problem = feed.problem, f == nil {
+            if let problem, f == nil {
                 Text(problem)
                     .font(.system(size: 12))
                     .foregroundStyle(t.fgDim)
@@ -426,12 +487,12 @@ struct ExpandedPanel: View {
                 HStack(alignment: .top, spacing: 9) {
                     NowIsland(feed: f).frame(width: 262)
                     TodayIsland(feed: f).frame(width: 140)
-                    LimitsIsland(feed: f) { controller.open("settings") }
+                    LimitsIsland(feed: f) { actions.open("settings") }
                 }
                 .frame(height: 124)
                 .padding(.horizontal, NotchMode.expandedPadding)
 
-                ActionBar(controller: controller, paused: f?.paused ?? false, pausedUntil: f?.pausedUntil)
+                ActionBar(actions: actions, paused: f?.paused ?? false, pausedUntil: f?.pausedUntil)
                     .padding(.horizontal, NotchMode.expandedPadding)
             }
             Spacer(minLength: 0)
@@ -665,7 +726,7 @@ struct StatLine: View {
 }
 
 struct ActionBar: View {
-    @ObservedObject var controller: NotchController
+    let actions: NotchActions
     let paused: Bool
     let pausedUntil: Int64?
     @Environment(\.notchTheme) private var t
@@ -676,15 +737,15 @@ struct ActionBar: View {
                 icon: paused ? "play.fill" : "pause.fill",
                 label: paused ? "Resume" : "Pause 30m",
                 prominent: paused
-            ) { controller.pauseToggle() }
+            ) { actions.pauseToggle() }
             if paused, let until = pausedUntil {
                 Text("until \(Date(timeIntervalSince1970: Double(until) / 1000).formatted(date: .omitted, time: .shortened))")
                     .font(t.mono(9.5)).foregroundStyle(t.faint)
             }
             Spacer()
-            ActionButton(icon: "square.grid.2x2", label: "Dashboard") { controller.open("serve") }
-            ActionButton(icon: "slider.horizontal.3", label: "Settings") { controller.open("settings") }
-            ActionButton(icon: "sparkles", label: "Wrapped") { controller.open("wrapped") }
+            ActionButton(icon: "square.grid.2x2", label: "Dashboard") { actions.open("serve") }
+            ActionButton(icon: "slider.horizontal.3", label: "Settings") { actions.open("settings") }
+            ActionButton(icon: "sparkles", label: "Wrapped") { actions.open("wrapped") }
         }
     }
 }
@@ -736,11 +797,23 @@ struct LimitsIsland: View {
     let feed: NotchFeed?
     let openSettings: () -> Void
     @Environment(\.notchTheme) private var t
+    @Environment(\.notchStill) private var still
 
     /// Rows that fit the island without scrolling at the roomier spacing.
     private static let roomyRows = 4
 
     var body: some View {
+        Island(title: "Limits") {
+            // ImageRenderer can't draw a ScrollView: plain rows when still.
+            if still {
+                list
+            } else {
+                ScrollView(.vertical, showsIndicators: false) { list }
+            }
+        }
+    }
+
+    private var list: some View {
         let u = feed?.usage ?? NotchFeed.Usage()
         let all = feed?.allLimits ?? []
         let claude = all.filter { $0.agent == "claude" }
@@ -748,25 +821,21 @@ struct LimitsIsland: View {
         let others = all.filter { $0.agent != "claude" && $0.agent != "antigravity" }
         let agyRows = agy.isEmpty ? 2 : agy.count
         let rows = max(1, claude.count) + agyRows + others.count
-        Island(title: "Limits") {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: rows > Self.roomyRows ? 3 : 5) {
-                    if claude.isEmpty {
-                        LimitHint(source: u.claude.source, agent: "Claude", openSettings: openSettings)
-                    }
-                    ForEach(claude) { LimitRow(limit: $0) }
-                    if agy.isEmpty {
-                        UsageRow(
-                            label: "Agy 5h", pct: u.antigravity.pct, resetsAt: 0, isLong: false,
-                            a11y: "Antigravity active time", value: u.antigravity.windowHours
-                        )
-                        .help("Active time in the last 5h")
-                        LimitHint(source: u.antigravity.source, agent: "Agy", openSettings: openSettings)
-                    }
-                    ForEach(agy) { LimitRow(limit: $0) }
-                    ForEach(others) { LimitRow(limit: $0) }
-                }
+        return VStack(alignment: .leading, spacing: rows > Self.roomyRows ? 3 : 5) {
+            if claude.isEmpty {
+                LimitHint(source: u.claude.source, agent: "Claude", openSettings: openSettings)
             }
+            ForEach(claude) { LimitRow(limit: $0) }
+            if agy.isEmpty {
+                UsageRow(
+                    label: "Agy 5h", pct: u.antigravity.pct, resetsAt: 0, isLong: false,
+                    a11y: "Antigravity active time", value: u.antigravity.windowHours
+                )
+                .help("Active time in the last 5h")
+                LimitHint(source: u.antigravity.source, agent: "Agy", openSettings: openSettings)
+            }
+            ForEach(agy) { LimitRow(limit: $0) }
+            ForEach(others) { LimitRow(limit: $0) }
         }
     }
 }
@@ -903,13 +972,13 @@ struct LimitHint: View {
 /// crossing 90 / 95 / 100 %, a used window resetting, or an agent finishing a
 /// turn. They retract by themselves, or at once when hovered.
 struct LimitAlertStack: View {
-    @ObservedObject var controller: NotchController
+    let alerts: [LimitAlert]
     let notchHeight: CGFloat
 
     var body: some View {
         VStack(spacing: 0) {
             Spacer().frame(height: notchHeight + 6)
-            ForEach(controller.limitAlerts) { item in
+            ForEach(alerts) { item in
                 LimitAlertRow(alert: item)
                     .frame(height: NotchMode.alertRowHeight)
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -1005,20 +1074,21 @@ struct AccentBar: View {
 /// runs); × dismisses it. A prompt the agent's hook is holding for the notch
 /// (opt-in) gets Allow once / Deny instead, with exactly what it asked for.
 struct AlertStack: View {
-    @ObservedObject var controller: NotchController
+    let alerts: [NotchFeed.Attention]
+    let actions: NotchActions
     let notchHeight: CGFloat
 
     var body: some View {
         VStack(spacing: 0) {
             Spacer().frame(height: notchHeight + 6)
-            ForEach(controller.alerts) { a in
+            ForEach(alerts) { a in
                 Group {
                     if a.canDecide {
                         DecisionRow(
-                            alert: a, focus: { controller.focus(a) }, dismiss: { controller.dismiss(a) },
-                            decide: { allow, done in controller.decide(a, allow: allow, done: done) })
+                            alert: a, focus: { actions.focus(a) }, dismiss: { actions.dismiss(a) },
+                            decide: { allow, done in actions.decide(a, allow, done) })
                     } else {
-                        AlertRow(alert: a, focus: { controller.focus(a) }, dismiss: { controller.dismiss(a) })
+                        AlertRow(alert: a, focus: { actions.focus(a) }, dismiss: { actions.dismiss(a) })
                     }
                 }
                 .frame(height: CGFloat(a.slots) * NotchMode.alertRowHeight)

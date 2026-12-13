@@ -320,6 +320,25 @@ final class NotchController: ObservableObject {
         feed.start()
     }
 
+    /// What the views draw right now.
+    var state: NotchState {
+        NotchState(
+            mode: mode, geometry: geometry, feed: feed.feed, problem: feed.problem, alerts: alerts, limitAlerts: limitAlerts)
+    }
+
+    /// The views' buttons and rows, wired to this controller.
+    var actions: NotchActions {
+        NotchActions(
+            open: { [weak self] in self?.open($0) },
+            pauseToggle: { [weak self] in self?.pauseToggle() },
+            focus: { [weak self] in self?.focus($0) },
+            dismiss: { [weak self] in self?.dismiss($0) },
+            decide: { [weak self] a, allow, done in
+                guard let self else { return done(false) }
+                self.decide(a, allow: allow, done: done)
+            })
+    }
+
     /// Clears every urgency flag VibeNotch set, before quitting.
     func cleanup() {
         control?.stop()

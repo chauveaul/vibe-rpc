@@ -1,0 +1,64 @@
+# Security
+
+## Supported versions
+
+The latest release gets security fixes. Update with `vibe-rpc upgrade`, `brew upgrade vibe-rpc`
+or `nix profile upgrade vibe-rpc`; `vibe-rpc upgrade --check` tells you if you're behind.
+
+## Reporting a vulnerability
+
+Please don't open a public issue. Use GitHub's private reporting instead: the **Security** tab of
+[chauveaul/vibe-rpc](https://github.com/chauveaul/vibe-rpc/security) → **Report a
+vulnerability**. You'll get an answer within a week, and a fix or a plan within 30 days.
+
+Useful in a report: the version (`vibe-rpc --version`), your OS, which agents you use, what an
+attacker needs (a local user, a device on your Wi-Fi, a malicious repository…), and steps to
+reproduce.
+
+## What vibe-rpc trusts
+
+The full model is in [docs/privacy.md](docs/privacy.md) and
+[ADR 0003](docs/adr/0003-privacy-model.md). In short:
+
+**Hook input.** Your agents run `vibe-rpc hook <event>` and pipe it a JSON payload about the
+current tool call. vibe-rpc parses it into a fixed struct, keeps what it needs (session id,
+working directory, model, tool name, the file the tool touches) and drops the rest. The prompt
+text, when an agent sends it, is only hashed to tell a new prompt from a repeated one. The hook
+always prints the acknowledgement its agent expects: `{"continue":true}` for Claude Code (`{}`
+for its `PermissionRequest`, so Claude Code still asks you), `{}` for Codex, OpenCode, Copilot
+CLI and jcode, and `{"decision":"allow"}` for Antigravity's `PreToolUse`, which is fail-closed
+and would refuse every tool call without it. The Copilot CLI hook command ignores vibe-rpc's
+exit status, so a missing or broken binary can't block a tool call.
+
+**What is stored.** Stats and caches live in `~/.vibe-rpc`, settings in the config file, and
+live session state in the state directory, all created with owner-only permissions (`0700`
+directories, `0600` files). vibe-rpc never stores or logs prompt text, assistant responses,
+source code or shell commands. File paths in stats become one-way hashes (for unique-file
+counts) or basenames (for languages and "most edited" lists). Live session state keeps the
+session's working directory, the current file's basename and, while an agent waits on you, the
+text of its permission or question prompt, so VibeNotch can show it.
+
+**Network.** vibe-rpc runs no server of its own on the internet and sends no telemetry.
+
+- The dashboard listens on `127.0.0.1` only. It rejects requests whose `Host` isn't localhost
+  (DNS rebinding) and cross-origin POSTs.
+- Discord gets only the rendered card, over its local IPC socket, after your privacy rules.
+- The mobile listener is **off** by default. `vibe-rpc mobile pair` turns it on: it listens on
+  all interfaces (default port `47476`), serves read-only `GET` endpoints, and requires a
+  256-bit random bearer token on every request, compared in constant time. Traffic is plain
+  HTTP: anyone who can see your network traffic can read the token and the feed. Use it on a
+  network you trust, over Tailscale/WireGuard, or over USB with `adb reverse`. `vibe-rpc mobile
+  rotate-token` invalidates paired devices; `vibe-rpc mobile off` closes the port.
+- `vibe-rpc upgrade` and `vibe-rpc notch install` download from GitHub Releases and verify the
+  SHA-256 checksum before installing.
+
+## Scope
+
+In scope: anything that leaks prompts, code, commands or private repository names off the
+machine against your settings; the mobile listener answering without a valid token or changing
+anything; hooks that block or alter an agent's tool calls; files written readable by other
+users; an upgrade that installs an unverified binary.
+
+Out of scope: what your own templates, webhook URL or command triggers send where you pointed
+them; data your agents themselves send to their providers; someone with access to your user
+account reading your own files.

@@ -1268,6 +1268,7 @@ func handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 		"NotchSupported":      notch.Supported(),
 		"NotchProblem":        notch.Problem(exeOrEmpty()),
 		"NotchLinux":          runtime.GOOS == "linux",
+		"NotchWindows":        runtime.GOOS == "windows",
 		"NotchRunning":        notch.Running(),
 		"ClaudeStatusLine":    install.ClaudeStatusLineState(""),
 		"AgyStatusLine":       install.AgyStatusLineState(""),

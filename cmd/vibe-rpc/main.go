@@ -51,6 +51,7 @@ func newRootCmd() *cobra.Command {
 		newUpgradeCmd(),
 		newNotchCmd(),
 		newNotchFeedCmd(),
+		newNotchTrayCmd(),
 		newMobileCmd(),
 		newReadmeSyncCmd(),
 		newHookCmd(),

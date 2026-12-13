@@ -583,15 +583,15 @@
       </section>
 
       {{if .NotchSupported}}
-      <!-- VibeNotch (macOS notch, Linux screen edge) -->
+      <!-- VibeNotch (macOS notch, Linux screen edge, Windows tray) -->
       <section class="set-card">
         <div class="set-head">
           <h2>VibeNotch</h2>
-          <span class="set-hint">{{if .NotchLinux}}Live status and usage on the edge of your screen{{else}}Live status and usage in your MacBook's notch{{end}}</span>
+          <span class="set-hint">{{if .NotchLinux}}Live status and usage on the edge of your screen{{else if .NotchWindows}}Live status in the notification area, with alerts as Windows notifications{{else}}Live status and usage in your MacBook's notch{{end}}</span>
         </div>
         <input type="hidden" name="notch_section" value="1">
         <div class="notch-row">
-          <label class="check big"><input type="checkbox" name="notchEnabled" {{if .Cfg.Notch.Enabled}}checked{{end}}> {{if .NotchLinux}}Show VibeNotch{{else}}Show VibeNotch in the notch{{end}}</label>
+          <label class="check big"><input type="checkbox" name="notchEnabled" {{if .Cfg.Notch.Enabled}}checked{{end}}> {{if .NotchLinux}}Show VibeNotch{{else if .NotchWindows}}Show VibeNotch in the notification area{{else}}Show VibeNotch in the notch{{end}}</label>
           <span class="notch-state">
             {{if .NotchRunning}}<span class="dot up"></span>Running
             {{else if .Cfg.Notch.Enabled}}<span class="dot wait"></span>Starting…
@@ -617,6 +617,8 @@
         {{if .NotchProblem}}
         <p class="set-note warn">{{.NotchProblem}}</p>
         {{end}}
+        {{else if .NotchWindows}}
+        <p class="set-note">A dot in the notification area turns green while an agent works and amber when one is waiting on you. Hover it for the agent, project and timer; click it to pause, open the dashboard or Settings, or turn it off. Permission prompts, questions, finished turns and usage limits show as Windows notifications. The daemon keeps it running, so it comes back at login.</p>
         {{else}}
         <label class="field">
           Look

@@ -49,9 +49,20 @@ public struct NotchFeed: Decodable, Equatable {
         public var since: Int64  // unix ms
         public var hostApp: String?
         public var hostAppPid: Int32?
+        /// Set when the agent's hook is waiting for an Allow / Deny from the
+        /// notch (opt-in). Optional so an older vibe-rpc still decodes.
+        public var decidable: Bool?
+        public var requestId: String?
+        /// Exactly what the agent asked for: the tool, and its command, file
+        /// or input.
+        public var tool: String?
+        public var detail: String?
+        public var decideBy: Int64?  // unix ms
 
         public init(id: String, source: String, project: String, kind: String, text: String, since: Int64,
-                    hostApp: String? = nil, hostAppPid: Int32? = nil) {
+                    hostApp: String? = nil, hostAppPid: Int32? = nil,
+                    decidable: Bool? = nil, requestId: String? = nil, tool: String? = nil,
+                    detail: String? = nil, decideBy: Int64? = nil) {
             self.id = id
             self.source = source
             self.project = project
@@ -60,6 +71,42 @@ public struct NotchFeed: Decodable, Equatable {
             self.since = since
             self.hostApp = hostApp
             self.hostAppPid = hostAppPid
+            self.decidable = decidable
+            self.requestId = requestId
+            self.tool = tool
+            self.detail = detail
+            self.decideBy = decideBy
+        }
+
+        /// Characters of `detail` per line in the row's monospaced box.
+        public static let detailLineChars = 44
+        /// The most detail lines a decision row can show in full.
+        public static let maxDetailLines = 6
+
+        /// Lines `detail` takes when wrapped in the row.
+        public var detailLines: Int {
+            guard let detail, !detail.isEmpty else { return 0 }
+            return detail.split(separator: "\n", omittingEmptySubsequences: false)
+                .map { max(1, ($0.count + Self.detailLineChars - 1) / Self.detailLineChars) }
+                .reduce(0, +)
+        }
+
+        /// Whether this row shows Allow once / Deny. Only for a well-formed
+        /// request whose command fits in the row in full: nobody should
+        /// approve text they can't see. Everything else keeps Jump.
+        public var canDecide: Bool {
+            guard decidable == true, kind == "permission", let id = requestId,
+                  id.count == 26, id.allSatisfy({ ("a"..."z").contains($0) || ("2"..."7").contains($0) })
+            else { return false }
+            return detailLines <= Self.maxDetailLines
+        }
+
+        /// Alert slots (NotchMode.alertRowHeight each) this row needs: one
+        /// for a plain alert; a decision row adds room for the command and
+        /// the buttons.
+        public var slots: Int {
+            guard canDecide else { return 1 }
+            return detailLines <= 2 ? 2 : 3
         }
     }
 

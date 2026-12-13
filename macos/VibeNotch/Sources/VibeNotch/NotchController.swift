@@ -102,6 +102,7 @@ final class NotchController: ObservableObject {
         case "expanded": return .expanded
         case "alert": return .alert(1)
         case "alert2": return .alert(2)
+        case "decide": return .alert(2)
         case "limit", "limit90", "limit95", "limit100", "finished", "reset", "limitReset": return .limitAlert(1)
         default: return nil
         }
@@ -129,6 +130,13 @@ final class NotchController: ObservableObject {
         if (Self.previewArg == "reset" || Self.previewArg == "limitReset") && pinned != nil {
             showPreview(AlertModel.limitResetAlert(id: "preview-reset", source: "claude", pool: nil,
                                                    window: "5h", resetAtMs: 0, isPreview: true))
+        }
+        if Self.previewArg == "decide" && pinned != nil {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            alerts = [NotchFeed.Attention(id: "preview-d1", source: "claude", project: "vibe-rpc", kind: "permission",
+                                          text: "Claude needs your permission: Push to origin", since: now - 4_000,
+                                          decidable: true, requestId: "previewpreviewpreviewprevi", tool: "Bash",
+                                          detail: "git push origin sweep/backlog", decideBy: now + 26_000)]
         }
         if (Self.previewArg == "alert" || Self.previewArg == "alert2") && pinned != nil {
             let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -277,7 +285,7 @@ final class NotchController: ObservableObject {
     /// The resting (non-hover) shape: interactive alerts first, then transient
     /// usage-limit notifications, then live ears.
     private var restingMode: NotchMode {
-        if !alerts.isEmpty { return .alert(alerts.count) }
+        if !alerts.isEmpty { return .alert(NotchMode.alertSlots(alerts)) }
         // makiwm's Overview: step aside, but keep prompts that need you.
         if maki.overviewOpen { return .hidden }
         if !limitAlerts.isEmpty { return .limitAlert(limitAlerts.count) }
@@ -390,7 +398,9 @@ final class NotchController: ObservableObject {
         let incoming = feed.feed?.attention ?? []
         let front = NSWorkspace.shared.frontmostApplication
         dismissed.formIntersection(incoming.map(\.id)) // forget answered prompts
-        let visible = incoming.filter { !dismissed.contains($0.id) && !isFront($0, front) }
+        // A row with Allow / Deny stays up even over the agent's own window:
+        // while the hook holds the prompt the terminal may not show one yet.
+        let visible = incoming.filter { !dismissed.contains($0.id) && ($0.canDecide || !isFront($0, front)) }
         if visible != alerts {
             withAnimation(Motion.standard) { alerts = visible }
         }
@@ -453,6 +463,18 @@ final class NotchController: ObservableObject {
             NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: host), configuration: .init())
         } else {
             dismiss(a) // nowhere to go: treat the click as "got it"
+        }
+    }
+
+    /// Allow once / Deny from a decision row. The row goes once the hook has
+    /// the answer; if the prompt stopped waiting, the next feed turns the row
+    /// back into a Jump alert.
+    func decide(_ a: NotchFeed.Attention, allow: Bool, done: @escaping @MainActor (Bool) -> Void) {
+        guard a.canDecide, let id = a.requestId else { done(false); return }
+        if a.id.hasPrefix("preview-") { done(true); dismiss(a); return }
+        feed.decide(id, allow: allow) { [weak self] ok in
+            if ok { self?.dismiss(a) }
+            done(ok)
         }
     }
 

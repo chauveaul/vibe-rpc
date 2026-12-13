@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -50,6 +51,25 @@ var DecisionUIUp func() bool
 // Allow. Anything longer can't be shown in full, so it isn't offered: a user
 // must see everything they approve.
 const maxDecisionDetail = 300
+
+// VibeNotch wraps the detail at decisionLineChars per line and shows the
+// buttons only when it fits in decisionMaxLines (NotchFeed.Attention's
+// detailLineChars and maxDetailLines in Swift). Offering a decision it
+// won't draw would hold Claude's prompt for the whole timeout with nothing
+// on screen, so the hook applies the same rule. Runes are at least as many
+// as Swift's characters, so this never lets through what Swift refuses.
+const (
+	decisionLineChars = 44
+	decisionMaxLines  = 6
+)
+
+func decisionLines(detail string) int {
+	n := 0
+	for _, line := range strings.Split(detail, "\n") {
+		n += max(1, (utf8.RuneCountInString(line)+decisionLineChars-1)/decisionLineChars)
+	}
+	return n
+}
 
 // decisionSource reports whether an agent's permission hook can be answered.
 func decisionSource(source string) bool { return source == "claude" }
@@ -97,7 +117,7 @@ func decisionDetail(tool string, args map[string]any) (string, bool) {
 		}
 		detail = string(b)
 	}
-	if utf8.RuneCountInString(detail) > maxDecisionDetail {
+	if utf8.RuneCountInString(detail) > maxDecisionDetail || decisionLines(detail) > decisionMaxLines {
 		return "", false
 	}
 	return detail, true

@@ -200,6 +200,11 @@ func TestDecisionDetail(t *testing.T) {
 		{"WebFetch", map[string]any{"url": "https://example.com", "prompt": "x"}, "https://example.com", true},
 		{"mcp__gh__create_issue", map[string]any{"title": "t", "body": "b"}, `{"body":"b","title":"t"}`, true},
 		{"Monitor", map[string]any{"command": "tail -f x"}, "", false},
+		// 6 lines of 44 fit VibeNotch's row; 265 characters need a 7th line,
+		// and so do 7 short lines: no buttons, so no decision.
+		{"Bash", map[string]any{"command": strings.Repeat("a", 264)}, strings.Repeat("a", 264), true},
+		{"Bash", map[string]any{"command": strings.Repeat("a", 265)}, "", false},
+		{"Bash", map[string]any{"command": "a\nb\nc\nd\ne\nf\ng"}, "", false},
 	}
 	for _, c := range cases {
 		got, ok := decisionDetail(c.tool, c.args)

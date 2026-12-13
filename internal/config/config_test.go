@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestSaveDiffOnlyWritesOverrides(t *testing.T) {
@@ -82,5 +83,35 @@ func TestJoinAgentNames(t *testing.T) {
 		if got := JoinAgentNames(c.keys, c.conj); got != c.want {
 			t.Errorf("JoinAgentNames(%v, %q) = %q, want %q", c.keys, c.conj, got, c.want)
 		}
+	}
+}
+
+func TestDecisionsTimeout(t *testing.T) {
+	cases := []struct {
+		cfg  DecisionsConfig
+		want time.Duration
+	}{
+		{DecisionsConfig{}, 0},                             // off by default
+		{DecisionsConfig{TimeoutSec: 60}, 0},               // a timeout alone doesn't turn it on
+		{DecisionsConfig{Enabled: true}, 30 * time.Second}, // default wait
+		{DecisionsConfig{Enabled: true, TimeoutSec: 1}, 5 * time.Second},
+		{DecisionsConfig{Enabled: true, TimeoutSec: 45}, 45 * time.Second},
+		{DecisionsConfig{Enabled: true, TimeoutSec: 9999}, 120 * time.Second},
+	}
+	for _, c := range cases {
+		if got := c.cfg.Timeout(); got != c.want {
+			t.Errorf("%+v.Timeout() = %v, want %v", c.cfg, got, c.want)
+		}
+	}
+	cfg := Default()
+	for _, bad := range []int{-1, 4, 121} {
+		cfg.Decisions.TimeoutSec = bad
+		if Validate(cfg) == nil {
+			t.Errorf("Validate accepted timeoutSec %d", bad)
+		}
+	}
+	cfg.Decisions.TimeoutSec = 0
+	if err := Validate(cfg); err != nil {
+		t.Errorf("Validate(0) = %v", err)
 	}
 }

@@ -40,7 +40,7 @@ public enum NotchMode: Equatable {
     case hidden          // exactly the hardware notch
     case live            // notch + "ears" showing a live activity
     case expanded        // the full panel
-    case alert(Int)      // N agents waiting on a permission prompt or question
+    case alert(Int)      // N alert slots: agents waiting on a permission prompt or question (see alertSlots)
     case limitAlert(Int) // N transient usage-limit warnings (90% / 95% / 100%)
 
     // Corners are concentric: each shape's bottom radius is the radius of the
@@ -81,6 +81,12 @@ public enum NotchMode: Equatable {
     public static let alertRowHeight: CGFloat = 46
     /// Rows are inset this much top and bottom inside their 46 pt slot.
     public static let alertRowGap: CGFloat = 3
+
+    /// The `.alert` size for these rows: a row with Allow / Deny takes more
+    /// than one slot.
+    public static func alertSlots(_ rows: [NotchFeed.Attention]) -> Int {
+        rows.reduce(0) { $0 + $1.slots }
+    }
 
     public func size(for g: NotchGeometry) -> CGSize {
         switch self {

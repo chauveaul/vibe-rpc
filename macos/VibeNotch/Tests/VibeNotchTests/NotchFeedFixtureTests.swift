@@ -104,7 +104,9 @@ final class NotchFeedFixtureTests: XCTestCase {
         XCTAssertEqual(f.attention, [
             .init(id: "sess-a1:1780324170000", source: "claude", project: "demo-app", kind: "permission",
                   text: "Run go test ./...", since: 1_780_324_170_000,
-                  hostApp: "/Applications/Terminal.app", hostAppPid: 4242),
+                  hostApp: "/Applications/Terminal.app", hostAppPid: 4242,
+                  decidable: true, requestId: "abcdefghijklmnopqrstuvwx23", tool: "Bash",
+                  detail: "go test ./...", decideBy: 1_780_324_230_000),
             .init(id: "sess-b2:1780324110000", source: "antigravity", project: "sample-api", kind: "question",
                   text: "Which database should I use?", since: 1_780_324_110_000),
         ])
@@ -137,5 +139,8 @@ final class NotchFeedFixtureTests: XCTestCase {
         XCTAssertNil(f.usage.antigravity.session)
         XCTAssertEqual(f.attention.map(\.id), ["sess-a1:1780324170000"])
         XCTAssertEqual(f.attention.first?.hostAppPid, 4242)
+        // An old daemon never offers Allow / Deny: the row keeps Jump.
+        XCTAssertNil(f.attention.first?.decidable)
+        XCTAssertEqual(f.attention.first?.canDecide, false)
     }
 }

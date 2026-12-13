@@ -75,6 +75,15 @@ type notchAttention struct {
 	Since      int64  `json:"since"` // unix ms
 	HostApp    string `json:"hostApp,omitempty"`
 	HostAppPID int32  `json:"hostAppPid,omitempty"`
+	// Set when the notch can answer this prompt (Allow once / Deny, opt-in
+	// via decisions.enabled): send `vibe-rpc decide <requestId> allow|deny`
+	// before decideBy. Tool and Detail are exactly what the agent asked to
+	// run. Optional, so older apps ignore them and keep jumping to the agent.
+	Decidable bool   `json:"decidable,omitempty"`
+	RequestID string `json:"requestId,omitempty"`
+	Tool      string `json:"tool,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+	DecideBy  int64  `json:"decideBy,omitempty"` // unix ms
 }
 
 // notchFinished is a turn an agent just finished, for VibeNotch's short
@@ -489,6 +498,10 @@ func listAttention(cfg config.Config, now time.Time) []notchAttention {
 		}
 		if a.Text == "" {
 			a.Text = "Needs your attention"
+		}
+		if cfg.Decisions.Enabled && a.Kind == "permission" && s.DecisionID != "" && now.UnixMilli() < s.DecisionUntil {
+			a.Decidable, a.RequestID, a.DecideBy = true, s.DecisionID, s.DecisionUntil
+			a.Tool, a.Detail = s.DecisionTool, s.DecisionDetail
 		}
 		out = append(out, a)
 	}

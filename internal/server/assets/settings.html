@@ -627,6 +627,15 @@
           </select>
         </label>
         <p class="set-note">While an agent works, a timer and status GIF appear beside the notch. Hover under the notch for your Discord card, today's stats, usage bars and quick actions. The daemon keeps it running, so it comes back at login.</p>
+        <input type="hidden" name="decisions_section" value="1">
+        <div class="checks row">
+          <label class="check"><input type="checkbox" name="decisionsEnabled" {{if .Cfg.Decisions.Enabled}}checked{{end}}> Answer Claude Code permission prompts from the notch (Allow once / Deny)</label>
+          <label class="field">
+            Wait for an answer
+            <span class="unit"><input type="number" min="5" max="120" name="decisionsTimeoutSec" value="{{.Cfg.Decisions.EffectiveTimeoutSec}}"> sec</span>
+          </label>
+        </div>
+        <p class="set-note">While VibeNotch runs, Claude Code's prompt waits up to this long for your answer in the notch, then appears in the terminal as usual. Nothing is ever allowed without a click. Allow covers this one call only.</p>
         {{if .NotchProblem}}
         <p class="set-note warn">VibeNotch.app isn't installed yet. Install it from GitHub Releases with <code class="code-chip">vibe-rpc notch install</code> (or build from source with <code class="code-chip">macos/VibeNotch/build-app.sh --install</code>).</p>
         {{end}}

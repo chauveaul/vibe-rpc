@@ -74,6 +74,32 @@ final class FeedClient: ObservableObject {
         }
     }
 
+    /// Answers a permission prompt with `vibe-rpc decide <id> allow|deny`.
+    /// Going through the binary rather than opening the socket here keeps the
+    /// state dir lookup, the peer-UID check and the id rules in one audited
+    /// place (internal/decide), the same way pause and settings work. `done`
+    /// gets true once the waiting hook has taken the answer, false when the
+    /// prompt isn't waiting any more.
+    func decide(_ requestId: String, allow: Bool, done: @escaping @MainActor (Bool) -> Void) {
+        let args = ["decide", requestId, allow ? "allow" : "deny"]
+        if ProcessInfo.processInfo.environment["VIBENOTCH_DRYRUN"] != nil {
+            run(args)
+            done(true)
+            return
+        }
+        guard let binary else { done(false); return }
+        let p = Process()
+        p.executableURL = binary
+        p.arguments = args
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        p.terminationHandler = { proc in
+            let ok = proc.terminationStatus == 0
+            Task { @MainActor in done(ok) }
+        }
+        do { try p.run() } catch { done(false) }
+    }
+
     /// Runs a vibe-rpc subcommand in the background (pause, serve, …).
     func run(_ args: [String]) {
         // VIBENOTCH_DRYRUN=<file> appends button actions to <file> instead of running them (testing).

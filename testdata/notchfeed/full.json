@@ -90,7 +90,12 @@
       "text": "Run go test ./...",
       "since": 1780324170000,
       "hostApp": "/Applications/Terminal.app",
-      "hostAppPid": 4242
+      "hostAppPid": 4242,
+      "decidable": true,
+      "requestId": "abcdefghijklmnopqrstuvwx23",
+      "tool": "Bash",
+      "detail": "go test ./...",
+      "decideBy": 1780324230000
     },
     {
       "id": "sess-b2:1780324110000",

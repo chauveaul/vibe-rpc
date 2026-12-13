@@ -25,18 +25,6 @@ type Info struct {
 	BeatAt    int64  `json:"beatAt"`
 }
 
-func IsAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	err = p.Signal(syscall.Signal(0))
-	return err == nil || err == syscall.EPERM
-}
-
 func ReadPID(file string) int {
 	if file == "" {
 		file = paths.PidPath()

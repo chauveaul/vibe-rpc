@@ -1,0 +1,45 @@
+{
+  "version": "2.11.2",
+  "enabled": true,
+  "daemonUp": false,
+  "paused": false,
+  "edge": "top",
+  "offset": 0.5,
+  "theme": "auto",
+  "status": "idle",
+  "statusLabel": "Idle",
+  "active": false,
+  "appName": "Antigravity",
+  "details": "Away — no active session",
+  "state": "Open Antigravity, Claude Code, OpenCode, Codex, Copilot or jcode to start tracking",
+  "source": "antigravity",
+  "model": "",
+  "project": "",
+  "antigravity": false,
+  "claude": false,
+  "today": {
+    "hours": "0h",
+    "activeMs": 0,
+    "prompts": 0,
+    "tokens": "0",
+    "cost": "$0",
+    "streak": 0,
+    "goalPct": 0,
+    "dualHours": "0h"
+  },
+  "running": [],
+  "usage": {
+    "claude": {
+      "source": "setup"
+    },
+    "antigravity": {
+      "source": "setup",
+      "windowActiveMs": 0,
+      "windowHours": "0h",
+      "pct": 0
+    }
+  },
+  "attention": [],
+  "finished": [],
+  "limitResets": []
+}

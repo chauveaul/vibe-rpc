@@ -1,0 +1,24 @@
+# The documentation site: `mdbook serve` to preview, published to GitHub Pages
+# (https://chauveaul.github.io/vibe-rpc/) by .github/workflows/docs.yml. The source is docs/
+# itself, so GitHub renders the same pages.
+[book]
+title = "vibe-rpc"
+description = "Discord Rich Presence, local coding stats and a live notch panel for AI coding agents"
+authors = ["chauveaul"]
+language = "en"
+src = "docs"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/chauveaul/vibe-rpc"
+edit-url-template = "https://github.com/chauveaul/vibe-rpc/edit/main/{path}"
+site-url = "/vibe-rpc/"
+default-theme = "light"
+preferred-dark-theme = "ayu"
+no-section-label = true
+
+[output.html.search]
+limit-results = 20

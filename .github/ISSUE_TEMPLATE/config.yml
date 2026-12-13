@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://chauveaul.github.io/vibe-rpc/
+    about: Setup per agent, configuration, troubleshooting and the privacy model.
+  - name: Troubleshooting
+    url: https://chauveaul.github.io/vibe-rpc/troubleshooting.html
+    about: Nothing on Discord? Start with `vibe-rpc doctor` and this page.
+  - name: Security problem
+    url: https://github.com/chauveaul/vibe-rpc/security/advisories/new
+    about: Report vulnerabilities privately, not in an issue.

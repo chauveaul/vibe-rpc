@@ -5,10 +5,14 @@ on:
     branches: [main]
     paths:
       - "android/**"
+      # The notch-feed fixtures the unit tests decode (NotchFeedFixtureTest).
+      - "testdata/notchfeed/**"
       - ".github/workflows/android.yml"
   pull_request:
     paths:
       - "android/**"
+      # The notch-feed fixtures the unit tests decode (NotchFeedFixtureTest).
+      - "testdata/notchfeed/**"
       - ".github/workflows/android.yml"
 
 permissions:

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/chauveaul/vibe-rpc/internal/limits"
 )
 
 func TestBuildWaybarIdleHidesModule(t *testing.T) {
@@ -52,15 +54,26 @@ func TestBuildWaybarAttentionWinsAndTemplateOverrides(t *testing.T) {
 
 func TestBuildWaybarLimitPercentage(t *testing.T) {
 	f := NotchFeed{Source: "claude"}
-	f.Usage.Claude = claudeUsage{Source: "statusline", Session: &usageWindow{Pct: 0.42}, Week: &usageWindow{Pct: 0.93}}
+	var u notchUsage
+	u.Claude = claudeUsage{Source: "statusline", Session: &usageWindow{Pct: 0.42}, Week: &usageWindow{Pct: 0.93}}
 	// Not recorded from a status line: ignored.
-	f.Usage.Antigravity = agyUsage{Source: "setup", Session: &usageWindow{Pct: 1}}
+	u.Antigravity = agyUsage{Source: "setup", Session: &usageWindow{Pct: 1}}
+	// A count without a known limit never drives the percentage.
+	f.Limits = buildLimits(u, nil, &limits.Copilot{Used: 900, ResetsAt: 1}, time.Now())
 	m := BuildWaybar(f, "", time.Now())
 	if m.Percentage != 93 || !slices.Contains(m.Class, "limit-high") {
 		t.Fatalf("percentage = %d classes = %v", m.Percentage, m.Class)
 	}
-	if !strings.Contains(m.Tooltip, "Claude 5h 42% · 7d 93%") {
+	if !strings.Contains(m.Tooltip, "Claude 5h 42% · 7d 93%") || !strings.Contains(m.Tooltip, "Copilot mo 900 req") ||
+		strings.Contains(m.Tooltip, "Antigravity") {
 		t.Fatalf("tooltip = %q", m.Tooltip)
+	}
+
+	// Any agent in the list counts: Codex at its limit.
+	f.Limits = append(f.Limits, notchLimit{ID: "codex-5h", Agent: "codex", Window: "5h", Label: "Codex 5h", Pct: 1})
+	m = BuildWaybar(f, "", time.Now())
+	if m.Percentage != 100 || !slices.Contains(m.Class, "limit-reached") || !strings.Contains(m.Tooltip, "Codex 5h 100%") {
+		t.Fatalf("codex: percentage = %d classes = %v tooltip = %q", m.Percentage, m.Class, m.Tooltip)
 	}
 }
 

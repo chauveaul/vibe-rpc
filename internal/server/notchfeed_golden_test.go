@@ -61,6 +61,7 @@ func minimalNotchFeed() NotchFeed {
 		Today:            notchTodayFrom(nil, 0, nil),
 		Running:          []notchSession{},
 		Usage:            buildUsage(nil, nil, "", nil, "", "", fixtureNow),
+		Limits:           buildLimits(buildUsage(nil, nil, "", nil, "", "", fixtureNow), nil, nil, fixtureNow),
 		Attention:        []notchAttention{},
 		Finished:         []notchFinished{},
 		LimitResets:      []notchLimitReset{},
@@ -126,6 +127,20 @@ func fullNotchFeed() NotchFeed {
 				WindowHours:    "1.5h",
 				Pct:            0.3,
 			},
+		},
+		// The same windows as Usage, then Codex and Copilot (a count without
+		// its allowance set).
+		Limits: []notchLimit{
+			{ID: "claude-5h", Agent: "claude", Window: "5h", Label: "Claude 5h", Pct: 0.42, ResetsAt: fixtureMs(2 * time.Hour)},
+			{ID: "claude-7d", Agent: "claude", Window: "week", Label: "Claude 7d", Pct: 0.91, ResetsAt: fixtureMs(72 * time.Hour)},
+			{ID: "agy-gemini-5h", Agent: "antigravity", Window: "5h", Label: "Agy 5h", Pct: 0.15,
+				ResetsAt: fixtureMs(3 * time.Hour), Pool: "gemini"},
+			{ID: "agy-gemini-7d", Agent: "antigravity", Window: "week", Label: "Agy 7d", Pct: 0.33,
+				ResetsAt: fixtureMs(120 * time.Hour), Pool: "gemini"},
+			{ID: "codex-5h", Agent: "codex", Window: "5h", Label: "Codex 5h", Pct: 0.64, ResetsAt: fixtureMs(90 * time.Minute)},
+			{ID: "codex-week", Agent: "codex", Window: "week", Label: "Codex 7d", Pct: 0.2, ResetsAt: fixtureMs(96 * time.Hour)},
+			{ID: "copilot-month", Agent: "copilot", Window: "month", Label: "Copilot mo",
+				ResetsAt: time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC).UnixMilli(), Value: "37 req", NoPct: true},
 		},
 		Attention: []notchAttention{
 			{ID: "sess-a1:" + itoa(fixtureMs(-30*time.Second)), Source: "claude", Project: "demo-app",

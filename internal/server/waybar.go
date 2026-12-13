@@ -26,7 +26,7 @@ func BuildWaybar(f NotchFeed, text string, now time.Time) WaybarModule {
 	status := waybarStatus(f)
 	m.Class = append(m.Class, status, f.Source)
 
-	m.Percentage = maxLimitPct(f.Usage)
+	m.Percentage = maxLimitPct(f.Limits)
 	switch {
 	case m.Percentage >= 100:
 		m.Class = append(m.Class, "limit-reached")
@@ -111,45 +111,47 @@ func waybarTooltip(f NotchFeed) string {
 	if t.Streak > 0 {
 		fmt.Fprintf(&b, " · %d-day streak", t.Streak)
 	}
-	if line := limitLine("Claude", f.Usage.Claude.Source, f.Usage.Claude.Session, f.Usage.Claude.Week); line != "" {
-		b.WriteString("\n" + line)
-	}
-	if line := limitLine("Antigravity", f.Usage.Antigravity.Source, f.Usage.Antigravity.Session, f.Usage.Antigravity.Week); line != "" {
+	for _, line := range limitLines(f.Limits) {
 		b.WriteString("\n" + line)
 	}
 	// waybar parses tooltips as Pango markup.
 	return pangoEscape(b.String())
 }
 
-func limitLine(agent, source string, session, week *usageWindow) string {
-	if source != "statusline" || (session == nil && week == nil) {
-		return ""
+// limitLines is one tooltip line per agent with recorded limits, in feed
+// order: "Claude 5h 42% · 7d 93%", "Copilot mo 37/300".
+func limitLines(list []notchLimit) []string {
+	var agents []string
+	parts := map[string][]string{}
+	for _, l := range list {
+		if _, seen := parts[l.Agent]; !seen {
+			agents = append(agents, l.Agent)
+		}
+		v := l.Value
+		if v == "" {
+			v = fmt.Sprintf("%d%%", pct(l.Pct))
+		}
+		parts[l.Agent] = append(parts[l.Agent], windowShort(l.Window)+" "+v)
 	}
-	parts := []string{}
-	if session != nil {
-		parts = append(parts, fmt.Sprintf("5h %d%%", pct(session.Pct)))
+	lines := make([]string, 0, len(agents))
+	for _, a := range agents {
+		name := agentLabel(a)
+		if a == "claude" {
+			name = "Claude"
+		}
+		lines = append(lines, name+" "+strings.Join(parts[a], " · "))
 	}
-	if week != nil {
-		parts = append(parts, fmt.Sprintf("7d %d%%", pct(week.Pct)))
-	}
-	return agent + " " + strings.Join(parts, " · ")
+	return lines
 }
 
-// maxLimitPct is the fullest recorded usage-limit window, 0–100+.
-func maxLimitPct(u notchUsage) int {
+// maxLimitPct is the fullest recorded usage-limit window, 0–100.
+func maxLimitPct(list []notchLimit) int {
 	best := 0
-	consider := func(source string, ws ...*usageWindow) {
-		if source != "statusline" {
-			return
-		}
-		for _, w := range ws {
-			if w != nil && pct(w.Pct) > best {
-				best = pct(w.Pct)
-			}
+	for _, l := range list {
+		if !l.NoPct && pct(l.Pct) > best {
+			best = pct(l.Pct)
 		}
 	}
-	consider(u.Claude.Source, u.Claude.Session, u.Claude.Week)
-	consider(u.Antigravity.Source, u.Antigravity.Session, u.Antigravity.Week)
 	return best
 }
 

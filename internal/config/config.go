@@ -147,6 +147,10 @@ type GoalsConfig struct {
 type BudgetConfig struct {
 	Monthly   float64 `json:"monthly,omitempty"`
 	WarnAtPct int     `json:"warnAtPct,omitempty"`
+	// CopilotPremiumRequests is the Copilot plan's monthly premium-request
+	// allowance (e.g. 300 on Pro). Copilot CLI doesn't store it locally, so
+	// the Copilot limit bar needs it to show a percentage; 0 shows a count.
+	CopilotPremiumRequests int `json:"copilotPremiumRequests,omitempty"`
 }
 
 type WebhookConfig struct {
@@ -911,6 +915,9 @@ func Validate(cfg Config) error {
 	}
 	if cfg.Budget.WarnAtPct < 0 || cfg.Budget.WarnAtPct > 100 {
 		return errors.New("Budget warning must be between 0 and 100%")
+	}
+	if cfg.Budget.CopilotPremiumRequests < 0 {
+		return errors.New("Copilot premium requests must be 0 (off) or greater")
 	}
 	if u := strings.ToLower(strings.TrimSpace(cfg.Webhook.URL)); u != "" && !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 		return errors.New("Webhook URL must start with http:// or https://")

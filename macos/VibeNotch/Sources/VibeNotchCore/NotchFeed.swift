@@ -38,6 +38,10 @@ public struct NotchFeed: Decodable, Equatable {
     public var today: Today = Today()
     public var running: [Session] = []
     public var usage: Usage = Usage()
+    /// Every recorded usage-limit window, one per agent and window (Codex,
+    /// Copilot, … as well as Claude and Antigravity). Optional: an older
+    /// vibe-rpc only sends `usage`; read `allLimits`, which covers both.
+    public var limits: [Limit]?
     public var attention: [Attention] = []
     /// Turns an agent just finished (optional so an older vibe-rpc still decodes).
     public var finished: [Finished]?
@@ -153,6 +157,63 @@ public struct NotchFeed: Decodable, Equatable {
             self.resetAt = resetAt
             self.prevPct = prevPct
         }
+    }
+
+    /// One usage-limit window of one agent (server.notchLimit in Go).
+    public struct Limit: Decodable, Equatable, Identifiable {
+        /// Stable per window ("claude-5h", "agy-gemini-7d", "codex-week",
+        /// "copilot-month"): alert tiers and resets are keyed on it.
+        public var id: String
+        public var agent: String
+        /// "5h" | "week" | "month", or a length like "30d"
+        public var window: String
+        /// Short row label, e.g. "Claude 5h", "Copilot mo"
+        public var label: String
+        public var pct: Double      // 0–1
+        public var resetsAt: Int64  // unix ms, 0 when unknown
+        public var pool: String?    // Antigravity's "gemini" | "3p"
+        /// Replaces the "42%" text when set, e.g. "37/300".
+        public var value: String?
+        /// A count without a known limit: show `value`, no bar, no alerts.
+        public var noPct: Bool?
+
+        public init(id: String, agent: String, window: String, label: String, pct: Double, resetsAt: Int64,
+                    pool: String? = nil, value: String? = nil, noPct: Bool? = nil) {
+            self.id = id
+            self.agent = agent
+            self.window = window
+            self.label = label
+            self.pct = pct
+            self.resetsAt = resetsAt
+            self.pool = pool
+            self.value = value
+            self.noPct = noPct
+        }
+
+        public var hasPct: Bool { noPct != true }
+        /// Whether the window spans days, so its reset reads as a date.
+        public var isLong: Bool { window == "week" || window == "month" || window.hasSuffix("d") }
+    }
+
+    /// The feed's limits list, or for an older vibe-rpc without one, the
+    /// same entries rebuilt from `usage`.
+    public var allLimits: [Limit] {
+        if let limits { return limits }
+        var out: [Limit] = []
+        func add(_ id: String, _ agent: String, _ window: String, _ label: String, _ pool: String?, _ w: Usage.Window?) {
+            guard let w else { return }
+            out.append(Limit(id: id, agent: agent, window: window, label: label, pct: w.pct, resetsAt: w.resetsAt, pool: pool))
+        }
+        if usage.claude.source == "statusline" {
+            add("claude-5h", "claude", "5h", "Claude 5h", nil, usage.claude.session)
+            add("claude-7d", "claude", "week", "Claude 7d", nil, usage.claude.week)
+        }
+        if usage.antigravity.source == "statusline" {
+            let pool = (usage.antigravity.pool?.isEmpty == false) ? usage.antigravity.pool! : "gemini"
+            add("agy-\(pool)-5h", "antigravity", "5h", "Agy 5h", pool, usage.antigravity.session)
+            add("agy-\(pool)-7d", "antigravity", "week", "Agy 7d", pool, usage.antigravity.week)
+        }
+        return out
     }
 
     public struct Usage: Decodable, Equatable {

@@ -495,3 +495,91 @@ final class LimitSubtitleTests: XCTestCase {
         XCTAssertTrue(weekly.hasPrefix("Weekly · resets "), weekly)
     }
 }
+
+private func limitsFeed(_ limits: [NotchFeed.Limit]) -> NotchFeed {
+    var f = NotchFeed()
+    f.limits = limits
+    return f
+}
+
+final class LimitsListTests: XCTestCase {
+    func testDecodesLimits() throws {
+        let json = #"""
+        [{"id":"codex-5h","agent":"codex","window":"5h","label":"Codex 5h","pct":0.4,"resetsAt":1800000600000},
+         {"id":"copilot-month","agent":"copilot","window":"month","label":"Copilot mo","pct":0,"resetsAt":0,"value":"6 req","noPct":true}]
+        """#
+        let list = try JSONDecoder().decode([NotchFeed.Limit].self, from: Data(json.utf8))
+        XCTAssertEqual(list.map(\.id), ["codex-5h", "copilot-month"])
+        XCTAssertTrue(list[0].hasPct)
+        XCTAssertFalse(list[0].isLong)
+        XCTAssertNil(list[0].pool)
+        XCTAssertFalse(list[1].hasPct)
+        XCTAssertEqual(list[1].value, "6 req")
+        XCTAssertTrue(list[1].isLong)
+    }
+
+    func testOlderFeedsRebuildTheListFromUsage() {
+        // An older vibe-rpc sends no list: rebuilt from usage, with the ids
+        // alerts were keyed on before.
+        let f = usageFeed(claude5h: Window(pct: 0.5, resetsAt: 1), claude7d: Window(pct: 0.2, resetsAt: 2),
+                          agyPool: "3p", agy5h: Window(pct: 0.9, resetsAt: 3))
+        XCTAssertNil(f.limits)
+        XCTAssertEqual(f.allLimits.map(\.id), ["claude-5h", "claude-7d", "agy-3p-5h"])
+        XCTAssertEqual(f.allLimits.map(\.label), ["Claude 5h", "Claude 7d", "Agy 5h"])
+        XCTAssertEqual(f.allLimits.map(\.window), ["5h", "week", "5h"])
+        XCTAssertEqual(f.allLimits[2].pool, "3p")
+        // Not set up: nothing.
+        XCTAssertTrue(usageFeed(claude5h: Window(pct: 0.5, resetsAt: 1), claudeSource: "waiting", agySource: "setup").allLimits.isEmpty)
+    }
+
+    func testAnyAgentRaisesBanners() {
+        let reset = t0 + 2 * hour + 14 * 60_000
+        // (limit, expected id, title, subtitle)
+        let cases: [(NotchFeed.Limit, String, String, String)] = [
+            (.init(id: "codex-5h", agent: "codex", window: "5h", label: "Codex 5h", pct: 0.92, resetsAt: reset),
+             "codex-5h:\(reset):90", "Codex 5h limit at 92%", "5-hour window · resets in 2h 14m"),
+            (.init(id: "codex-week", agent: "codex", window: "week", label: "Codex 7d", pct: 1, resetsAt: 0),
+             "codex-week:0:100", "Codex weekly limit reached", "Weekly"),
+            (.init(id: "copilot-month", agent: "copilot", window: "month", label: "Copilot mo", pct: 0.96, resetsAt: 0, value: "288/300"),
+             "copilot-month:0:95", "Copilot monthly limit at 96%", "Monthly"),
+            (.init(id: "newagent-30d", agent: "newagent", window: "30d", label: "New 30d", pct: 0.9, resetsAt: 0),
+             "newagent-30d:0:90", "\(Agents.name(for: "newagent")) 30d limit at 90%", "30d window"),
+        ]
+        for (limit, id, title, subtitle) in cases {
+            var m = AlertModel()
+            let c = m.run(limitsFeed([limit]))
+            XCTAssertEqual(c.added.map(\.id), [id])
+            XCTAssertEqual(c.added.first?.title, title)
+            XCTAssertEqual(c.added.first?.subtitle, subtitle)
+            XCTAssertEqual(c.added.first?.source, limit.agent)
+        }
+    }
+
+    func testCountsWithoutALimitNeverAlert() {
+        var m = AlertModel()
+        let l = NotchFeed.Limit(id: "copilot-month", agent: "copilot", window: "month", label: "Copilot mo",
+                                pct: 1, resetsAt: 0, value: "900 req", noPct: true)
+        XCTAssertTrue(m.run(limitsFeed([l])).added.isEmpty)
+    }
+
+    func testListWinsOverUsageAndKeepsOldKeys() {
+        // The list is authoritative when present, and a tier persisted under
+        // an old key ("claude-5h:<reset>") still suppresses a repeat.
+        var m = AlertModel(notifiedTiers: ["claude-5h:\(t0 + hour)": 95])
+        var f = usageFeed(agy5h: Window(pct: 0.99, resetsAt: t0 + hour))
+        f.limits = [.init(id: "claude-5h", agent: "claude", window: "5h", label: "Claude 5h", pct: 0.97, resetsAt: t0 + hour)]
+        XCTAssertTrue(m.run(f).added.isEmpty)
+    }
+
+    func testMonthlySubtitleUsesTheDate() {
+        let s = AlertModel.limitSubtitle(pool: nil, window: "month", resetsAt: t0 + 20 * 24 * hour, now: now0)
+        let f = DateFormatter()
+        f.dateFormat = "MMM d"
+        XCTAssertEqual(s, "Monthly · resets " + f.string(from: Date(timeIntervalSince1970: Double(t0 + 20 * 24 * hour) / 1000)))
+        XCTAssertEqual(AlertModel.limitWindowKey(source: "codex", pool: nil, window: "week"), "codex-week")
+        XCTAssertEqual(AlertModel.limitResetSubtitle(source: "copilot", pool: nil, window: "month", resetAtMs: t0, now: now0),
+                       "Monthly window · ready to use")
+        XCTAssertEqual(AlertModel.limitResetAlert(id: "r", source: "codex", pool: nil, window: "week", resetAtMs: t0,
+                                                  isPreview: false, now: now0).title, "Codex weekly limit reset")
+    }
+}

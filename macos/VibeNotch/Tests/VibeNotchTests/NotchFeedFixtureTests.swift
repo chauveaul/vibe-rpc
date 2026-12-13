@@ -50,6 +50,8 @@ final class NotchFeedFixtureTests: XCTestCase {
         XCTAssertTrue(f.attention.isEmpty)
         XCTAssertEqual(f.finished, [])
         XCTAssertEqual(f.limitResets, [])
+        XCTAssertEqual(f.limits, [])
+        XCTAssertTrue(f.allLimits.isEmpty)
     }
 
     func testFull() throws {
@@ -123,6 +125,14 @@ final class NotchFeedFixtureTests: XCTestCase {
             .init(id: "agy-gemini-7d:1780320600", source: "antigravity", pool: "gemini", window: "7d",
                   resetAt: 1_780_320_600_000, prevPct: 64),
         ])
+        XCTAssertEqual(f.allLimits.map(\.id),
+                       ["claude-5h", "claude-7d", "agy-gemini-5h", "agy-gemini-7d", "codex-5h", "codex-week", "copilot-month"])
+        XCTAssertEqual(f.allLimits[0], .init(id: "claude-5h", agent: "claude", window: "5h", label: "Claude 5h",
+                                             pct: 0.42, resetsAt: 1_780_331_400_000))
+        XCTAssertEqual(f.allLimits[2].pool, "gemini")
+        XCTAssertEqual(f.allLimits[4].pct, 0.64, accuracy: 1e-9)
+        XCTAssertEqual(f.allLimits[6], .init(id: "copilot-month", agent: "copilot", window: "month", label: "Copilot mo",
+                                             pct: 0, resetsAt: 1_782_864_000_000, value: "37 req", noPct: true))
     }
 
     /// A v2.2.0 daemon: no theme, finished or limitResets keys at all.
@@ -136,6 +146,9 @@ final class NotchFeedFixtureTests: XCTestCase {
         XCTAssertNil(f.quietDuringFocus)
         XCTAssertNil(f.finished)
         XCTAssertNil(f.limitResets)
+        // No limits list: rebuilt from usage.
+        XCTAssertNil(f.limits)
+        XCTAssertEqual(f.allLimits.map(\.id), ["claude-5h", "claude-7d"])
         XCTAssertEqual(f.sessionStart, 1_780_321_680_000)
         XCTAssertEqual(f.today.prompts, 42)
         XCTAssertNil(f.today.goalLabel)

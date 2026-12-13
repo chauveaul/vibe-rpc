@@ -638,9 +638,10 @@ func BuildVars(st state.SessionState, cfg config.Config, agg *scanner.Aggregate)
 	}
 
 	compactTriggerLabel := "context squeeze"
-	if st.CompactTrigger == "manual" {
+	switch st.CompactTrigger {
+	case "manual":
 		compactTriggerLabel = "manual compaction"
-	} else if st.CompactTrigger == "auto" {
+	case "auto":
 		compactTriggerLabel = "auto-compaction"
 	}
 

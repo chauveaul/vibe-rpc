@@ -220,7 +220,7 @@ func startApp(cmd *exec.Cmd) error {
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }() // reap it, so pgrep never sees a zombie
 	select {
-	case <-done:
+	case <-done: //nolint:errcheck // how it exited doesn't matter; exiting this soon is the failure
 		return fmt.Errorf("VibeNotch quit right after starting; see %s", logPath)
 	case <-time.After(1500 * time.Millisecond):
 	}

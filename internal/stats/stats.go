@@ -247,7 +247,7 @@ func BuildRecap(agg *scanner.Aggregate, rng string) Recap {
 		r = "yesterday"
 	}
 	var dayKeys []string
-	label := r
+	var label string
 	switch r {
 	case "today":
 		dayKeys = []string{scanner.DayKeyAt(now, 0)}
@@ -376,7 +376,7 @@ func BadgeSVG(agg *scanner.Aggregate, metric string) string {
 		agg = &scanner.Aggregate{}
 	}
 	label := "vibe-rpc"
-	val := format.FmtHours(agg.ActiveMs)
+	var val string
 	switch strings.ToLower(metric) {
 	case "tokens":
 		val = format.FmtNum(agg.InputTokens+agg.OutputTokens+agg.CacheReadTokens+agg.CacheWriteTokens) + " tokens"

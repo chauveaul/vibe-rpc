@@ -251,11 +251,12 @@ func stripTOMLComment(s string) string {
 			}
 			continue
 		}
-		if c == '"' {
+		switch c {
+		case '"':
 			inDouble = true
-		} else if c == '\'' {
+		case '\'':
 			inSingle = true
-		} else if c == '#' {
+		case '#':
 			return s[:i]
 		}
 	}

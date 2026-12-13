@@ -4,6 +4,26 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// Release builds take their version from the tag: CI passes
+// -PvibeVersionName=2.11.2, and the version code follows from it
+// (major * 1_000_000 + minor * 1_000 + patch) unless -PvibeVersionCode is set.
+val tagVersion = providers.gradleProperty("vibeVersionName").orNull?.removePrefix("v")
+val vibeVersionName = tagVersion ?: "1.0.0"
+val vibeVersionCode = providers.gradleProperty("vibeVersionCode").orNull?.toInt()
+    ?: tagVersion?.let(::versionCodeFor)
+    ?: 1
+
+fun versionCodeFor(name: String): Int {
+    val parts = name.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+    val (major, minor, patch) = (parts + listOf(0, 0, 0)).take(3)
+    require(minor < 1000 && patch < 1000) { "Can't derive a versionCode from $name" }
+    return major * 1_000_000 + minor * 1_000 + patch
+}
+
+// Release signing comes from the environment, so the keystore never lives in
+// the repo. Without ANDROID_KEYSTORE_PATH, assembleRelease gives an unsigned APK.
+val releaseKeystore = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "dev.viberpc.android"
     compileSdk = 37
@@ -12,12 +32,26 @@ android {
         applicationId = "dev.viberpc.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = vibeVersionCode
+        versionName = vibeVersionName
+    }
+
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
+                keyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull
+            }
+        }
     }
 
     buildTypes {
         release {
+            if (releaseKeystore != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

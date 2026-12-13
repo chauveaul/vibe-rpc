@@ -230,6 +230,56 @@ func TestStopRecordsFinishedTurn(t *testing.T) {
 	}
 }
 
+// Antigravity's loop also stops while commands it sent to the background run
+// (fullyIdle false) and resumes the same prompt later: only the real end of the
+// prompt is a finished turn, and a cancel isn't one.
+func TestAntigravityStopOnlyFinishesWhenFullyIdle(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("VIBE_RPC_STATE_DIR", tmp)
+	t.Setenv("VIBE_RPC_DATA_DIR", filepath.Join(tmp, "data"))
+	t.Setenv("VIBE_RPC_NO_AUTOSTART", "1")
+	body := func(extra string) Payload {
+		return mustPayload(t, `{"conversationId":"agy-bg","workspacePaths":["/w/app"],"lastUserInput":"run the tests"`+extra+`}`)
+	}
+	ProcessEvent("PreInvocation", body(`,"invocationNum":0`), 1_000_000, "antigravity")
+	ProcessEvent("Stop", body(`,"terminationReason":"NO_TOOL_CALL","fullyIdle":false`), 1_030_000, "antigravity")
+	if st := state.Read("agy-bg"); st.LastStop != 0 || st.Status != "idle" {
+		t.Fatalf("background pause counted as finished: status=%q lastStop=%d", st.Status, st.LastStop)
+	}
+	// The background command finished; the agent picks the prompt back up.
+	ProcessEvent("PreInvocation", body(`,"invocationNum":3`), 1_060_000, "antigravity")
+	ProcessEvent("Stop", body(`,"terminationReason":"NO_TOOL_CALL","fullyIdle":true`), 1_090_000, "antigravity")
+	if st := state.Read("agy-bg"); st.LastStop != 1_090_000 || st.LastTurnMs != 90_000 {
+		t.Fatalf("real end: lastStop=%d turn=%d", st.LastStop, st.LastTurnMs)
+	}
+	ProcessEvent("PreInvocation", mustPayload(t, `{"conversationId":"agy-bg","workspacePaths":["/w/app"],"lastUserInput":"now deploy"}`), 1_100_000, "antigravity")
+	ProcessEvent("Stop", body(`,"terminationReason":"USER_CANCELED","fullyIdle":true`), 1_150_000, "antigravity")
+	if st := state.Read("agy-bg"); st.LastStop != 1_090_000 || st.Status != "idle" {
+		t.Fatalf("cancel counted as finished: status=%q lastStop=%d", st.Status, st.LastStop)
+	}
+}
+
+// Antigravity tool calls remember what a CLI confirmation would be about,
+// until the call ends.
+func TestAntigravityPendingToolText(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("VIBE_RPC_STATE_DIR", tmp)
+	t.Setenv("VIBE_RPC_DATA_DIR", filepath.Join(tmp, "data"))
+	t.Setenv("VIBE_RPC_NO_AUTOSTART", "1")
+	ProcessEvent("PreToolUse", mustPayload(t, `{"conversationId":"agy-p","workspacePaths":["/w/app"],"toolCall":{"name":"run_command","args":{"CommandLine":"cd web && npm test"}}}`), 1_000_000, "antigravity")
+	if st := state.Read("agy-p"); st.PendingToolText != "Antigravity needs your permission: cd web && npm test" || st.ToolStartedAt != 1_000_000 {
+		t.Fatalf("pending = %q toolStartedAt=%d", st.PendingToolText, st.ToolStartedAt)
+	}
+	ProcessEvent("PostToolUse", mustPayload(t, `{"conversationId":"agy-p","workspacePaths":["/w/app"],"toolCall":{"name":"run_command","args":{}}}`), 1_001_000, "antigravity")
+	if st := state.Read("agy-p"); st.PendingToolText != "" {
+		t.Fatalf("PostToolUse left pending text %q", st.PendingToolText)
+	}
+	ProcessEvent("PreToolUse", mustPayload(t, `{"conversationId":"agy-p","workspacePaths":["/w/app"],"toolCall":{"name":"call_mcp_tool","args":{"ServerName":"octopusmap","ToolName":"update_task"}}}`), 1_002_000, "antigravity")
+	if st := state.Read("agy-p"); st.PendingToolText != "Antigravity needs your permission: octopusmap/update_task" {
+		t.Fatalf("mcp pending = %q", st.PendingToolText)
+	}
+}
+
 func mustPayload(t *testing.T, s string) Payload {
 	t.Helper()
 	var p Payload

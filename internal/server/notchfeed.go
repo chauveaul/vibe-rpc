@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chauveaul/vibe-rpc/internal/agylog"
 	"github.com/chauveaul/vibe-rpc/internal/config"
 	"github.com/chauveaul/vibe-rpc/internal/daemon"
 	"github.com/chauveaul/vibe-rpc/internal/format"
@@ -456,6 +457,14 @@ func listAttention(cfg config.Config, now time.Time) []notchAttention {
 		if s.AgentClosed || s.ClaudeClosed {
 			continue
 		}
+		// Antigravity CLI: its own log says whether the call in progress is
+		// really waiting on a confirmation, which beats guessing from time.
+		if a, known := agyCLIAttention(s, now); known {
+			if a != nil {
+				out = append(out, *a)
+			}
+			continue
+		}
 		if s.AttentionKind != "permission" && s.AttentionKind != "question" {
 			continue
 		}
@@ -488,4 +497,38 @@ func listAttention(cfg config.Config, now time.Time) []notchAttention {
 		out = out[:3]
 	}
 	return out
+}
+
+// agyPending is agylog.Pending, swappable in tests.
+var agyPending = agylog.Pending
+
+// agyCLIAttention decides an Antigravity session's permission alert from the
+// CLI's log while a tool call is in progress. known is false when there's no
+// call in progress, it's a question (those come from the ask_question tool),
+// or no CLI log belongs to the session (the desktop app): then the hook's
+// timing heuristic applies.
+func agyCLIAttention(s state.SessionState, now time.Time) (*notchAttention, bool) {
+	if s.Source != "antigravity" || s.AttentionKind == "question" || s.CurrentTool == "" || s.ToolStartedAt == 0 {
+		return nil, false
+	}
+	waiting, since, known := agyPending(s.SessionID, time.UnixMilli(s.ToolStartedAt), now)
+	if !known {
+		return nil, false
+	}
+	if !waiting || now.Sub(since) > attentionMaxAge {
+		return nil, true
+	}
+	text := s.PendingToolText
+	if text == "" {
+		text = "Antigravity needs your permission"
+	}
+	a := &notchAttention{
+		ID:     fmt.Sprintf("%s:%d", s.SessionID, since.UnixMilli()),
+		Source: scanner.SourceKey(s.Source), Kind: "permission", Text: text, Since: since.UnixMilli(),
+		HostApp: s.HostApp, HostAppPID: s.HostAppPID,
+	}
+	if s.Cwd != "" {
+		a.Project = filepath.Base(s.Cwd)
+	}
+	return a, true
 }

@@ -215,6 +215,44 @@ func TestListAttention(t *testing.T) {
 	}
 }
 
+// For Antigravity CLI sessions the CLI's log decides: a slow tool call with no
+// confirmation surfaced isn't an alert, even past the heuristic's delay.
+func TestAgyCLIAttention(t *testing.T) {
+	now := time.Now()
+	ms := now.UnixMilli()
+	surfaced := now.Add(-4 * time.Second)
+	defer func(f func(string, time.Time, time.Time) (bool, time.Time, bool)) { agyPending = f }(agyPending)
+	agyPending = func(conv string, _, _ time.Time) (bool, time.Time, bool) {
+		switch conv {
+		case "cli-wait":
+			return true, surfaced, true
+		case "cli-auto":
+			return false, time.Time{}, true
+		}
+		return false, time.Time{}, false // the desktop app
+	}
+	busy := func(id string) state.SessionState {
+		return state.SessionState{Source: "antigravity", SessionID: id, Status: "working", Cwd: "/w/app",
+			CurrentTool: "run_command", ToolStartedAt: ms - 10_000, PendingToolText: "Antigravity needs your permission: cd web && npm test",
+			// The hook's heuristic already fired for all of them.
+			AttentionKind: "permission", AttentionText: "Antigravity needs your permission: cd web && npm test", AttentionAfter: ms - 8_000, LastNotification: ms - 10_000}
+	}
+	if a, known := agyCLIAttention(busy("cli-wait"), now); !known || a == nil || a.Since != surfaced.UnixMilli() || a.Text != "Antigravity needs your permission: cd web && npm test" || a.Project != "app" {
+		t.Fatalf("cli-wait: %+v known=%v", a, known)
+	}
+	if a, known := agyCLIAttention(busy("cli-auto"), now); !known || a != nil {
+		t.Fatalf("cli-auto: auto-run command alerted: %+v", a)
+	}
+	if _, known := agyCLIAttention(busy("app"), now); known {
+		t.Fatal("desktop app session should fall back to the heuristic")
+	}
+	q := busy("cli-wait")
+	q.AttentionKind = "question"
+	if _, known := agyCLIAttention(q, now); known {
+		t.Fatal("questions come from ask_question, not the CLI log")
+	}
+}
+
 func TestListFinished(t *testing.T) {
 	tmp := t.TempDir()
 	dir := filepath.Join(tmp, "state")

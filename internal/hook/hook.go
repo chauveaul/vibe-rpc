@@ -39,7 +39,10 @@ type Payload struct {
 	InvocationNum         int      `json:"invocationNum"`
 	ToolCall              ToolCall `json:"toolCall"`
 	Error                 string   `json:"error"`
-	TerminationReason     string   `json:"terminationReason"`
+	TerminationReason     string   `json:"terminationReason"` // Stop: NO_TOOL_CALL | USER_CANCELED | ERROR | …
+	// Stop: false while background commands the agent started are still
+	// running; the agent picks the turn back up when they finish.
+	FullyIdle *bool `json:"fullyIdle"`
 
 	// Claude Code fields (snake_case)
 	SessionIDSnake      string `json:"session_id"`
@@ -374,6 +377,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			s.Status = "thinking"
 			s.CurrentTool = ""
 			s.ToolStartedAt = 0
+			s.PendingToolText = ""
 			s.AttentionKind, s.AttentionText, s.AttentionAfter = "", "", 0
 			s.AgentClosed = false
 			s.ClaudeClosed = false
@@ -452,6 +456,29 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 				}
 			}
 		}
+		// What an Antigravity CLI confirmation for this call would be about.
+		agyPending := ""
+		if !isAsk && source == "antigravity" {
+			what := ""
+			switch toolName {
+			case "run_command":
+				what = strArg(toolArgs, "CommandLine", "command", "toolSummary")
+			case "call_mcp_tool":
+				if srv, tn := strArg(toolArgs, "ServerName"), strArg(toolArgs, "ToolName"); srv != "" && tn != "" {
+					what = srv + "/" + tn
+				}
+			}
+			if what == "" && file != "" {
+				what = toolName + " " + state.ShortFile(file)
+			}
+			if what == "" {
+				what = toolName
+			}
+			agyPending = "Antigravity needs your permission: " + what
+			if len(agyPending) > 200 {
+				agyPending = agyPending[:200]
+			}
+		}
 		fileTok := state.FileToken(file)
 		update(func(s *state.SessionState, stale bool) {
 			s.Tools++
@@ -478,6 +505,10 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 					s.CurrentTool = displayTool
 					s.CurrentFile = state.ShortFile(file)
 					s.ToolStartedAt = nowMs
+					s.PendingToolText = agyPending
+					if agyPending != "" {
+						refreshHostApp(s) // so a confirmation alert can focus the terminal
+					}
 					// Do not let a late-arriving async PreToolUse wipe a fresh
 					// permission prompt that PermissionRequest/Notification just raised.
 					keepPerm := s.Status == "notification" && s.AttentionKind == "permission" &&
@@ -543,6 +574,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			if !stale && !closedJustNow(s, nowMs) {
 				s.CurrentTool = ""
 				s.ToolStartedAt = 0
+				s.PendingToolText = ""
 				s.LastActivity = nowMs
 				if s.Status == "notification" {
 					s.Status = "working"
@@ -685,6 +717,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			s.TranscriptPath = ""
 			s.CurrentTool = ""
 			s.CurrentFile = ""
+			s.PendingToolText = ""
 			s.AttentionKind, s.AttentionText, s.AttentionAfter = "", "", 0
 			s.JustShipped = 0
 			s.JustShippedKind = ""
@@ -712,7 +745,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			// A turn that was in progress just ended: remember when and how
 			// long it ran, for the notch's "finished" banner. Repeated Stops
 			// on an idle session don't count again.
-			if event == "Stop" && busyStatus(s.Status) {
+			if event == "Stop" && busyStatus(s.Status) && turnFinished(source, in) {
 				s.LastStop = nowMs
 				s.LastTurnMs = 0
 				if s.LastUserPrompt > 0 && s.LastUserPrompt < nowMs {
@@ -725,6 +758,7 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			s.Status = "idle"
 			s.CurrentTool = ""
 			s.CurrentFile = ""
+			s.PendingToolText = ""
 			s.AttentionKind, s.AttentionText, s.AttentionAfter = "", "", 0
 			s.LastActivity = nowMs
 			s.AgentClosed = false
@@ -734,6 +768,24 @@ func ProcessEvent(event string, in Payload, nowMs int64, explicitSource string) 
 			}
 		})
 	}
+}
+
+// turnFinished reports whether a Stop ends the prompt's work, so it earns a
+// "finished" banner. Antigravity's execution loop also stops while commands
+// it sent to the background run (fullyIdle false), then resumes the same
+// prompt when they finish; and a cancel or an error isn't a finished task.
+func turnFinished(source string, in Payload) bool {
+	if source != "antigravity" {
+		return true
+	}
+	if in.FullyIdle != nil && !*in.FullyIdle {
+		return false
+	}
+	switch in.TerminationReason {
+	case "USER_CANCELED", "ERROR":
+		return false
+	}
+	return true
 }
 
 // placeholderModel stands in until an agent reports its model: the agent's

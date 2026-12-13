@@ -55,9 +55,12 @@ type SessionState struct {
 	LastStop   int64 `json:"lastStop,omitempty"`
 	LastTurnMs int64 `json:"lastTurnMs,omitempty"`
 	// What the agent is waiting on, for the notch's attention alerts.
-	AttentionKind  string `json:"attentionKind,omitempty"`  // permission | question | idle
+	AttentionKind  string `json:"attentionKind,omitempty"` // permission | question | idle
 	AttentionText  string `json:"attentionText,omitempty"`
 	AttentionAfter int64  `json:"attentionAfter,omitempty"` // unix ms; delay surfacing heuristic alerts so fast auto-allowed commands don't flash
+	// Antigravity: what the tool call in progress would ask permission for,
+	// shown if the CLI's log says it surfaced a confirmation (see agylog).
+	PendingToolText string `json:"pendingToolText,omitempty"`
 	// The GUI app hosting the agent (terminal or editor), found by walking
 	// the process tree; used to hide alerts while that app is frontmost.
 	HostApp            string         `json:"hostApp,omitempty"`

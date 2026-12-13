@@ -401,6 +401,7 @@ func Apply(st state.SessionState, cfg config.Config) state.SessionState {
 		st.TranscriptPath = ""
 		st.AttentionKind = ""
 		st.AttentionText = ""
+		st.PendingToolText = ""
 		if st.Status == "trigger" || st.Status == "shipped" {
 			st.Status = "working"
 		}

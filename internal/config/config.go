@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/chauveaul/vibe-rpc/internal/paths"
 )
@@ -387,6 +388,51 @@ func (n NotchConfig) WantsLimitResetAlerts() bool {
 	return n.LimitResetAlerts == nil || *n.LimitResetAlerts
 }
 
+// DecisionsConfig lets VibeNotch answer an agent's permission prompt (Allow
+// once / Deny). Off by default: while it is on, the agent's hook holds the
+// prompt for up to TimeoutSec waiting for an answer from the notch, then
+// falls back to the agent's own prompt. Nothing is ever allowed on a timeout.
+type DecisionsConfig struct {
+	Enabled bool `json:"enabled"`
+	// TimeoutSec is how long the hook waits for an answer; 0 means
+	// DefaultDecisionTimeoutSec.
+	TimeoutSec int `json:"timeoutSec,omitempty"`
+}
+
+const (
+	DefaultDecisionTimeoutSec = 30
+	MinDecisionTimeoutSec     = 5
+	// MaxDecisionTimeoutSec stays well under the agents' own hook timeouts
+	// (Claude Code allows a command hook 600 s), and the terminal prompt
+	// waits behind the hook, so a long wait only delays it.
+	MaxDecisionTimeoutSec = 120
+)
+
+// Timeout is how long a hook waits for a decision; 0 when decisions are off.
+func (d DecisionsConfig) Timeout() time.Duration {
+	if !d.Enabled {
+		return 0
+	}
+	sec := d.TimeoutSec
+	switch {
+	case sec <= 0:
+		sec = DefaultDecisionTimeoutSec
+	case sec < MinDecisionTimeoutSec:
+		sec = MinDecisionTimeoutSec
+	case sec > MaxDecisionTimeoutSec:
+		sec = MaxDecisionTimeoutSec
+	}
+	return time.Duration(sec) * time.Second
+}
+
+// EffectiveTimeoutSec is the wait shown in Settings (the default when unset).
+func (d DecisionsConfig) EffectiveTimeoutSec() int {
+	if d.TimeoutSec <= 0 {
+		return DefaultDecisionTimeoutSec
+	}
+	return d.TimeoutSec
+}
+
 type PrivacyConfig struct {
 	Patterns                []string `json:"patterns,omitempty"`
 	Mode                    string   `json:"mode,omitempty"`
@@ -477,6 +523,7 @@ type Config struct {
 	TriggerFrameSec         int                  `json:"triggerFrameSec"`
 	Privacy                 PrivacyConfig        `json:"privacy"`
 	Notch                   NotchConfig          `json:"notch"`
+	Decisions               DecisionsConfig      `json:"decisions"`
 	Mobile                  MobileConfig         `json:"mobile"`
 	ReadmeSync              ReadmeSyncConfig     `json:"readmeSync,omitempty"`
 	ShowElapsed             *bool                `json:"showElapsed,omitempty"`
@@ -844,6 +891,9 @@ func Validate(cfg Config) error {
 	}
 	if o := cfg.Notch.Offset; o != nil && (math.IsNaN(*o) || *o < 0 || *o > 1) {
 		return errors.New("VibeNotch position must be between 0 and 1")
+	}
+	if t := cfg.Decisions.TimeoutSec; t != 0 && (t < MinDecisionTimeoutSec || t > MaxDecisionTimeoutSec) {
+		return fmt.Errorf("Notch decision timeout must be between %d and %d seconds", MinDecisionTimeoutSec, MaxDecisionTimeoutSec)
 	}
 	if cfg.ReadmeSync.Enabled && strings.TrimSpace(cfg.ReadmeSync.Remote) == "" {
 		return errors.New("README sync needs a remote repository (e.g. owner/repo or git URL)")

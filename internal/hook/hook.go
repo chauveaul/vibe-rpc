@@ -220,6 +220,9 @@ func maybeAutostart() {
 }
 
 // OutputFor returns the exact JSON stdout payload required by the calling host.
+// It never approves a permission prompt: answers from VibeNotch replace it
+// with DecisionOutput (decision.go, which also tabulates each agent's
+// decision format).
 //   - Claude Code expects {"continue":true}.
 //   - Antigravity PreToolUse is fail-closed and REQUIRES {"decision":"allow"}.
 //   - All other Antigravity events expect {}.
@@ -849,8 +852,17 @@ func RunCLI(event, sourceFlag string, stdin io.Reader, stdout io.Writer) {
 			resolvedEvent = in.HookEventName
 		}
 	}
-	ProcessEvent(resolvedEvent, in, time.Now().UnixMilli(), source)
-	out, _ := json.Marshal(OutputFor(resolvedEvent, source))
+	now := time.Now().UnixMilli()
+	ProcessEvent(resolvedEvent, in, now, source)
+	reply := OutputFor(resolvedEvent, source)
+	if resolvedEvent == "PermissionRequest" {
+		// Opt-in: hold the prompt for an Allow / Deny from VibeNotch. Any
+		// failure or timeout keeps the neutral reply (see decision.go).
+		if d, ok := awaitDecision(source, in, now); ok {
+			reply = DecisionOutput(source, d)
+		}
+	}
+	out, _ := json.Marshal(reply)
 	_, _ = stdout.Write(out)
 }
 

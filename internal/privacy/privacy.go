@@ -379,6 +379,7 @@ func Apply(st state.SessionState, cfg config.Config) state.SessionState {
 		st.MatchedTriggerAt = 0
 		st.TranscriptPath = ""
 		st.AttentionText = ""
+		st.DecisionDetail = ""
 		if st.Status == "trigger" {
 			st.Status = "working"
 		}
@@ -402,6 +403,7 @@ func Apply(st state.SessionState, cfg config.Config) state.SessionState {
 		st.AttentionKind = ""
 		st.AttentionText = ""
 		st.PendingToolText = ""
+		st.DecisionDetail = ""
 		if st.Status == "trigger" || st.Status == "shipped" {
 			st.Status = "working"
 		}

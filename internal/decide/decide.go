@@ -9,7 +9,7 @@
 // the daemon, so a stopped or restarting daemon can't lose or delay a
 // decision, and the socket disappears with the hook process that owns it.
 //
-// Security model (see docs/src/notch-decisions.md):
+// Security model:
 //   - other local users: the directory is 0700 and must be owned by us (no
 //     symlinks), the socket is 0600, and both ends check the peer's UID with
 //     LOCAL_PEERCRED (macOS) / SO_PEERCRED (Linux). Where peer credentials

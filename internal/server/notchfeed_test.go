@@ -353,3 +353,82 @@ func TestListLimitResets(t *testing.T) {
 		t.Fatal("LimitResetAlerts=false should turn the banner off")
 	}
 }
+
+// A permission prompt whose hook is waiting for an answer carries the
+// request id and the exact command, only while decisions are on and the
+// wait hasn't ended.
+func TestListAttentionDecidable(t *testing.T) {
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, "state")
+	_ = os.MkdirAll(dir, 0o755)
+	t.Setenv("VIBE_RPC_STATE_DIR", dir)
+	t.Setenv("CLAUDE_RPC_STATE_DIR", filepath.Join(tmp, "none"))
+	now := time.Now()
+	ms := now.UnixMilli()
+	write := func(id string, st state.SessionState) {
+		b, _ := json.Marshal(st)
+		_ = os.WriteFile(filepath.Join(dir, "state-"+id+".json"), b, 0o644)
+	}
+	perm := func(cwd string, until int64) state.SessionState {
+		return state.SessionState{Source: "claude", Status: "notification", Cwd: cwd, AttentionKind: "permission",
+			AttentionText: "Claude needs your permission: make", LastNotification: ms - 1_000, LastActivity: ms - 1_000,
+			DecisionID: "abcdefghijklmnopqrstuvwxyz", DecisionTool: "Bash", DecisionDetail: "make deploy", DecisionUntil: until}
+	}
+	write("open", perm("/w/open", ms+20_000))
+	write("ended", perm("/w/ended", ms-1))
+
+	cfg := config.Default()
+	cfg.Decisions.Enabled = true
+	byProject := map[string]notchAttention{}
+	for _, a := range listAttention(cfg, now) {
+		byProject[a.Project] = a
+	}
+	if a := byProject["open"]; !a.Decidable || a.RequestID != "abcdefghijklmnopqrstuvwxyz" || a.Tool != "Bash" || a.Detail != "make deploy" || a.DecideBy != ms+20_000 {
+		t.Fatalf("open prompt = %+v", a)
+	}
+	if a := byProject["ended"]; a.Decidable || a.RequestID != "" || a.Detail != "" {
+		t.Fatalf("a prompt whose wait ended must fall back to Jump: %+v", a)
+	}
+	for _, a := range listAttention(config.Default(), now) {
+		if a.Decidable {
+			t.Fatalf("decisions off, but %+v is decidable", a)
+		}
+	}
+	// Old apps decode by field name: an undecidable alert adds no new keys.
+	b, _ := json.Marshal(byProject["ended"])
+	if strings.Contains(string(b), "decidable") || strings.Contains(string(b), "requestId") {
+		t.Fatalf("undecidable alert JSON = %s", b)
+	}
+}
+
+func TestSettingsDecisions(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("VIBE_RPC_CONFIG", filepath.Join(tmp, "config.json"))
+	t.Setenv("VIBE_RPC_STATE_DIR", filepath.Join(tmp, "state"))
+	t.Setenv("VIBE_RPC_DATA_DIR", filepath.Join(tmp, "data"))
+	orig := applyNotchToggle
+	applyNotchToggle = func(bool) error { return nil }
+	defer func() { applyNotchToggle = orig }()
+	h := NewHandler()
+
+	form := baseSettingsForm()
+	form.Set("decisions_section", "1")
+	form.Set("decisionsEnabled", "on")
+	form.Set("decisionsTimeoutSec", "45")
+	postSettings(t, h, "/settings/save", form)
+	if d := config.Load().Decisions; !d.Enabled || d.TimeoutSec != 45 {
+		t.Fatalf("saved decisions = %+v", d)
+	}
+	form.Del("decisionsEnabled")
+	postSettings(t, h, "/settings/save", form)
+	if config.Load().Decisions.Enabled {
+		t.Fatal("decisions should be off after saving unchecked")
+	}
+	// Forms without the section never turn it on or off.
+	form.Set("decisionsEnabled", "on")
+	postSettings(t, h, "/settings/save", form)
+	postSettings(t, h, "/settings/save", baseSettingsForm())
+	if !config.Load().Decisions.Enabled {
+		t.Fatal("a save without decisions_section changed the setting")
+	}
+}

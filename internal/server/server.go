@@ -1436,6 +1436,16 @@ func parseSettingsForm(r *http.Request, base config.Config) (config.Config, stri
 			edited.Notch.Theme = t
 		}
 	}
+	// Answering permission prompts from the notch: its own sentinel, since
+	// only the macOS page shows it.
+	if r.FormValue("decisions_section") == "1" {
+		edited.Decisions.Enabled = r.FormValue("decisionsEnabled") == "on"
+		if v := strings.TrimSpace(r.FormValue("decisionsTimeoutSec")); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n != edited.Decisions.EffectiveTimeoutSec() {
+				edited.Decisions.TimeoutSec = n // Validate rejects out-of-range values
+			}
+		}
+	}
 
 	return edited, selStatus
 }

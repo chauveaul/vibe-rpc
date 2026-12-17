@@ -3,6 +3,120 @@
 vibe-rpc's releases, newest first. Generated with [git-cliff](https://git-cliff.org) from the
 commit history (`git cliff -o CHANGELOG.md`).
 
+## 2.12.0 (2026-12-17)
+
+### Features
+
+- Cmd: split main.go into one file per command
+- Cmd: test commands in isolation
+- Doctor: Ecosystem section for makiwm and noren, and tests
+- Doctor: print the Ecosystem heading; 'an 8 pt gap'
+- Server: /theme.css, and the pages' colors from the design tokens
+- Notch: add `vibe-rpc notch sign`, re-sign upgrades before launch
+- Pricing: add unit tests for model keys, costs and FmtCost
+- Pricing: price Gemini x.0 models at their own rate
+- Ships, pause, notify, languages: add table-driven unit tests
+- Languages: recognise .env and .gitignore
+- Gitinfo, detect, paths: add unit tests
+- Gitinfo: don't split UTF-8 runes when truncating commit subjects
+- Format: add unit tests for template vars and formatters
+- Format: don't leak the username through {gitRepo}
+- Format: read dated Claude ids as major-only versions
+- Stats: add unit tests with a pinned clock across DST
+- Scanner: count streak and day gaps in calendar days, not 24h blocks
+  - the longest streak reset on the spring-forward day (23h/24 -> 0),
+  - a one-day gap across that day counted as consecutive (47h/24 -> 1),
+  - DaysSinceFirst came out one short once a spring-forward lay between the first day and today.
+- Add CLAUDE.md, contributing guide, security policy and templates (VR-74)
+- Add architecture decision records 0001-0006 (VR-75)
+- Add git-cliff config, CHANGELOG and release checklist (VR-65)
+- Add the mdBook docs site and its Pages workflow (VR-66, VR-67-73)
+- Slim the README to the pitch, install and links into the book (VR-66)
+- Daemon: tell whether a process is alive on Windows, start detached
+- Go.mod: golang.org/x/sys is now a direct dependency
+- Server: golden notch-feed fixtures in testdata/notchfeed (VR-51)
+- Vibenotch (Linux): decode the shared notch-feed fixtures (VR-53)
+- Android: decode the shared notch-feed fixtures (VR-54)
+- Ci: run the Android tests when the notch-feed fixtures change
+- Decide: per-request Unix socket channel for permission decisions
+- Answer Claude Code permission prompts from the notch (opt-in)
+- NotchFeed contract: decision fields on attention items
+- Notch: toggle and jump actions for hotkeys
+- Config: notch.display and notch.quietDuringFocus
+- Notch: feed contract covers display and quietDuringFocus; clearer hotkey errors
+- Limits: read Codex rate limits and Copilot premium requests
+- Notch feed: a per-agent limits list, with Codex and Copilot
+- Notch feed fixtures: the limits list
+- Doctor: check and fix hooks only for agents you use; cover Codex, Copilot, jcode, OpenCode
+- Config: notch.theme applies to the Linux notch too (waybar's palette)
+- Lint: fix staticcheck, errcheck, ineffassign and unused findings
+- Presence: count extra agents with strconv, not a rune offset
+- Lint: mark intentional gosec findings with the reason
+- CI: run golangci-lint with staticcheck, errcheck and gosec
+- Docs: doctor's Ecosystem checks, waybar classes and limits, niri urgency
+- Docs: install the Android APK from Releases, Material You, notch-style alerts
+- Tray: limit toasts from the feed's limits list (Codex, Copilot); Focus option only on macOS
+- Paths: private state dir on shared /tmp; atomic writes never reuse a fixed temp name
+  - When the temp dir is shared (world-writable), the state dir is <temp>/vibe-rpc-<uid> and must be a real directory we own; if someone else holds that name, state lives in ~/.cache/vibe-rpc/state instead. macOS and Windows keep <temp>/vibe-rpc (per-user temp dirs there, and VibeNotch computes the same path).
+  - EnsurePrivateDir refuses symlinks and folders owned by another user.
+  - WriteFileAtomic writes through os.CreateTemp (random name, O_EXCL).
+- Notify: pass Windows toast text through the environment, not the script
+
+### Fixes
+
+- Fix README inconsistencies (VR-76)
+
+### VibeNotch
+
+- VibeNotch: move alert rules and pure logic into a tested VibeNotchCore
+- CI: build and test VibeNotch on every PR
+- Ecosystem: probe makiwm and noren the way VibeNotch does
+- VibeNotch (Linux): split vibenotch.py into a package
+- VibeNotch (Linux): pytest for the GTK-free modules, run in CI
+- Theme: VibeNotch's design tokens for the web pages
+- Notch: sign VibeNotch with a local vibe-rpc-cert identity
+- Release: optional Developer ID signing and notarization for VibeNotch
+- Docs: ADR 0007, VibeNotch signing
+- Notch: support Windows, where VibeNotch is a tray icon
+- Tray: VibeNotch for Windows as a tray icon with toasts
+- VibeNotch: decode the shared notch-feed fixtures (VR-52)
+- VibeNotch: Allow once / Deny on permission alerts the hook is holding
+- VibeNotch: hotkey actions, display choice, quiet during Focus
+  - Serves `vibe-rpc notch toggle|jump` on <state dir>/notch.sock (owner-only, peer UID checked). toggle opens or closes the panel; a panel opened this way stays until the pointer visits and leaves it, a click lands elsewhere or toggle runs again. jump focuses the oldest waiting agent exactly like clicking its alert.
+  - notch.display picks the screen (DisplayChoice in VibeNotchCore): builtin (the notch, else the main display as a pill with the lid closed), main, or focused (makiwm's focused output, from WorkspacesChanged and WorkspaceActivated). An open panel moves only once it closes. On a notch-less display where noren runs a bar, the resting pill and ears step aside for noren's vibe-rpc module; alerts, banners and the panel still show.
+  - Quiet during Focus: while a macOS Focus is on, "finished" banners are held (newest per agent and project) and limit resets wait, like they already wait for sleep and lock; limit warnings and prompts still show. Focus is read from ~/Library/DoNotDisturb/DB/Assertions.json, the only source that needs no entitlement (FocusStatus explains the limits).
+- VibeNotch: Limits card and limit banners walk the feed's limits list
+- VibeNotch (Linux): niri urgency and the agent's exact window
+- VibeNotch (Linux): waybar palette parser, rule for rule with macOS
+- VibeNotch (Linux): the new design, coloured by waybar's palette
+- VibeNotch (Linux): draw and warn from the feed's limits list
+- VibeNotch: format with swift-format and lint it in CI
+- Linux VibeNotch: lint with ruff
+- Docs: VibeNotch on Windows, Allow/Deny, hotkeys, display, Focus, limits, signing
+- Docs: security model for answering prompts from VibeNotch, limits per agent
+- Docs: list ADR 0007 (VibeNotch signing) in the index and the book
+- Decide: never hold a prompt VibeNotch won't draw; keep the offer off the phone
+- VibeNotch: --snapshot renders the shapes to PNGs offscreen
+- Docs: notch screenshots of the redesigned VibeNotch
+- VibeNotch: agent usage-limit dual rings, pace ticks, session jump and keyboard nav
+
+### Android
+
+- Android: build, lint and unit tests in CI (VR-61)
+- Android: signed APK on every release (VR-62)
+- Android: notification copy shared with VibeNotch's banners (VR-92)
+- Android: Material You with the notch's mono palette as fallback (VR-92)
+- Android: widgets styled like the notch islands (VR-92)
+- Android: lint Kotlin with ktlint
+
+### Packaging and releases
+
+- CI: fail on gofmt drift
+
+### Docs
+
+- Docs: list the linters in the before-you-push commands
+
 ## 2.11.2 (2026-12-13)
 
 ### Features

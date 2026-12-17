@@ -3,6 +3,12 @@
 vibe-rpc's releases, newest first. Generated with [git-cliff](https://git-cliff.org) from the
 commit history (`git cliff -o CHANGELOG.md`).
 
+## 2.12.2 (2026-12-17)
+
+### VibeNotch
+
+- VibeNotch: capture live Claude Duet weekly ($500) and 24h ($75) credits with reset times
+
 ## 2.12.1 (2026-12-17)
 
 ### VibeNotch

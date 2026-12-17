@@ -72,13 +72,18 @@ func TestEnvOverrides(t *testing.T) {
 func TestDefaults(t *testing.T) {
 	home := isolate(t)
 
+	wantStateDir := filepath.Join(os.TempDir(), "vibe-rpc")
+	if sharedDir(os.TempDir()) {
+		wantStateDir = filepath.Join(os.TempDir(), fmt.Sprintf("vibe-rpc-%d", os.Getuid()))
+	}
+
 	tests := []struct {
 		name string
 		got  string
 		want string
 	}{
 		{"HomeDir", HomeDir(), home},
-		{"StateDir", StateDir(), filepath.Join(os.TempDir(), "vibe-rpc")},
+		{"StateDir", StateDir(), wantStateDir},
 		{"DataDir", DataDir(), filepath.Join(home, ".vibe-rpc")},
 		{"PrivateListPath", PrivateListPath(), filepath.Join(home, ".vibe-rpc", "private-list.json")},
 		{"GeminiHome", GeminiHome(), filepath.Join(home, ".gemini")},

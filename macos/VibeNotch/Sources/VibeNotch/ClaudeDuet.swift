@@ -56,6 +56,7 @@ final class ClaudeDuetService: NSObject, ObservableObject {
     private var signInWindow: NSWindow?
     private var signInWebView: WKWebView?
     private var popupWindows: [NSWindow] = []
+    private var bgWindow: NSWindow?
     private var bgWebView: WKWebView?
     private var pollTimer: Timer?
     private var isPolling = false
@@ -159,13 +160,15 @@ final class ClaudeDuetService: NSObject, ObservableObject {
 
     func refreshNow() {
         if let wv = signInWebView {
-            refreshFrom(webView: wv, reloadPage: false)
+            refreshFrom(webView: wv, reloadPage: true)
             return
         }
         guard UserDefaults.standard.bool(forKey: Self.enabledKey) else { return }
         ensureBackgroundWebView()
         if let bg = bgWebView {
-            refreshFrom(webView: bg, reloadPage: false)
+            // Reload /settings/usage so Claude's SPA fetches fresh Duet credit totals
+            // (and pollScript also fires automatically once hydrated).
+            bg.load(URLRequest(url: Self.usageURL))
         }
     }
 
@@ -203,11 +206,31 @@ final class ClaudeDuetService: NSObject, ObservableObject {
     private func ensureBackgroundWebView() {
         guard bgWebView == nil else { return }
         let wv = makeWebView()
-        wv.frame = CGRect(x: 0, y: 0, width: 960, height: 720)
+        let rect = NSRect(x: 0, y: 0, width: 1024, height: 800)
+        wv.frame = NSRect(origin: .zero, size: rect.size)
+
+        // Hosting the background WKWebView in a click-through window on-screen
+        // at 0.001 alpha ensures macOS WindowServer treats it as non-occluded so
+        // WebKit performs full CSS layout & React hydration for
+        // `claude.ai/settings/usage` while remaining completely invisible.
+        let win = NSWindow(
+            contentRect: rect,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        win.isOpaque = false
+        win.backgroundColor = .clear
+        win.alphaValue = 0.001
+        win.hasShadow = false
+        win.ignoresMouseEvents = true
+        win.isReleasedWhenClosed = false
+        win.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        win.contentView = wv
+        win.orderBack(nil)
+
+        self.bgWindow = win
         self.bgWebView = wv
-        // Load /settings/usage first so both API endpoints and rendered Duet credit
-        // sections are immediately readable; afterwards navigate to /duet so live
-        // Duet browser Notifications arrive.
         wv.load(URLRequest(url: Self.usageURL))
     }
 
@@ -218,6 +241,8 @@ final class ClaudeDuetService: NSObject, ObservableObject {
             bg.uiDelegate = nil
         }
         bgWebView = nil
+        bgWindow?.close()
+        bgWindow = nil
     }
 
     private func startPollTimer() {
@@ -308,17 +333,6 @@ final class ClaudeDuetService: NSObject, ObservableObject {
         }
 
         markConnected(with: merged)
-
-        // After the background WebView has read /settings/usage cleanly (giving
-        // React time to hydrate Duet credit widgets), switch gently to /duet so
-        // live Claude Duet browser Notifications arrive.
-        if webView === bgWebView, let path = webView.url?.path, path.contains("/settings/usage") {
-            let delay: Double = merged.dollarWindows.isEmpty ? 5.5 : 2.5
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak webView] in
-                guard let self, let webView, webView === self.bgWebView else { return }
-                webView.load(URLRequest(url: Self.duetURL))
-            }
-        }
     }
 
     private func markConnected(with newSnapshot: ClaudeDuetSnapshot) {
@@ -372,6 +386,15 @@ final class ClaudeDuetService: NSObject, ObservableObject {
             if changed {
                 markConnected(with: merged)
             }
+
+        case "usageText":
+            guard let text = dict["text"] as? String, !text.isEmpty else { return }
+            let now = Date()
+            let domWins = ClaudeDuetParser.parseRenderedUsageText(text, now: now)
+            guard !domWins.isEmpty else { return }
+            var merged = snapshot ?? ClaudeDuetSnapshot(updatedAt: now)
+            merged.merge(with: ClaudeDuetSnapshot(dollarWindows: domWins, updatedAt: now))
+            markConnected(with: merged)
 
         default:
             break
@@ -449,6 +472,42 @@ final class ClaudeDuetService: NSObject, ObservableObject {
               return p;
             };
           } catch (_) {}
+
+          // 3) Watch the Settings -> Usage modal DOM (note: claude.ai renders
+          //    /settings/usage as an overlay over /new, so check modal content
+          //    for the usage/credit heading rather than location.pathname).
+          try {
+            let lastSent = '';
+            let timer = null;
+            function extractUsageModalText() {
+              const dialog = document.querySelector('[role="dialog"]');
+              const root = dialog || document.body;
+              if (!root) return '';
+              const txt = root.innerText || '';
+              if (!txt || !txt.includes('$')) return '';
+              if (!txt.includes('Usage') && !txt.includes('Duet') && !txt.includes('credit')) return '';
+              return txt.slice(0, 16000);
+            }
+            function scanUsageDOM() {
+              const slice = extractUsageModalText();
+              if (!slice || slice === lastSent) return;
+              lastSent = slice;
+              post({ type: 'usageText', text: slice });
+            }
+            function scheduleScan() {
+              if (timer) clearTimeout(timer);
+              timer = setTimeout(scanUsageDOM, 500);
+            }
+            window.addEventListener('DOMContentLoaded', function() {
+              scheduleScan();
+              if (document.body && typeof MutationObserver !== 'undefined') {
+                const mo = new MutationObserver(scheduleScan);
+                mo.observe(document.body, { childList: true, subtree: true, characterData: true });
+              }
+            });
+            setTimeout(scanUsageDOM, 1500);
+            setTimeout(scanUsageDOM, 3500);
+          } catch (_) {}
         })();
         """
 
@@ -491,8 +550,13 @@ final class ClaudeDuetService: NSObject, ObservableObject {
           if (overageJSON) res.overageJSON = overageJSON;
           if (prepaidJSON) res.prepaidJSON = prepaidJSON;
 
-          if ((location.pathname.includes('/settings/usage') || location.pathname.includes('/duet')) && document.body) {
-            res.pageText = (document.body.innerText || '').slice(0, 20000);
+          const dialog = document.querySelector('[role="dialog"]');
+          const usageRoot = dialog || document.body;
+          if (usageRoot) {
+            const txt = usageRoot.innerText || '';
+            if (txt.includes('$') && (txt.includes('Usage') || txt.includes('Duet') || txt.includes('credit'))) {
+              res.pageText = txt.slice(0, 16000);
+            }
           }
         } catch (_) {}
         return res;

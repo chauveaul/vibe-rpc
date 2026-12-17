@@ -340,6 +340,28 @@ public enum ClaudeDuetParser {
                 continue
             }
             let fullKey = prefix.isEmpty ? key : "\(prefix)_\(key)"
+            if let arr = rawVal as? [[String: Any]],
+                fullKey.contains("duet") || fullKey.contains("promo") || fullKey.contains("credit")
+                    || fullKey.contains("spend") || fullKey.contains("limit")
+            {
+                for item in arr {
+                    let subName = ((item["name"] as? String) ?? (item["type"] as? String) ?? (item["id"] as? String) ?? "").lowercased()
+                    let combined = "\(fullKey)_\(subName)"
+                    let isDaily = combined.contains("day") || combined.contains("daily") || combined.contains("24h")
+                    let kind: DollarUsageWindow.Kind = isDaily ? .duetDaily : .duetWeekly
+                    let id = isDaily ? "claude-duet-24h" : "claude-duet-7d"
+                    let label = isDaily ? "Duet 24h" : "Duet 7d"
+                    let window = isDaily ? "24h" : "week"
+                    if let win = parseDollarDict(item, id: id, kind: kind, label: label, window: window, requireEnabled: false) {
+                        if let idx = out.firstIndex(where: { $0.id == win.id }) {
+                            out[idx] = win
+                        } else {
+                            out.append(win)
+                        }
+                    }
+                }
+                continue
+            }
             if let sub = rawVal as? [String: Any] {
                 if fullKey.contains("duet") || fullKey.contains("promo") || fullKey.contains("credit")
                     || fullKey.contains("overage") || fullKey.contains("spend")
@@ -435,17 +457,17 @@ public enum ClaudeDuetParser {
             }()
             guard let pair else { continue }
             let headingContext = lines[max(0, idx - 2)...idx].joined(separator: " ").lowercased()
-            let resetContext = lines[idx...min(lines.count - 1, idx + 2)].joined(separator: " ").lowercased()
+            let resetContext = lines[max(0, idx - 2)...min(lines.count - 1, idx + 1)].joined(separator: " ")
             let kind: DollarUsageWindow.Kind = {
                 if abs(pair.limit - 500.0) < 0.01 { return .duetWeekly }
                 if abs(pair.limit - 75.0) < 0.01 { return .duetDaily }
-                if headingContext.contains("duet") || section == .duetWeekly || section == .duetDaily {
-                    if headingContext.contains("daily") || headingContext.contains("24h") || headingContext.contains("24-hour")
-                        || section == .duetDaily
-                    {
-                        return .duetDaily
-                    }
-                    return .duetWeekly
+                if headingContext.contains("24-hour") || headingContext.contains("24h") || headingContext.contains("daily") {
+                    return .duetDaily
+                }
+                if headingContext.contains("duet") || headingContext.contains("promotional")
+                    || section == .duetWeekly || section == .duetDaily
+                {
+                    return section == .duetDaily ? .duetDaily : .duetWeekly
                 }
                 if let section { return section }
                 return .extraUsage
@@ -460,7 +482,7 @@ public enum ClaudeDuetParser {
                 }
             }()
 
-            let resetsAt = extractRelativeResetMs(from: resetContext, now: now)
+            let resetsAt = extractResetTimestampMs(from: resetContext, now: now)
             let item = DollarUsageWindow(
                 id: id,
                 kind: kind,
@@ -647,6 +669,77 @@ public enum ClaudeDuetParser {
             return (used, limit, currency)
         }
         return nil
+    }
+
+    private static func extractResetTimestampMs(from text: String, now: Date) -> Int64 {
+        // 1) Relative format: "Resets in 2h 14m", "Resets in 4d 5h", "Resets in 38m"
+        let rel = extractRelativeResetMs(from: text.lowercased(), now: now)
+        if rel > 0 { return rel }
+
+        // 2) Weekday + clock format from claude.ai/settings/usage:
+        //    "Resets Mon 1:00 AM", "Resets Fri 1:58 AM", "Resets Monday 1:00 AM"
+        let wdPattern =
+            #"resets?\s+(?:on\s+)?(sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?)\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?"#
+        if let regex = try? NSRegularExpression(pattern: wdPattern, options: [.caseInsensitive]),
+            let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+            let rDay = Range(m.range(at: 1), in: text),
+            let rHour = Range(m.range(at: 2), in: text),
+            let weekday = weekdayNumber(String(text[rDay])),
+            let rawHour = Int(text[rHour])
+        {
+            let minute = Range(m.range(at: 3), in: text).flatMap { Int(text[$0]) } ?? 0
+            let ampm = Range(m.range(at: 4), in: text).map { text[$0].lowercased() }
+            let hour24 = to24Hour(rawHour, ampm: ampm)
+            if let nextDate = nextOccurrence(weekday: weekday, hour: hour24, minute: minute, after: now) {
+                return Int64(nextDate.timeIntervalSince1970 * 1000)
+            }
+        }
+
+        // 3) Clock-only format: "Resets at 8:40 AM"
+        let clockPattern = #"resets?\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?"#
+        if let regex = try? NSRegularExpression(pattern: clockPattern, options: [.caseInsensitive]),
+            let m = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+            let rHour = Range(m.range(at: 1), in: text),
+            let rawHour = Int(text[rHour])
+        {
+            let minute = Range(m.range(at: 2), in: text).flatMap { Int(text[$0]) } ?? 0
+            let ampm = Range(m.range(at: 3), in: text).map { text[$0].lowercased() }
+            let hour24 = to24Hour(rawHour, ampm: ampm)
+            if let nextDate = nextOccurrence(weekday: nil, hour: hour24, minute: minute, after: now) {
+                return Int64(nextDate.timeIntervalSince1970 * 1000)
+            }
+        }
+
+        return 0
+    }
+
+    private static func weekdayNumber(_ raw: String) -> Int? {
+        switch raw.lowercased().prefix(3) {
+        case "sun": return 1
+        case "mon": return 2
+        case "tue": return 3
+        case "wed": return 4
+        case "thu": return 5
+        case "fri": return 6
+        case "sat": return 7
+        default: return nil
+        }
+    }
+
+    private static func to24Hour(_ hour: Int, ampm: String?) -> Int {
+        guard let ampm else { return max(0, min(23, hour)) }
+        if ampm == "am" { return hour == 12 ? 0 : hour }
+        return hour == 12 ? 12 : min(23, hour + 12)
+    }
+
+    private static func nextOccurrence(weekday: Int?, hour: Int, minute: Int, after now: Date) -> Date? {
+        let cal = Calendar.current
+        var comps = DateComponents()
+        comps.hour = hour
+        comps.minute = minute
+        comps.second = 0
+        if let weekday { comps.weekday = weekday }
+        return cal.nextDate(after: now, matching: comps, matchingPolicy: .nextTime)
     }
 
     private static func extractRelativeResetMs(from text: String, now: Date) -> Int64 {

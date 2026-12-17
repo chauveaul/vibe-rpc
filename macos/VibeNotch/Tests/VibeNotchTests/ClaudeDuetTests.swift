@@ -171,4 +171,39 @@ final class ClaudeDuetTests: XCTestCase {
         XCTAssertEqual(extra?.usedDollars ?? -1, 12.0, accuracy: 1e-4)
         XCTAssertEqual(extra?.limitDollars ?? -1, 50.0, accuracy: 1e-4)
     }
+
+    func testParseExactClaudeAISettingsUsageScreenshotLayout() {
+        let exactPage = """
+            Your usage Pro
+            Current session
+            Resets at 8:40 AM
+            2%
+            This week >
+            Resets Monday 1:00 AM
+            72%
+            Usage we're covering for you
+            It comes from promotional credits, so it doesn't count toward your 5-hour or weekly limit.
+            Claude Duet credit >
+            Resets Mon 1:00 AM
+            $32.68 / $500 USD used
+            24-hour limit
+            Resets Fri 1:58 AM
+            $32.68 / $75 USD used
+            """
+        let now = Date(timeIntervalSince1970: 1_797_476_823)
+        let wins = ClaudeDuetParser.parseRenderedUsageText(exactPage, now: now)
+        XCTAssertEqual(wins.count, 2)
+
+        let weekly = wins.first { $0.kind == .duetWeekly }
+        XCTAssertEqual(weekly?.usedDollars ?? -1, 32.68, accuracy: 1e-4)
+        XCTAssertEqual(weekly?.limitDollars ?? -1, 500.0, accuracy: 1e-4)
+        XCTAssertEqual(weekly?.formattedValue, "$32.7/$500")
+        XCTAssertTrue((weekly?.resetsAt ?? 0) > Int64(now.timeIntervalSince1970 * 1000))
+
+        let daily = wins.first { $0.kind == .duetDaily }
+        XCTAssertEqual(daily?.usedDollars ?? -1, 32.68, accuracy: 1e-4)
+        XCTAssertEqual(daily?.limitDollars ?? -1, 75.0, accuracy: 1e-4)
+        XCTAssertEqual(daily?.formattedValue, "$32.7/$75")
+        XCTAssertTrue((daily?.resetsAt ?? 0) > Int64(now.timeIntervalSince1970 * 1000))
+    }
 }

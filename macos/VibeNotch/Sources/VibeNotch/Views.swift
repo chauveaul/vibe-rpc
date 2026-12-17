@@ -1545,52 +1545,86 @@ struct NotchSettingsTab: View {
             }
 
             SettingsGroup(label: "Claude Duet (dollar usage & alerts)") {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(duetConnected ? Color.green : ModelProvider.claude.ringColor.opacity(0.65))
-                        .frame(width: 6, height: 6)
-                    Text(duetStatusLabel)
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.white.opacity(duetConnected ? 0.88 : 0.60))
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if duetConnected {
-                        Button(action: actions.refreshDuet) {
-                            Text("Refresh")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.85))
-                                .padding(.horizontal, 8)
-                                .frame(height: 22)
-                                .background(Capsule().fill(Color.white.opacity(0.14)))
+                VStack(spacing: 6) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(duetConnected ? Color.green : ModelProvider.claude.ringColor.opacity(0.65))
+                            .frame(width: 6, height: 6)
+                        Text(duetStatusLabel)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.white.opacity(duetConnected ? 0.88 : 0.60))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if duetConnected {
+                            Button(action: actions.refreshDuet) {
+                                Text("Refresh")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.85))
+                                    .padding(.horizontal, 8)
+                                    .frame(height: 22)
+                                    .background(Capsule().fill(Color.white.opacity(0.14)))
+                            }
+                            .buttonStyle(.plain)
+                            Button(action: actions.signOutDuet) {
+                                Text("Sign out")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.65))
+                                    .padding(.horizontal, 8)
+                                    .frame(height: 22)
+                                    .background(Capsule().fill(Color.white.opacity(0.08)))
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Button(action: actions.connectDuet) {
+                                Text("Sign in…")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(.black)
+                                    .padding(.horizontal, 10)
+                                    .frame(height: 22)
+                                    .background(Capsule().fill(ModelProvider.claude.ringColor))
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
-                        Button(action: actions.signOutDuet) {
-                            Text("Sign out")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.65))
-                                .padding(.horizontal, 8)
-                                .frame(height: 22)
-                                .background(Capsule().fill(Color.white.opacity(0.08)))
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        Button(action: actions.connectDuet) {
-                            Text("Sign in…")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(.black)
-                                .padding(.horizontal, 10)
-                                .frame(height: 22)
-                                .background(Capsule().fill(ModelProvider.claude.ringColor))
-                        }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.horizontal, 9)
+                    .frame(height: 32)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.white.opacity(0.07))
+                    )
+
+                    HStack(spacing: 8) {
+                        Text("Count Duet in token totals")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.white.opacity(0.70))
+                        Spacer()
+                        HStack(spacing: 2) {
+                            ForEach([true, false], id: \.self) { on in
+                                let selected = settings.includeDuetInTokens == on
+                                Button {
+                                    actions.updateDraft { $0.includeDuetInTokens = on }
+                                } label: {
+                                    Text(on ? "On" : "Off")
+                                        .font(.system(size: 10, weight: selected ? .semibold : .regular))
+                                        .foregroundStyle(Color.white.opacity(selected ? 0.96 : 0.55))
+                                        .padding(.horizontal, 9)
+                                        .frame(height: 20)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .fill(selected ? Color.white.opacity(0.22) : Color.clear)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.white.opacity(0.07))
+                        )
+                    }
+                    .padding(.horizontal, 4)
                 }
-                .padding(.horizontal, 9)
-                .frame(height: 32)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.white.opacity(0.07))
-                )
             }
 
             Text("⌃⌥N toggle · ← → agents · Space pin · Esc close")

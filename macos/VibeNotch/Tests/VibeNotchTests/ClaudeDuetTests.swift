@@ -206,4 +206,45 @@ final class ClaudeDuetTests: XCTestCase {
         XCTAssertEqual(daily?.formattedValue, "$32.7/$75")
         XCTAssertTrue((daily?.resetsAt ?? 0) > Int64(now.timeIntervalSince1970 * 1000))
     }
+
+    func testDuetLedgerSeedsIncrementsAndHandlesRollover() {
+        var ledger = ClaudeDuetLedger()
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let day1 = Date(timeIntervalSince1970: 1_797_476_823)  // 2026-12-17
+        let wkReset1: Int64 = 1_797_811_200_000
+
+        // 1) Initial seed: $34.32 spent today
+        let s1 = ClaudeDuetSnapshot(dollarWindows: [
+            DollarUsageWindow(
+                id: "claude-duet-7d", kind: .duetWeekly, label: "Duet 7d", window: "week", usedDollars: 34.32, limitDollars: 500, resetsAt: wkReset1),
+            DollarUsageWindow(id: "claude-duet-24h", kind: .duetDaily, label: "Duet 24h", window: "24h", usedDollars: 34.32, limitDollars: 75, resetsAt: 0),
+        ])
+        XCTAssertTrue(ledger.record(snapshot: s1, includeInTokens: true, now: day1, calendar: cal))
+        let key1 = ClaudeDuetLedger.dayKey(for: day1, calendar: cal)
+        XCTAssertEqual(ledger.byDay[key1]?.costUsd ?? -1, 34.32, accuracy: 1e-4)
+
+        // 2) Same cycle increment: $34.32 -> $42.78 (+$8.46)
+        let s2 = ClaudeDuetSnapshot(dollarWindows: [
+            DollarUsageWindow(
+                id: "claude-duet-7d", kind: .duetWeekly, label: "Duet 7d", window: "week", usedDollars: 42.78, limitDollars: 500, resetsAt: wkReset1)
+        ])
+        XCTAssertTrue(ledger.record(snapshot: s2, includeInTokens: true, now: day1.addingTimeInterval(600), calendar: cal))
+        XCTAssertEqual(ledger.byDay[key1]?.costUsd ?? -1, 42.78, accuracy: 1e-4)
+
+        // 3) Duplicate reading produces no change
+        XCTAssertFalse(ledger.record(snapshot: s2, includeInTokens: true, now: day1.addingTimeInterval(900), calendar: cal))
+
+        // 4) Weekly rollover on a new day: resets to $12.50
+        let day2 = day1.addingTimeInterval(4 * 86_400)
+        let key2 = ClaudeDuetLedger.dayKey(for: day2, calendar: cal)
+        let s3 = ClaudeDuetSnapshot(dollarWindows: [
+            DollarUsageWindow(
+                id: "claude-duet-7d", kind: .duetWeekly, label: "Duet 7d", window: "week",
+                usedDollars: 12.50, limitDollars: 500, resetsAt: wkReset1 + 7 * 86_400_000)
+        ])
+        XCTAssertTrue(ledger.record(snapshot: s3, includeInTokens: true, now: day2, calendar: cal))
+        XCTAssertEqual(ledger.byDay[key2]?.costUsd ?? -1, 12.50, accuracy: 1e-4)
+        XCTAssertEqual(ledger.byDay[key1]?.costUsd ?? -1, 42.78, accuracy: 1e-4)
+    }
 }

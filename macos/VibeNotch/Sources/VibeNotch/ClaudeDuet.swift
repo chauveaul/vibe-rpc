@@ -45,6 +45,14 @@ final class ClaudeDuetService: NSObject, ObservableObject {
 
     var onSnapshotUpdated: ((ClaudeDuetSnapshot?) -> Void)?
     var onNotification: ((ClaudeDuetNotification) -> Void)?
+    var onLedgerUpdated: (() -> Void)?
+    var includeInTokens: Bool = true {
+        didSet {
+            if oldValue != includeInTokens {
+                syncLedger(snapshot: snapshot)
+            }
+        }
+    }
 
     private static let enabledKey = "vibeNotchClaudeDuetConnectedV1"
     private static let snapshotKey = "vibeNotchClaudeDuetSnapshotV1"
@@ -343,8 +351,58 @@ final class ClaudeDuetService: NSObject, ObservableObject {
         if let encoded = try? JSONEncoder().encode(newSnapshot) {
             UserDefaults.standard.set(encoded, forKey: Self.snapshotKey)
         }
+        syncLedger(snapshot: newSnapshot)
         onSnapshotUpdated?(newSnapshot)
         startPollTimer()
+    }
+
+    /// Writes monotonic daily Claude Duet USD spend into `~/.vibe-rpc/duet-usage.json`
+    /// so `vibe-rpc` folds Duet cloud spend & estimated tokens into Today / 7d /
+    /// Dashboard / Discord RPC totals.
+    private func syncLedger(snapshot: ClaudeDuetSnapshot?) {
+        let url = Self.duetLedgerURL()
+        var ledger: ClaudeDuetLedger = {
+            if let data = try? Data(contentsOf: url),
+                let decoded = try? JSONDecoder().decode(ClaudeDuetLedger.self, from: data)
+            {
+                return decoded
+            }
+            return ClaudeDuetLedger(includeInTokens: includeInTokens)
+        }()
+
+        let changed: Bool
+        if let snapshot, !snapshot.dollarWindows.isEmpty {
+            changed = ledger.record(snapshot: snapshot, includeInTokens: includeInTokens)
+        } else if ledger.includeInTokens != includeInTokens {
+            ledger.includeInTokens = includeInTokens
+            ledger.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)
+            changed = true
+        } else {
+            changed = false
+        }
+
+        guard changed || (!FileManager.default.fileExists(atPath: url.path) && !ledger.byDay.isEmpty) else {
+            return
+        }
+        do {
+            let dir = url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(ledger)
+            try data.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            onLedgerUpdated?()
+        } catch {}
+    }
+
+    private static func duetLedgerURL() -> URL {
+        if let override = ProcessInfo.processInfo.environment["VIBE_RPC_DATA_DIR"], !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true).appendingPathComponent("duet-usage.json")
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".vibe-rpc", isDirectory: true)
+            .appendingPathComponent("duet-usage.json")
     }
 
     fileprivate func handleBridgeMessage(_ body: Any) {

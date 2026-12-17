@@ -126,6 +126,7 @@ func DataDir() string {
 func AggregatePath() string   { return filepath.Join(DataDir(), "aggregate.json") }
 func ScanCachePath() string   { return filepath.Join(DataDir(), "scan-cache.json") }
 func EventsLogPath() string   { return filepath.Join(DataDir(), "events.jsonl") }
+func DuetUsagePath() string   { return filepath.Join(DataDir(), "duet-usage.json") }
 func SessionCwdsPath() string { return filepath.Join(DataDir(), "session-cwds.json") }
 func PrivateListPath() string {
 	if p := os.Getenv("VIBE_RPC_PRIVATE_LIST"); p != "" {

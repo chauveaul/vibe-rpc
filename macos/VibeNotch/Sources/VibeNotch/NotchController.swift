@@ -63,7 +63,7 @@ enum TopNotchMetrics {
     static let expandedBodyHeight: CGFloat = 264
 
     static let settingsWidth: CGFloat = 356
-    static let settingsBaseBodyHeight: CGFloat = 408
+    static let settingsBaseBodyHeight: CGFloat = 442
     static let settingsExpandedExtra: CGFloat = 96
 
     static let alertWidth: CGFloat = 468
@@ -79,7 +79,7 @@ enum TopNotchMetrics {
     static let alertFlare: CGFloat = 14
     static let alertRadius: CGFloat = 20
 
-    static let panelSize = CGSize(width: expandedWidth + (gearGap + gearSize) * 2 + 56, height: 556)
+    static let panelSize = CGSize(width: expandedWidth + (gearGap + gearSize) * 2 + 56, height: 590)
 
     static func headerHeight(_ notchHeight: CGFloat) -> CGFloat {
         max(notchHeight, 26)
@@ -511,8 +511,12 @@ final class NotchController: ObservableObject {
                 }
             },
         ]
+        claudeDuet.includeInTokens = settings.includeDuetInTokens
         claudeDuet.onNotification = { [weak self] notif in
             self?.receiveDuetNotification(notif)
+        }
+        claudeDuet.onLedgerUpdated = { [weak self] in
+            self?.feed.run(["scan"])
         }
         let control = ControlServer { [weak self] action in
             self?.perform(action) ?? .failure("VibeNotch is shutting down")
@@ -712,6 +716,7 @@ final class NotchController: ObservableObject {
     func saveSettings() {
         settings = draftSettings
         persistSettings(settings)
+        claudeDuet.includeInTokens = settings.includeDuetInTokens
         settingsDisclosureExpanded = false
         withAnimation(Motion.standard) {
             settingsOpen = false

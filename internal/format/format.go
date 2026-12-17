@@ -165,6 +165,8 @@ func HumanModel(id string) string {
 		return titleWord(low)
 	case "claude":
 		return "Claude"
+	case "claude-duet":
+		return "Claude Duet"
 	case "codex":
 		return "Codex"
 	case "copilot":

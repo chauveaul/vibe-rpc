@@ -177,6 +177,9 @@ public struct SidebarSettings: Codable, Equatable, Sendable {
     public var ringStyle: RingStyleMode = .dual
     public var limitAlertThreshold: LimitAlertThreshold = .at90
     public var idleMode: IdleNotchMode = .hidden
+    /// Whether Claude Duet cloud spend ($500 weekly / $75 24h) is folded into
+    /// vibe-rpc's token & cost totals (`~/.vibe-rpc/duet-usage.json`).
+    public var includeDuetInTokens: Bool = true
     public var dataSource: UsageDataSource = .live
     public var period: UsagePeriod = .today
     public var currency: CurrencySymbol = .usd
@@ -192,6 +195,7 @@ public struct SidebarSettings: Codable, Equatable, Sendable {
         ringStyle: RingStyleMode = .dual,
         limitAlertThreshold: LimitAlertThreshold = .at90,
         idleMode: IdleNotchMode = .hidden,
+        includeDuetInTokens: Bool = true,
         dataSource: UsageDataSource = .live,
         period: UsagePeriod = .today,
         currency: CurrencySymbol = .usd,
@@ -202,6 +206,7 @@ public struct SidebarSettings: Codable, Equatable, Sendable {
         self.ringStyle = ringStyle
         self.limitAlertThreshold = limitAlertThreshold
         self.idleMode = idleMode
+        self.includeDuetInTokens = includeDuetInTokens
         self.dataSource = dataSource
         self.period = period
         self.currency = currency
@@ -210,7 +215,7 @@ public struct SidebarSettings: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case ringDisplay, ringStyle, limitAlertThreshold, idleMode
+        case ringDisplay, ringStyle, limitAlertThreshold, idleMode, includeDuetInTokens
         case dataSource, period, currency, dailyBudgets, manualSpent
     }
 
@@ -220,6 +225,7 @@ public struct SidebarSettings: Codable, Equatable, Sendable {
         ringStyle = try c.decodeIfPresent(RingStyleMode.self, forKey: .ringStyle) ?? .dual
         limitAlertThreshold = try c.decodeIfPresent(LimitAlertThreshold.self, forKey: .limitAlertThreshold) ?? .at90
         idleMode = try c.decodeIfPresent(IdleNotchMode.self, forKey: .idleMode) ?? .hidden
+        includeDuetInTokens = try c.decodeIfPresent(Bool.self, forKey: .includeDuetInTokens) ?? true
         dataSource = try c.decodeIfPresent(UsageDataSource.self, forKey: .dataSource) ?? .live
         period = try c.decodeIfPresent(UsagePeriod.self, forKey: .period) ?? .today
         currency = try c.decodeIfPresent(CurrencySymbol.self, forKey: .currency) ?? .usd

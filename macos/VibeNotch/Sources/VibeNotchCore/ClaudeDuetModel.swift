@@ -277,6 +277,138 @@ public struct ClaudeDuetSnapshot: Codable, Equatable, Sendable {
     }
 }
 
+/// Daily Claude Duet USD spend ledger shared with `vibe-rpc` via
+/// `~/.vibe-rpc/duet-usage.json`. Tracks monotonic per-day USD deltas across
+/// polls and rollovers so Duet cloud usage folds cleanly into `vibe-rpc`'s
+/// token and cost totals without double counting.
+public struct ClaudeDuetLedger: Codable, Equatable, Sendable {
+    public struct DayUsage: Codable, Equatable, Sendable {
+        public var costUsd: Double
+        public init(costUsd: Double) { self.costUsd = max(0, costUsd) }
+    }
+
+    public var version: Int = 1
+    public var includeInTokens: Bool = true
+    public var updatedAt: Int64 = 0  // unix ms
+    public var lastWeeklyUsed: Double = 0
+    public var lastWeeklyResetsAt: Int64 = 0
+    public var lastDailyUsed: Double = 0
+    public var lastDailyResetsAt: Int64 = 0
+    public var byDay: [String: DayUsage] = [:]
+
+    public init(
+        version: Int = 1,
+        includeInTokens: Bool = true,
+        updatedAt: Int64 = 0,
+        lastWeeklyUsed: Double = 0,
+        lastWeeklyResetsAt: Int64 = 0,
+        lastDailyUsed: Double = 0,
+        lastDailyResetsAt: Int64 = 0,
+        byDay: [String: DayUsage] = [:]
+    ) {
+        self.version = version
+        self.includeInTokens = includeInTokens
+        self.updatedAt = updatedAt
+        self.lastWeeklyUsed = lastWeeklyUsed
+        self.lastWeeklyResetsAt = lastWeeklyResetsAt
+        self.lastDailyUsed = lastDailyUsed
+        self.lastDailyResetsAt = lastDailyResetsAt
+        self.byDay = byDay
+    }
+
+    /// Applies a fresh `ClaudeDuetSnapshot` to the ledger, returning `true` when
+    /// any stored value changed (and the file should be written).
+    @discardableResult
+    public mutating func record(
+        snapshot: ClaudeDuetSnapshot,
+        includeInTokens: Bool,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Bool {
+        var changed = false
+        if self.includeInTokens != includeInTokens {
+            self.includeInTokens = includeInTokens
+            changed = true
+        }
+
+        let weekly = snapshot.dollarWindows.first { $0.kind == .duetWeekly }
+        let daily = snapshot.dollarWindows.first { $0.kind == .duetDaily }
+        let extra = snapshot.dollarWindows.first { $0.kind == .extraUsage }
+
+        let primary = weekly ?? daily ?? extra
+        guard let primary else {
+            if changed { updatedAt = Int64(now.timeIntervalSince1970 * 1000) }
+            return changed
+        }
+
+        let dayKey = Self.dayKey(for: now, calendar: calendar)
+        let driftMs: Int64 = 120_000
+        var delta: Double = 0
+
+        if let weekly {
+            let newUsed = max(0, weekly.usedDollars)
+            let newReset = weekly.resetsAt
+            if byDay.isEmpty && lastWeeklyUsed == 0 && lastDailyUsed == 0 {
+                // First observation: seed today with daily spend if available, else weekly spend.
+                delta = max(0, daily?.usedDollars ?? newUsed)
+            } else {
+                let rolledByReset =
+                    lastWeeklyResetsAt > 0 && newReset > 0 && (newReset - lastWeeklyResetsAt) > driftMs
+                if rolledByReset || newUsed + 0.005 < lastWeeklyUsed {
+                    delta = newUsed
+                } else if newUsed > lastWeeklyUsed + 0.005 {
+                    delta = newUsed - lastWeeklyUsed
+                }
+            }
+            if abs(newUsed - lastWeeklyUsed) > 0.004 || abs(newReset - lastWeeklyResetsAt) > driftMs {
+                lastWeeklyUsed = newUsed
+                lastWeeklyResetsAt = newReset
+                changed = true
+            }
+            if let daily {
+                lastDailyUsed = max(0, daily.usedDollars)
+                lastDailyResetsAt = daily.resetsAt
+            }
+        } else {
+            let newUsed = max(0, primary.usedDollars)
+            let newReset = primary.resetsAt
+            if byDay.isEmpty && lastDailyUsed == 0 {
+                delta = newUsed
+            } else {
+                let rolledByReset =
+                    lastDailyResetsAt > 0 && newReset > 0 && (newReset - lastDailyResetsAt) > driftMs
+                if rolledByReset || newUsed + 0.005 < lastDailyUsed {
+                    delta = newUsed
+                } else if newUsed > lastDailyUsed + 0.005 {
+                    delta = newUsed - lastDailyUsed
+                }
+            }
+            if abs(newUsed - lastDailyUsed) > 0.004 || abs(newReset - lastDailyResetsAt) > driftMs {
+                lastDailyUsed = newUsed
+                lastDailyResetsAt = newReset
+                changed = true
+            }
+        }
+
+        if delta > 0.004 {
+            let prev = byDay[dayKey]?.costUsd ?? 0
+            let next = ((prev + delta) * 100).rounded() / 100
+            byDay[dayKey] = DayUsage(costUsd: next)
+            changed = true
+        }
+
+        if changed {
+            updatedAt = Int64(now.timeIntervalSince1970 * 1000)
+        }
+        return changed
+    }
+
+    public static func dayKey(for date: Date, calendar: Calendar = .current) -> String {
+        let comps = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", comps.year ?? 1970, comps.month ?? 1, comps.day ?? 1)
+    }
+}
+
 /// Pure parsers for `claude.ai` authenticated JSON responses and rendered usage
 /// page fallbacks. Extracts only numeric quota/spend metrics — never prompts or
 /// conversation content.

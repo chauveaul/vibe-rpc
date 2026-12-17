@@ -1480,6 +1480,9 @@ func AggregateFrom(cache *ScanCache) *Aggregate {
 	}
 	agg.TopEditedFiles = hotspots
 
+	// Claude Duet cloud spend & estimated tokens (when enabled via VibeNotch)
+	mergeDuetUsage(agg)
+
 	// Model split
 	var splitCost, splitTok float64
 	for _, v := range agg.ByModel {

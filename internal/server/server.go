@@ -177,6 +177,9 @@ func guard(next http.HandlerFunc) http.HandlerFunc {
 func loadLive() (config.Config, *scanner.Aggregate, state.SessionState) {
 	cfg := config.Load()
 	agg := scanner.ReadAggregate()
+	if agg != nil && scanner.DuetNeedsRescan(agg.GeneratedAt) {
+		agg = scanner.Scan(scanner.ScanOptions{}).Aggregate
+	}
 	if agg == nil {
 		agg = &scanner.Aggregate{}
 	}

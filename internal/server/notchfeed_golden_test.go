@@ -94,6 +94,8 @@ func fullNotchFeed() NotchFeed {
 		Source:       "claude",
 		Model:        "Opus 4.5",
 		Project:      "demo-app",
+		HostApp:      "/Applications/Ghostty.app",
+		HostAppPID:   4242,
 		SessionStart: fixtureMs(-42 * time.Minute),
 		GifPath:      "/tmp/vibe-rpc-fixture/gifs/working.gif",
 		GifURL:       "https://example.com/vibe-rpc/working.gif",
@@ -106,9 +108,10 @@ func fullNotchFeed() NotchFeed {
 		},
 		Running: []notchSession{
 			{Source: "claude", Project: "demo-app", Status: "working", StatusText: "Working",
-				Doing: "Editing main.go", Elapsed: "42m", OnDiscord: true},
+				Doing: "Editing main.go", Elapsed: "42m", OnDiscord: true,
+				HostApp: "/Applications/Ghostty.app", HostAppPID: 4242},
 			{Source: "antigravity", Project: "sample-api", Status: "thinking", StatusText: "Thinking",
-				Elapsed: "7m"},
+				Elapsed: "7m", HostApp: "/Applications/Cursor.app", HostAppPID: 4300},
 		},
 		Usage: notchUsage{
 			Claude: claudeUsage{
@@ -141,6 +144,60 @@ func fullNotchFeed() NotchFeed {
 			{ID: "codex-week", Agent: "codex", Window: "week", Label: "Codex 7d", Pct: 0.2, ResetsAt: fixtureMs(96 * time.Hour)},
 			{ID: "copilot-month", Agent: "copilot", Window: "month", Label: "Copilot mo",
 				ResetsAt: time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC).UnixMilli(), Value: "37 req", NoPct: true},
+		},
+		Models: []notchModelUsage{
+			{
+				ID: "gpt-5-3-codex", Name: "GPT-5.3 Codex", Provider: "openai",
+				TodayTokens: 185_000, TodayCost: 0.58,
+				Week7dTokens: 1_120_000, Week7dCost: 3.45,
+				Month30dTokens: 4_200_000, Month30dCost: 12.80,
+				InputRate: 2.00, OutputRate: 12.00,
+			},
+			{
+				ID: "sonnet-5-5", Name: "Claude Sonnet 5.5", Provider: "claude",
+				TodayTokens: 640_000, TodayCost: 2.44,
+				Week7dTokens: 3_480_000, Week7dCost: 13.90,
+				Month30dTokens: 11_800_000, Month30dCost: 47.20,
+				InputRate: 2.00, OutputRate: 10.00,
+			},
+			{
+				ID: "gemini-4-neon", Name: "Gemini 4 Neon", Provider: "gemini",
+				TodayTokens: 520_000, TodayCost: 2.60,
+				Week7dTokens: 2_900_000, Week7dCost: 14.10,
+				Month30dTokens: 9_600_000, Month30dCost: 42.50,
+				InputRate: 2.50, OutputRate: 15.00,
+			},
+		},
+		Agents: []notchAgentUsage{
+			{
+				Agent: "claude", Name: "Claude", Active: true, PrimaryPct: 0.42,
+				TodayTokens: 640_000, TodayCost: 2.44, WeekTokens: 3_480_000, WeekCost: 13.90,
+				Windows: []notchAgentWindow{
+					{ID: "claude-5h", Window: "5h", Label: "5h", Pct: 0.42, ResetsAt: fixtureMs(2 * time.Hour)},
+					{ID: "claude-7d", Window: "week", Label: "Weekly", Pct: 0.91, ResetsAt: fixtureMs(72 * time.Hour)},
+				},
+			},
+			{
+				Agent: "antigravity", Name: "Antigravity", Active: true, PrimaryPct: 0.15, ActivePool: "gemini",
+				TodayTokens: 520_000, TodayCost: 2.60, WeekTokens: 2_900_000, WeekCost: 14.10,
+				Windows: []notchAgentWindow{
+					{ID: "agy-gemini-5h", Window: "5h", Label: "5h", Pool: "gemini", Pct: 0.15, ResetsAt: fixtureMs(3 * time.Hour)},
+					{ID: "agy-gemini-7d", Window: "week", Label: "Weekly", Pool: "gemini", Pct: 0.33, ResetsAt: fixtureMs(120 * time.Hour)},
+					{ID: "agy-3p-5h", Window: "5h", Label: "5h", Pool: "3p", Pct: 0.48, ResetsAt: fixtureMs(90 * time.Minute)},
+					{ID: "agy-3p-7d", Window: "week", Label: "Weekly", Pool: "3p", Pct: 0.22, ResetsAt: fixtureMs(120 * time.Hour)},
+				},
+			},
+			{
+				Agent: "copilot", Name: "Copilot", PrimaryPct: 0,
+				TodayTokens: 12_000, TodayCost: 0.10, WeekTokens: 84_000, WeekCost: 0.70,
+				Windows: []notchAgentWindow{
+					{
+						ID: "copilot-month", Window: "month", Label: "Monthly",
+						ResetsAt: time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC).UnixMilli(),
+						Value:    "37 req", NoPct: true,
+					},
+				},
+			},
 		},
 		Attention: []notchAttention{
 			{ID: "sess-a1:" + itoa(fixtureMs(-30*time.Second)), Source: "claude", Project: "demo-app",

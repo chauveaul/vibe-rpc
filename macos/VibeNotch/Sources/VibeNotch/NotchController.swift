@@ -1,11 +1,143 @@
 import AppKit
+import Carbon.HIToolbox
 import Combine
 import SwiftUI
 import VibeNotchCore
 
-/// A borderless, transparent panel pinned over the notch, above the menu bar.
-/// It's sized for the expanded state but ignores the mouse unless open, so it
-/// never blocks clicks on whatever is underneath.
+/// Lightweight Carbon global hotkey (`⌃⌥N`) so VibeNotch can be toggled from
+/// any app without requiring macOS Accessibility permissions.
+final class GlobalHotKey {
+    private var hotKeyRef: EventHotKeyRef?
+    private var handlerRef: EventHandlerRef?
+    private let onTrigger: @MainActor () -> Void
+
+    init(keyCode: UInt32, modifiers: UInt32, onTrigger: @escaping @MainActor () -> Void) {
+        self.onTrigger = onTrigger
+        var spec = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+        InstallEventHandler(
+            GetApplicationEventTarget(),
+            { _, _, userData in
+                guard let userData else { return noErr }
+                let me = Unmanaged<GlobalHotKey>.fromOpaque(userData).takeUnretainedValue()
+                Task { @MainActor in me.onTrigger() }
+                return noErr
+            },
+            1,
+            &spec,
+            selfPtr,
+            &handlerRef
+        )
+        let hotKeyID = EventHotKeyID(signature: OSType(0x564E_5443), id: 1)  // 'VNTC'
+        RegisterEventHotKey(keyCode, modifiers, hotKeyID, GetApplicationEventTarget(), 0, &hotKeyRef)
+    }
+
+    func stop() {
+        if let ref = hotKeyRef {
+            UnregisterEventHotKey(ref)
+            hotKeyRef = nil
+        }
+        if let h = handlerRef {
+            RemoveEventHandler(h)
+            handlerRef = nil
+        }
+    }
+
+    deinit {
+        stop()
+    }
+}
+
+enum SettingsTab: String, CaseIterable, Equatable {
+    case sidebar = "Notch"
+    case tokenCosts = "Token costs"
+}
+
+/// Shared layout geometry for the top-notch panel (resting ears, expanded agent
+/// limit rings + inspector, in-notch 2-tab settings drawer, floating gear circle, and alerts).
+enum TopNotchMetrics {
+    static let expandedWidth: CGFloat = 604
+    static let expandedBodyHeight: CGFloat = 264
+
+    static let settingsWidth: CGFloat = 356
+    static let settingsBaseBodyHeight: CGFloat = 356
+    static let settingsExpandedExtra: CGFloat = 96
+
+    static let alertWidth: CGFloat = 468
+    static let limitWidth: CGFloat = 448
+
+    static let gearSize: CGFloat = 38
+    static let gearGap: CGFloat = 12
+
+    static let liveFlare: CGFloat = 9
+    static let liveRadius: CGFloat = 13
+    static let expandedFlare: CGFloat = 18
+    static let expandedRadius: CGFloat = 24
+    static let alertFlare: CGFloat = 14
+    static let alertRadius: CGFloat = 20
+
+    static let panelSize = CGSize(width: expandedWidth + (gearGap + gearSize) * 2 + 56, height: 500)
+
+    static func headerHeight(_ notchHeight: CGFloat) -> CGFloat {
+        max(notchHeight, 26)
+    }
+
+    static func expandedSize(notchHeight: CGFloat) -> CGSize {
+        CGSize(width: expandedWidth, height: headerHeight(notchHeight) + expandedBodyHeight)
+    }
+
+    static func settingsSize(notchHeight: CGFloat, disclosureExpanded: Bool) -> CGSize {
+        let extra = disclosureExpanded ? settingsExpandedExtra : 0
+        return CGSize(width: settingsWidth, height: headerHeight(notchHeight) + settingsBaseBodyHeight + extra)
+    }
+
+    static func alertSize(slots: Int, geometry g: NotchGeometry) -> CGSize {
+        let w = min(expandedWidth, max(g.notchWidth + 2 * g.earWidth, alertWidth))
+        let h = g.notchHeight + 10 + CGFloat(max(1, slots)) * 52 + 8
+        return CGSize(width: w, height: h)
+    }
+
+    static func limitAlertSize(count: Int, geometry g: NotchGeometry) -> CGSize {
+        let w = min(expandedWidth, max(g.notchWidth + 2 * g.earWidth, limitWidth))
+        let h = g.notchHeight + 10 + CGFloat(max(1, count)) * 52 + 8
+        return CGSize(width: w, height: h)
+    }
+
+    static func silhouetteSize(
+        mode: NotchMode,
+        settingsOpen: Bool,
+        disclosureExpanded: Bool,
+        geometry g: NotchGeometry
+    ) -> CGSize {
+        switch mode {
+        case .hidden where g.yieldsToBar, .live where g.yieldsToBar:
+            return .zero
+        case .hidden:
+            if g.hasPhysicalNotch {
+                return CGSize(width: g.notchWidth, height: g.notchHeight)
+            }
+            return CGSize(width: 44, height: 14)
+        case .live:
+            return CGSize(width: g.notchWidth + 2 * g.earWidth, height: g.notchHeight)
+        case .expanded:
+            if settingsOpen {
+                return settingsSize(notchHeight: g.notchHeight, disclosureExpanded: disclosureExpanded)
+            }
+            return expandedSize(notchHeight: g.notchHeight)
+        case .alert(let n):
+            return alertSize(slots: n, geometry: g)
+        case .limitAlert(let n):
+            return limitAlertSize(count: n, geometry: g)
+        }
+    }
+}
+
+/// A borderless, transparent panel pinned over the hardware notch, above the menu bar.
+/// `acceptsMouseMovedEvents = true` ensures hover tracking stays crisp even while
+/// another application owns keyboard focus.
 final class NotchPanel: NSPanel {
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -18,48 +150,95 @@ final class NotchPanel: NSPanel {
         isReleasedWhenClosed = false
         ignoresMouseEvents = true
         hidesOnDeactivate = false
+        acceptsMouseMovedEvents = true
     }
 
-    // Key (but never main, and never activating the app thanks to
-    // .nonactivatingPanel) so SwiftUI controls get clicks reliably.
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
 
-/// Delivers the very first click to SwiftUI instead of spending it on
-/// focusing the window, and lets clicks outside the currently visible notch /
-/// alert silhouette pass straight through the transparent panel to apps below.
+/// Delivers the very first click to SwiftUI, maintains an `.activeAlways`
+/// tracking area so SwiftUI hover states fire reliably even when another app
+/// is frontmost, and passes clicks outside the visible silhouette through.
 final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
-    var visibleSize: () -> CGSize = { .zero }
+    var activeRects: () -> [CGRect] = { [] }
+    var onMouseActivity: (() -> Void)?
+    private var hoverTrackingArea: NSTrackingArea?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = hoverTrackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        onMouseActivity?()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        onMouseActivity?()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        onMouseActivity?()
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
-        let size = visibleSize()
-        guard size.width > 0, size.height > 0 else { return nil }
         let local = convert(point, from: superview)
-        let x = (bounds.width - size.width) / 2
-        let y = isFlipped ? 0 : (bounds.height - size.height)
-        let visible = CGRect(x: x, y: y, width: size.width, height: size.height)
-        guard visible.contains(local) else { return nil }
+        let yTop = isFlipped ? local.y : (bounds.height - local.y)
+        let swiftUIPoint = CGPoint(x: local.x, y: yTop)
+        guard activeRects().contains(where: { $0.contains(swiftUIPoint) }) else { return nil }
         return super.hitTest(point)
     }
 }
 
-/// Owns the panel and turns mouse position into hidden / live / expanded.
+/// Owns the top-notch panel and drives hidden / live / expanded (+ responsive
+/// AppKit-backed ring hover/pin, Antigravity Gemini/3P pool selection, in-notch
+/// settings) / alert / limitAlert states.
 @MainActor
 final class NotchController: ObservableObject {
     @Published private(set) var mode: NotchMode = .hidden
     @Published private(set) var geometry = NotchGeometry.current()
-    /// Alerts worth showing right now: not dismissed, and their app isn't frontmost.
     @Published private(set) var alerts: [NotchFeed.Attention] = []
-    /// Active transient usage-limit notifications (auto-dismiss after 10s or on hover).
-    /// A mirror of `alertModel.banners`, published for the views.
     @Published private(set) var limitAlerts: [LimitAlert] = []
-    /// Alert ids dismissed with ×.
+
+    /// Active agent ring inspected in the expanded notch panel.
+    /// Updated directly from AppKit pointer coordinates (120Hz, works even when
+    /// another app is frontmost) and stays sticky while moving to the inspector.
+    @Published var hoveredAgentId: String?
+    @Published var pinnedAgentId: String?
+    /// Per-agent pool choice (e.g. Antigravity "gemini" vs "3p").
+    @Published var selectedPools: [String: String] = [:]
+    @Published var settingsOpen = false
+    @Published var settingsTab: SettingsTab = .sidebar
+    @Published var settingsDisclosureExpanded = false
+
+    @Published private(set) var settings: SidebarSettings
+    @Published var draftSettings: SidebarSettings
+
+    /// Live panel-local frames of each agent ring tile (SwiftUI top-left coords),
+    /// used by `mouseMoved()` for instant, zero-flake hover hit-testing.
+    var ringFrames: [String: CGRect] = [:]
+
+    private static let settingsKey = "vibeNotchSidebarSettingsV1"
+    private static let tiersKey = "vibeNotchNotifiedLimitTiers"
+    private static let resetsKey = "vibeNotchNotifiedLimitResets"
+
     private var dismissed: Set<String> = []
-    /// Decides which banners to show; starts from the thresholds and resets
-    /// already notified, so a relaunch doesn't repeat them.
     private var alertModel = AlertModel(
         notifiedTiers: UserDefaults.standard.dictionary(forKey: NotchController.tiersKey) as? [String: Int] ?? [:],
         notifiedLimitResets: {
@@ -71,45 +250,36 @@ final class NotchController: ObservableObject {
             return out
         }()
     )
-    private static let tiersKey = "vibeNotchNotifiedLimitTiers"
-    private static let resetsKey = "vibeNotchNotifiedLimitResets"
     private var limitTimers: [String: DispatchWorkItem] = [:]
-    /// Track sleep / display sleep / screen lock so overnight or dark-wake
-    /// limit resets wait until the user wakes and unlocks their Mac.
     private var presence = UserPresence(screenLocked: NotchController.isScreenCurrentlyLocked())
     private var wakeRefreshWork: DispatchWorkItem?
 
     let feed: FeedClient
     let maki: MakiClient
     let noren: NorenBridge
-    /// Whether a macOS Focus is on; "finished" and "limit reset" banners wait it out.
     let focusWatcher = FocusWatcher()
-    /// Serves `vibe-rpc notch toggle|jump`.
+
     private var control: ControlServer?
-    /// The panel was opened with `vibe-rpc notch toggle`, not by hovering:
-    /// keep it open until the pointer has been over it and left, a click
-    /// lands elsewhere, or the action runs again.
+    private var hotKey: GlobalHotKey?
     private var keyOpened = false
-    /// The screen changed while the panel was open; move once it closes.
     private var layoutPending = false
-    /// makiwm window ids VibeNotch marked urgent, per attention prompt id.
     private var urgentMarks: [String: UInt64] = [:]
     private var ecosystemObservers: [AnyCancellable] = []
     private let panel = NotchPanel()
     private var monitors: [Any] = []
     private var collapseWork: DispatchWorkItem?
-    private var hovering = false
     private var feedObserver: AnyCancellable?
+
     private static let previewArg: String? = {
         let a = CommandLine.arguments
         guard let i = a.firstIndex(of: "--preview"), i + 1 < a.count else { return nil }
         return a[i + 1]
     }()
-    /// `--preview live|expanded|alert|alert2|limit90|limit95|limit100|finished|reset` pins a shape.
+
     private let pinned: NotchMode? = {
         switch NotchController.previewArg {
         case "live": return .live
-        case "expanded": return .expanded
+        case "expanded", "settings", "costs", "claude", "agy", "antigravity": return .expanded
         case "alert": return .alert(1)
         case "alert2": return .alert(2)
         case "decide": return .alert(2)
@@ -117,6 +287,7 @@ final class NotchController: ObservableObject {
         default: return nil
         }
     }()
+
     private let previewLimitThreshold: Int? = {
         switch NotchController.previewArg {
         case "limit90": return 90
@@ -130,65 +301,73 @@ final class NotchController: ObservableObject {
         self.feed = feed
         self.maki = maki
         self.noren = noren
+        let loaded = Self.loadSettings()
+        self.settings = loaded
+        self.draftSettings = loaded
+    }
+
+    private static func loadSettings() -> SidebarSettings {
+        if let data = UserDefaults.standard.data(forKey: settingsKey),
+            let decoded = try? JSONDecoder().decode(SidebarSettings.self, from: data)
+        {
+            return decoded
+        }
+        return SidebarSettings()
+    }
+
+    private func persistSettings(_ s: SidebarSettings) {
+        if let data = try? JSONEncoder().encode(s) {
+            UserDefaults.standard.set(data, forKey: Self.settingsKey)
+        }
+    }
+
+    var activeSettings: SidebarSettings {
+        settingsOpen ? draftSettings : settings
+    }
+
+    /// Agent usage-limit rings for ONLY the agents used this week / active now.
+    var agentItems: [AgentRingItem] {
+        AgentLimitBuilder.items(feed: feed.feed, settings: activeSettings)
+    }
+
+    /// Per-model cost breakdown for the `Token costs` tab inside Settings.
+    var modelItems: [ModelRingItem] {
+        SidebarModelBuilder.items(feed: feed.feed, settings: activeSettings)
+    }
+
+    /// Which agent's limits show in the inspector:
+    /// 1. Most recently hovered ring (sticky while moving into the inspector)
+    /// 2. Pinned agent ring
+    /// 3. Currently active agent
+    /// 4. First agent used this week
+    var inspectedAgentId: String? {
+        let list = agentItems
+        if let h = hoveredAgentId, list.contains(where: { $0.id == h }) { return h }
+        if let p = pinnedAgentId, list.contains(where: { $0.id == p }) { return p }
+        if let active = list.first(where: \.active) { return active.id }
+        return list.first?.id
+    }
+
+    var hasUnsavedSettings: Bool {
+        draftSettings != settings
     }
 
     func start() {
-        if Self.previewArg == "finished" && pinned != nil {
-            showPreview(
-                AlertModel.finishedAlert(
-                    id: "preview-finished", source: "claude", project: "vibe-rpc",
-                    turnMs: 134_000, isPreview: true))
-        }
-        if (Self.previewArg == "reset" || Self.previewArg == "limitReset") && pinned != nil {
-            showPreview(
-                AlertModel.limitResetAlert(
-                    id: "preview-reset", source: "claude", pool: nil,
-                    window: "5h", resetAtMs: 0, isPreview: true))
-        }
-        if Self.previewArg == "decide" && pinned != nil {
-            let now = Int64(Date().timeIntervalSince1970 * 1000)
-            alerts = [
-                NotchFeed.Attention(
-                    id: "preview-d1", source: "claude", project: "vibe-rpc", kind: "permission",
-                    text: "Claude needs your permission: Push to origin", since: now - 4_000,
-                    decidable: true, requestId: "previewpreviewpreviewprevi", tool: "Bash",
-                    detail: "git push origin sweep/backlog", decideBy: now + 26_000)
-            ]
-        }
-        if (Self.previewArg == "alert" || Self.previewArg == "alert2") && pinned != nil {
-            let now = Int64(Date().timeIntervalSince1970 * 1000)
-            alerts = [
-                NotchFeed.Attention(
-                    id: "preview-a1", source: "claude", project: "vibe-rpc", kind: "permission",
-                    text: "Run go test ./internal/server/", since: now - 12_000),
-                NotchFeed.Attention(
-                    id: "preview-a2", source: "codex", project: "makiwm", kind: "question",
-                    text: "Keep the old seam behaviour?", since: now - 95_000),
-            ].prefix(Self.previewArg == "alert" ? 1 : 2).map { $0 }
-        }
-        if let t = previewLimitThreshold {
-            showPreview(
-                LimitAlert(
-                    id: "preview-\(t)",
-                    source: "antigravity",
-                    title: t >= 100 ? "Antigravity 5h limit reached" : "Antigravity 5h limit at \(t)%",
-                    subtitle: "Gemini pool · resets in 2h 14m",
-                    threshold: t,
-                    pct: t,
-                    isPreview: true
-                ))
-        }
+        configurePreviewIfNeeded()
+
         let root = NotchRootView(controller: self, feed: feed, noren: noren)
         let hosting = FirstClickHostingView(rootView: root)
-        hosting.visibleSize = { [weak self] in
-            guard let self else { return .zero }
-            return self.mode.size(for: self.geometry)
+        hosting.activeRects = { [weak self] in
+            guard let self else { return [] }
+            return self.interactiveSwiftUIRects()
+        }
+        hosting.onMouseActivity = { [weak self] in
+            Task { @MainActor in self?.mouseMoved() }
         }
         panel.contentView = hosting
         layoutPanel()
         panel.orderFrontRegardless()
 
-        // A click in another app closes a panel opened from the keyboard.
         if let c = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown],
             handler: { [weak self] _ in
@@ -216,16 +395,30 @@ final class NotchController: ObservableObject {
         {
             monitors.append(l)
         }
+        if let k = NSEvent.addLocalMonitorForEvents(
+            matching: [.keyDown],
+            handler: { [weak self] event in
+                guard let self else { return event }
+                return self.handleKeyDown(event) ? nil : event
+            })
+        {
+            monitors.append(k)
+        }
+        if pinned == nil {
+            hotKey = GlobalHotKey(
+                keyCode: UInt32(kVK_ANSI_N),
+                modifiers: UInt32(controlKey | optionKey)
+            ) { [weak self] in
+                _ = self?.perform(.toggle)
+            }
+        }
 
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.layoutPanel() }
         }
-        // Switching to the agent's terminal/editor counts as having seen the alert.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.refreshResting() }
         }
-        // Hold limit-reset banners while asleep or locked so overnight resets
-        // appear right after the user wakes and unlocks their Mac.
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
@@ -267,7 +460,6 @@ final class NotchController: ObservableObject {
         feedObserver = feed.$feed.sink { [weak self] f in
             Task { @MainActor in
                 guard let self else { return }
-                // Turned off in Settings (or `vibe-rpc notch off`): bow out.
                 if let f, !f.enabled, self.pinned == nil {
                     NSApp.terminate(nil)
                     return
@@ -277,8 +469,6 @@ final class NotchController: ObservableObject {
                 self.refreshResting()
             }
         }
-        // makiwm: focus moves and window lists change which alerts are "seen"
-        // and which windows to flag; Overview collapses the notch.
         ecosystemObservers = [
             maki.$focusedId.removeDuplicates().sink { [weak self] _ in
                 Task { @MainActor in self?.refreshResting() }
@@ -295,7 +485,6 @@ final class NotchController: ObservableObject {
             noren.$earWidth.removeDuplicates().sink { [weak self] _ in
                 Task { @MainActor in self?.layoutPanel() }
             },
-            // notch.display "focused": follow makiwm's focused output.
             maki.$focusedOutput.removeDuplicates().sink { [weak self] _ in
                 Task { @MainActor in
                     guard let self, self.display == .focused else { return }
@@ -318,29 +507,186 @@ final class NotchController: ObservableObject {
         maki.start()
         noren.start()
         feed.start()
+        if let pinned {
+            setMode(pinned)
+        }
     }
 
-    /// What the views draw right now.
+    private func configurePreviewIfNeeded() {
+        guard let arg = Self.previewArg, pinned != nil else { return }
+        if arg == "settings" || arg == "costs" || arg == "claude" || arg == "agy" || arg == "antigravity" || arg == "expanded" {
+            var demo = settings
+            demo.dataSource = .demo
+            settings = demo
+            draftSettings = demo
+        }
+        switch arg {
+        case "settings":
+            settingsOpen = true
+            settingsTab = .sidebar
+        case "costs":
+            settingsOpen = true
+            settingsTab = .tokenCosts
+        case "claude":
+            hoveredAgentId = "claude"
+        case "agy", "antigravity":
+            hoveredAgentId = "antigravity"
+        default:
+            break
+        }
+        if arg == "finished" {
+            showPreview(
+                AlertModel.finishedAlert(
+                    id: "preview-finished", source: "claude", project: "vibe-rpc",
+                    turnMs: 134_000, isPreview: true))
+        }
+        if arg == "reset" || arg == "limitReset" {
+            showPreview(
+                AlertModel.limitResetAlert(
+                    id: "preview-reset", source: "claude", pool: nil,
+                    window: "5h", resetAtMs: 0, isPreview: true))
+        }
+        if arg == "decide" {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            alerts = [
+                NotchFeed.Attention(
+                    id: "preview-d1", source: "claude", project: "vibe-rpc", kind: "permission",
+                    text: "Claude needs your permission: Push to origin", since: now - 4_000,
+                    decidable: true, requestId: "previewpreviewpreviewprevi", tool: "Bash",
+                    detail: "git push origin sweep/backlog", decideBy: now + 26_000)
+            ]
+        }
+        if arg == "alert" || arg == "alert2" {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            alerts = [
+                NotchFeed.Attention(
+                    id: "preview-a1", source: "claude", project: "vibe-rpc", kind: "permission",
+                    text: "Run go test ./internal/server/", since: now - 12_000),
+                NotchFeed.Attention(
+                    id: "preview-a2", source: "codex", project: "makiwm", kind: "question",
+                    text: "Keep the old seam behaviour?", since: now - 95_000),
+            ].prefix(arg == "alert" ? 1 : 2).map { $0 }
+        }
+        if let t = previewLimitThreshold {
+            showPreview(
+                LimitAlert(
+                    id: "preview-\(t)",
+                    source: "antigravity",
+                    title: t >= 100 ? "Antigravity 5h limit reached" : "Antigravity 5h limit at \(t)%",
+                    subtitle: "Gemini pool · resets in 2h 14m",
+                    threshold: t,
+                    pct: t,
+                    isPreview: true
+                ))
+        }
+    }
+
     var state: NotchState {
         NotchState(
-            mode: mode, geometry: geometry, feed: feed.feed, problem: feed.problem, alerts: alerts, limitAlerts: limitAlerts)
+            mode: mode,
+            geometry: geometry,
+            agents: agentItems,
+            models: modelItems,
+            inspectedAgentId: inspectedAgentId,
+            pinnedAgentId: pinnedAgentId,
+            selectedPools: selectedPools,
+            settingsOpen: settingsOpen,
+            settingsTab: settingsTab,
+            settingsDisclosureExpanded: settingsDisclosureExpanded,
+            settings: activeSettings,
+            hasUnsavedSettings: hasUnsavedSettings,
+            feed: feed.feed,
+            problem: feed.problem,
+            alerts: alerts,
+            limitAlerts: limitAlerts
+        )
     }
 
-    /// The views' buttons and rows, wired to this controller.
     var actions: NotchActions {
         NotchActions(
+            hoverAgent: { [weak self] id in
+                guard let self, self.hoveredAgentId != id else { return }
+                withAnimation(Motion.micro) { self.hoveredAgentId = id }
+            },
+            togglePin: { [weak self] id in
+                guard let self else { return }
+                withAnimation(Motion.micro) {
+                    if self.pinnedAgentId == id {
+                        self.pinnedAgentId = nil
+                    } else {
+                        self.pinnedAgentId = id
+                        self.hoveredAgentId = id
+                    }
+                }
+            },
+            selectPool: { [weak self] agentId, pool in
+                guard let self else { return }
+                withAnimation(Motion.micro) {
+                    self.selectedPools[agentId] = pool
+                }
+            },
+            updateRingFrames: { [weak self] frames in
+                self?.ringFrames = frames
+            },
+            toggleSettings: { [weak self] in self?.toggleSettings() },
+            closeSettings: { [weak self] in self?.closeSettings() },
+            selectTab: { [weak self] tab in
+                withAnimation(Motion.micro) { self?.settingsTab = tab }
+            },
+            updateDraft: { [weak self] mutate in
+                guard let self else { return }
+                withAnimation(Motion.micro) { mutate(&self.draftSettings) }
+            },
+            saveSettings: { [weak self] in self?.saveSettings() },
+            setDisclosureExpanded: { [weak self] expanded in
+                withAnimation(Motion.standard) { self?.settingsDisclosureExpanded = expanded }
+            },
             open: { [weak self] in self?.open($0) },
             pauseToggle: { [weak self] in self?.pauseToggle() },
+            focusActiveSession: { [weak self] in self?.focusActiveSession() },
+            focusSession: { [weak self] in self?.focusSession($0) },
             focus: { [weak self] in self?.focus($0) },
             dismiss: { [weak self] in self?.dismiss($0) },
             decide: { [weak self] a, allow, done in
                 guard let self else { return done(false) }
                 self.decide(a, allow: allow, done: done)
-            })
+            }
+        )
     }
 
-    /// Clears every urgency flag VibeNotch set, before quitting.
+    func toggleSettings() {
+        if settingsOpen {
+            closeSettings()
+        } else {
+            draftSettings = settings
+            settingsDisclosureExpanded = false
+            withAnimation(Motion.standard) {
+                settingsOpen = true
+            }
+        }
+    }
+
+    func closeSettings() {
+        draftSettings = settings
+        settingsDisclosureExpanded = false
+        withAnimation(Motion.standard) {
+            settingsOpen = false
+        }
+    }
+
+    func saveSettings() {
+        settings = draftSettings
+        persistSettings(settings)
+        settingsDisclosureExpanded = false
+        withAnimation(Motion.standard) {
+            settingsOpen = false
+        }
+        refreshResting()
+    }
+
     func cleanup() {
+        hotKey?.stop()
+        hotKey = nil
         control?.stop()
         let path = maki.socketPath
         for id in Set(urgentMarks.values) {
@@ -349,16 +695,11 @@ final class NotchController: ObservableObject {
         urgentMarks.removeAll()
     }
 
-    /// vibe-rpc's `notch.display`: which screen VibeNotch uses.
     private var display: NotchDisplay { NotchDisplay(setting: feed.feed?.display) }
-    /// The setting the panel was last placed for.
     private var laidOutFor: NotchDisplay = .builtin
 
-    /// Pins the panel to the top center of the chosen screen's notch (or of
-    /// its top edge, as a pill, when it has none).
     private func layoutPanel() {
         var g = NotchGeometry.current(display: display, focusedOutput: maki.focusedOutput)
-        // Don't yank an open panel to another screen; move once it closes.
         if mode == .expanded, g.displayName != geometry.displayName {
             layoutPending = true
             return
@@ -366,29 +707,27 @@ final class NotchController: ObservableObject {
         layoutPending = false
         laidOutFor = display
         noren.displayName = g.displayName
-        // noren's margin only ever narrows the ears; it never widens them.
         g.earWidth = min(noren.earWidth ?? NotchMode.defaultEarWidth, NotchMode.defaultEarWidth)
-        // Without a notch, noren's bar runs across the top of the screen and
-        // carries vibe-rpc's own module, so the resting pill steps aside.
         g.yieldsToBar = !g.hasPhysicalNotch && noren.barOnDisplay
         geometry = g
-        let size = NotchMode.panelSize
+        let size = TopNotchMetrics.panelSize
         let frame = CGRect(
             x: geometry.notch.midX - size.width / 2,
             y: geometry.screenFrame.maxY - size.height,
-            width: size.width, height: size.height)
+            width: size.width,
+            height: size.height
+        )
         panel.setFrame(frame, display: true)
     }
 
-    /// The resting (non-hover) shape: interactive alerts first, then transient
-    /// usage-limit notifications, then live ears.
     private var restingMode: NotchMode {
         if !alerts.isEmpty { return .alert(NotchMode.alertSlots(alerts)) }
-        // makiwm's Overview: step aside, but keep prompts that need you.
         if maki.overviewOpen { return .hidden }
         if !limitAlerts.isEmpty { return .limitAlert(limitAlerts.count) }
-        guard let f = feed.feed, f.active, !f.paused else { return .hidden }
-        return .live
+        guard let f = feed.feed, !f.paused else { return .hidden }
+        if f.active { return .live }
+        if settings.idleMode == .minimal, !agentItems.isEmpty { return .live }
+        return .hidden
     }
 
     private func refreshResting() {
@@ -415,7 +754,6 @@ final class NotchController: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
-    /// A Focus is on and "Quiet during Focus" is set.
     private var isQuiet: Bool {
         FocusStatus.isQuiet(focusActive: focusWatcher.isActive, setting: feed.feed?.quietDuringFocus)
     }
@@ -425,23 +763,19 @@ final class NotchController: ObservableObject {
         return (dict["CGSSessionScreenIsLocked"] as? Bool) ?? false
     }
 
-    /// Runs the banner rules (limit warnings, limit resets, finished turns)
-    /// against the current feed. A finished turn whose terminal/editor is
-    /// frontmost counts as seen.
     private func updateBanners() {
         guard pinned == nil else { return }
         let front = NSWorkspace.shared.frontmostApplication
         let changes = alertModel.update(
             feed: feed.feed, now: Date(), mode: mode, isUserAway: presence.isAway,
-            isQuiet: isQuiet
+            isQuiet: isQuiet,
+            minLimitThreshold: settings.limitAlertThreshold.minThreshold
         ) { f in
             self.isFrontApp(pid: f.hostAppPid, app: f.hostApp, front: front)
         }
         apply(changes)
     }
 
-    /// Persists what the model marked as notified, mirrors its banners with
-    /// an animation, and starts / stops their auto-dismiss timers.
     private func apply(_ changes: AlertModel.Changes) {
         if changes.tiersChanged {
             UserDefaults.standard.set(alertModel.notifiedTiers, forKey: Self.tiersKey)
@@ -479,7 +813,6 @@ final class NotchController: ObservableObject {
         withAnimation(Motion.standard) {
             limitAlerts = alertModel.banners
         }
-        // A reset waiting for a free slot can take this one.
         if pinned == nil {
             apply(
                 alertModel.checkLimitResets(
@@ -503,15 +836,11 @@ final class NotchController: ObservableObject {
         }
     }
 
-    /// Hides alerts while their app is frontmost (they come back if you leave
-    /// without answering) and ones dismissed with ×.
     private func updateAlerts() {
         if pinned != nil, alerts.contains(where: { $0.id.hasPrefix("preview-") }) { return }
         let incoming = feed.feed?.attention ?? []
         let front = NSWorkspace.shared.frontmostApplication
-        dismissed.formIntersection(incoming.map(\.id))  // forget answered prompts
-        // A row with Allow / Deny stays up even over the agent's own window:
-        // while the hook holds the prompt the terminal may not show one yet.
+        dismissed.formIntersection(incoming.map(\.id))
         let visible = incoming.filter { !dismissed.contains($0.id) && ($0.canDecide || !isFront($0, front)) }
         if visible != alerts {
             withAnimation(Motion.standard) { alerts = visible }
@@ -519,7 +848,6 @@ final class NotchController: ObservableObject {
         updateUrgency()
     }
 
-    /// Seen = the agent's own window is focused (with makiwm), else its app is frontmost.
     private func isFront(_ a: NotchFeed.Attention, _ front: NSRunningApplication?) -> Bool {
         if let w = maki.window(pid: a.hostAppPid, project: a.project) {
             return maki.focusedId == w.id
@@ -527,9 +855,6 @@ final class NotchController: ObservableObject {
         return isFrontApp(pid: a.hostAppPid, app: a.hostApp, front: front)
     }
 
-    /// Marks each waiting agent's makiwm window urgent once per prompt, so its
-    /// workspace lights up in noren, and clears the flag once the prompt is
-    /// answered or dismissed. makiwm clears it by itself when you focus the window.
     private func updateUrgency() {
         guard pinned == nil else { return }
         let waiting = (feed.feed?.attention ?? []).filter { !dismissed.contains($0.id) }
@@ -556,11 +881,7 @@ final class NotchController: ObservableObject {
         return false
     }
 
-    /// Brings the agent's terminal/editor forward; the alert hides while it's
-    /// frontmost and disappears for good once the prompt is answered.
     func focus(_ a: NotchFeed.Attention) {
-        // makiwm: focus the exact window, which scrolls its column into view
-        // and switches workspace; fall back to the app if makiwm refuses.
         if let w = maki.window(pid: a.hostAppPid, project: a.project) {
             let pid = a.hostAppPid
             maki.action("FocusWindow", id: w.id) { ok in
@@ -574,13 +895,148 @@ final class NotchController: ObservableObject {
         } else if let host = a.hostApp {
             NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: host), configuration: .init())
         } else {
-            dismiss(a)  // nowhere to go: treat the click as "got it"
+            dismiss(a)
         }
     }
 
-    /// Allow once / Deny from a decision row. The row goes once the hook has
-    /// the answer; if the prompt stopped waiting, the next feed turns the row
-    /// back into a Jump alert.
+    /// Jumps straight to the active coding session's terminal/IDE window.
+    func focusActiveSession() {
+        guard let f = feed.feed else { return }
+        if let matching = f.running.first(where: { $0.onDiscord })
+            ?? f.running.first(where: { $0.source == f.source && $0.project == f.project })
+        {
+            focusWindow(
+                pid: matching.hostAppPid ?? f.hostAppPid,
+                hostApp: matching.hostApp ?? f.hostApp,
+                project: matching.project.isEmpty ? f.project : matching.project,
+                source: matching.source
+            )
+            return
+        }
+        focusWindow(pid: f.hostAppPid, hostApp: f.hostApp, project: f.project, source: f.source)
+    }
+
+    /// Jumps straight to a specific running session's terminal/IDE window.
+    func focusSession(_ s: NotchFeed.Session) {
+        focusWindow(pid: s.hostAppPid, hostApp: s.hostApp, project: s.project, source: s.source)
+    }
+
+    private func focusWindow(pid: Int32?, hostApp: String?, project: String, source: String) {
+        if mode == .expanded {
+            pinnedAgentId = nil
+            setMode(restingMode)
+        }
+        if let w = maki.window(pid: pid, project: project) {
+            maki.action("FocusWindow", id: w.id) { ok in
+                guard !ok, let pid, pid > 0 else { return }
+                Task { @MainActor in NSRunningApplication(processIdentifier: pid)?.activate() }
+            }
+            return
+        }
+        if let pid, pid > 0, let app = NSRunningApplication(processIdentifier: pid) {
+            app.activate()
+            return
+        }
+        if let hostApp, !hostApp.isEmpty {
+            NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: hostApp), configuration: .init())
+            return
+        }
+        // Fallback: match a running app by project or known IDE/terminal name
+        let preferredNames: [String] = {
+            switch source {
+            case "antigravity": return ["Antigravity", "Cursor", "Code", "Windsurf", "Ghostty", "iTerm2", "Terminal"]
+            default: return ["Ghostty", "iTerm2", "WezTerm", "Warp", "Kitty", "Alacritty", "Terminal", "Cursor", "Code", "Zed"]
+            }
+        }()
+        let runningApps = NSWorkspace.shared.runningApplications
+        for name in preferredNames {
+            if let app = runningApps.first(where: { $0.localizedName == name || $0.bundleURL?.deletingPathExtension().lastPathComponent == name }) {
+                app.activate()
+                return
+            }
+        }
+    }
+
+    // MARK: Keyboard Navigation (Expanded Notch)
+
+    private func handleKeyDown(_ event: NSEvent) -> Bool {
+        guard mode == .expanded else { return false }
+        let isEditingText = panel.firstResponder is NSTextView
+
+        // Esc always works: exits text editing / closes settings / closes notch
+        if event.keyCode == 53 {
+            if isEditingText {
+                panel.makeFirstResponder(nil)
+                return true
+            }
+            if settingsOpen {
+                closeSettings()
+                return true
+            }
+            pinnedAgentId = nil
+            setMode(restingMode)
+            return true
+        }
+
+        // Let normal typing pass through when editing budgets in Token costs
+        if isEditingText { return false }
+
+        // ⌘, or plain , toggles the in-notch settings drawer
+        if event.keyCode == 43,
+            event.modifierFlags.contains(.command) || (!settingsOpen && event.modifierFlags.intersection([.command, .option, .control]).isEmpty)
+        {
+            toggleSettings()
+            return true
+        }
+
+        guard !settingsOpen else { return false }
+
+        switch event.keyCode {
+        case 123:  // Left arrow: previous agent ring
+            stepInspectedAgent(delta: -1)
+            return true
+        case 124:  // Right arrow: next agent ring
+            stepInspectedAgent(delta: 1)
+            return true
+        case 49, 36:  // Space / Return: toggle pin on inspected agent
+            if let id = inspectedAgentId {
+                withAnimation(Motion.micro) {
+                    if pinnedAgentId == id {
+                        pinnedAgentId = nil
+                    } else {
+                        pinnedAgentId = id
+                        hoveredAgentId = id
+                    }
+                }
+            }
+            return true
+        case 48:  // Tab: switch Gemini / 3P pool when inspecting Antigravity
+            if let id = inspectedAgentId, let agent = agentItems.first(where: { $0.id == id }), agent.hasThirdPartyPool {
+                let current = selectedPools[id] ?? agent.activePool ?? "gemini"
+                let next = (current == "gemini") ? "3p" : "gemini"
+                withAnimation(Motion.micro) { selectedPools[id] = next }
+                return true
+            }
+            return false
+        default:
+            return false
+        }
+    }
+
+    private func stepInspectedAgent(delta: Int) {
+        let list = agentItems
+        guard !list.isEmpty else { return }
+        let currentIdx = inspectedAgentId.flatMap { id in list.firstIndex { $0.id == id } } ?? 0
+        let nextIdx = (currentIdx + delta + list.count) % list.count
+        let nextId = list[nextIdx].id
+        withAnimation(Motion.micro) {
+            hoveredAgentId = nextId
+            if pinnedAgentId != nil {
+                pinnedAgentId = nextId
+            }
+        }
+    }
+
     func decide(_ a: NotchFeed.Attention, allow: Bool, done: @escaping @MainActor (Bool) -> Void) {
         guard a.canDecide, let id = a.requestId else {
             done(false)
@@ -602,16 +1058,40 @@ final class NotchController: ObservableObject {
         refreshResting()
     }
 
-    private func notchOnlyRect() -> CGRect {
-        let w = geometry.notchWidth
-        return CGRect(
-            x: geometry.notch.midX - w / 2, y: geometry.screenFrame.maxY - geometry.notchHeight,
-            width: w, height: geometry.notchHeight)
+    // MARK: Hit-Testing & Deterministic AppKit Hover Tracking
+
+    private func interactiveSwiftUIRects() -> [CGRect] {
+        let pSize = TopNotchMetrics.panelSize
+        let size = TopNotchMetrics.silhouetteSize(
+            mode: mode, settingsOpen: settingsOpen,
+            disclosureExpanded: settingsDisclosureExpanded, geometry: geometry)
+        guard size.width > 0, size.height > 0 else { return [] }
+        let x = (pSize.width - size.width) / 2
+        var rects = [CGRect(x: x, y: 0, width: size.width, height: size.height)]
+        if mode == .expanded {
+            let gearX = x + size.width + TopNotchMetrics.gearGap
+            let gearY = size.height - TopNotchMetrics.gearSize
+            rects.append(
+                CGRect(
+                    x: gearX - 8, y: gearY - 8,
+                    width: TopNotchMetrics.gearSize + 16,
+                    height: TopNotchMetrics.gearSize + 16))
+        }
+        return rects
     }
 
-    /// The visible usage-limit banner hanging directly below the notch.
+    private func notchOnlyRect() -> CGRect {
+        let w = geometry.hasPhysicalNotch ? geometry.notchWidth : 64
+        let h = geometry.hasPhysicalNotch ? geometry.notchHeight : max(20, geometry.notchHeight)
+        return CGRect(
+            x: geometry.notch.midX - w / 2,
+            y: geometry.screenFrame.maxY - h,
+            width: w, height: h)
+    }
+
     private func limitBannerRect() -> CGRect {
-        let s = mode.size(for: geometry)
+        let s = TopNotchMetrics.silhouetteSize(
+            mode: mode, settingsOpen: false, disclosureExpanded: false, geometry: geometry)
         let h = max(0, s.height - geometry.notchHeight)
         return CGRect(
             x: geometry.notch.midX - s.width / 2,
@@ -619,97 +1099,144 @@ final class NotchController: ObservableObject {
             width: s.width, height: h)
     }
 
-    /// Hit area for opening: the notch (or notch + ears) plus a few points
-    /// below it, so "hover under the notch" opens it.
     private func triggerRect() -> CGRect {
-        // With alerts showing, only the notch itself opens the panel, so
-        // the alert rows below stay clickable.
-        if case .alert = mode {
-            return notchOnlyRect()
-        }
-        let s = (mode == .live ? NotchMode.live : NotchMode.hidden).size(for: geometry)
+        if case .alert = mode { return notchOnlyRect() }
+        let resting = (mode == .live) ? NotchMode.live : NotchMode.hidden
+        let s = TopNotchMetrics.silhouetteSize(
+            mode: resting, settingsOpen: false, disclosureExpanded: false, geometry: geometry)
+        let w = max(s.width, 72)
+        let h = max(s.height, 20)
         return CGRect(
-            x: geometry.notch.midX - s.width / 2 - 6,
-            y: geometry.screenFrame.maxY - s.height - 8,
-            width: s.width + 12, height: s.height + 8)
+            x: geometry.notch.midX - w / 2 - 6,
+            y: geometry.screenFrame.maxY - h - 8,
+            width: w + 12, height: h + 8)
     }
 
-    private func expandedRect() -> CGRect {
-        let s = NotchMode.expanded.size(for: geometry)
+    private func expandedScreenRect() -> CGRect {
+        let s = TopNotchMetrics.silhouetteSize(
+            mode: .expanded, settingsOpen: settingsOpen,
+            disclosureExpanded: settingsDisclosureExpanded, geometry: geometry)
+        let gearExtra = TopNotchMetrics.gearGap + TopNotchMetrics.gearSize + 18
         return CGRect(
-            x: geometry.notch.midX - s.width / 2 - 10,
-            y: geometry.screenFrame.maxY - s.height - 14,
-            width: s.width + 20, height: s.height + 14)
+            x: geometry.notch.midX - s.width / 2 - 14,
+            y: geometry.screenFrame.maxY - s.height - 18,
+            width: s.width + 14 + gearExtra,
+            height: s.height + 18)
+    }
+
+    /// Converts AppKit screen point to SwiftUI top-left coordinates inside `panel`
+    /// and updates `hoveredAgentId` immediately when the pointer is over any ring.
+    private func updateRingHoverFromPointer(_ screenPoint: NSPoint) {
+        guard mode == .expanded, !settingsOpen, !ringFrames.isEmpty else { return }
+        let f = panel.frame
+        let local = CGPoint(x: screenPoint.x - f.minX, y: f.maxY - screenPoint.y)
+        for (agentId, rect) in ringFrames {
+            if rect.insetBy(dx: -6, dy: -6).contains(local) {
+                if hoveredAgentId != agentId {
+                    withAnimation(Motion.micro) {
+                        hoveredAgentId = agentId
+                    }
+                }
+                return
+            }
+        }
+        // Keep `hoveredAgentId` sticky while the pointer moves over to the inspector
+        // card so you can effortlessly click Pin or Gemini/3P pool buttons.
     }
 
     private func mouseMoved() {
-        if pinned != nil { return }
         let p = NSEvent.mouseLocation
         if mode == .expanded {
-            if expandedRect().contains(p) {
-                keyOpened = false  // from here on it closes like a hovered one
+            updateRingHoverFromPointer(p)
+        }
+        if pinned != nil { return }
+        if mode == .expanded {
+            if expandedScreenRect().contains(p) {
+                keyOpened = false
                 collapseWork?.cancel()
                 collapseWork = nil
-            } else if keyOpened {
+            } else if keyOpened || settingsOpen || pinnedAgentId != nil {
                 return
             } else if collapseWork == nil {
                 let work = DispatchWorkItem { [weak self] in
                     Task { @MainActor in
                         guard let self else { return }
                         self.collapseWork = nil
-                        if !self.expandedRect().contains(NSEvent.mouseLocation) { self.setMode(self.restingMode) }
+                        guard !self.settingsOpen, self.pinnedAgentId == nil, !self.keyOpened else { return }
+                        if !self.expandedScreenRect().contains(NSEvent.mouseLocation) {
+                            self.setMode(self.restingMode)
+                        }
                     }
                 }
                 collapseWork = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: work)
             }
         } else if case .limitAlert = mode {
-            // Hovering the notification dismisses it immediately; hovering the
-            // notch itself dismisses it and opens the expanded panel.
             if limitBannerRect().contains(p) {
                 dismissAllLimitAlerts()
             } else if notchOnlyRect().contains(p) {
                 dismissAllLimitAlerts()
                 setMode(.expanded)
             }
-        } else if !(geometry.yieldsToBar && mode.size(for: geometry) == .zero), triggerRect().contains(p) {
-            // (Nothing to hover while the pill steps aside for noren.)
+        } else if !(geometry.yieldsToBar
+            && TopNotchMetrics.silhouetteSize(mode: mode, settingsOpen: false, disclosureExpanded: false, geometry: geometry) == .zero),
+            triggerRect().contains(p)
+        {
             setMode(.expanded)
         }
     }
 
     private func clickedElsewhere() {
-        guard keyOpened, mode == .expanded, !expandedRect().contains(NSEvent.mouseLocation) else { return }
-        setMode(restingMode)
+        guard mode == .expanded, !expandedScreenRect().contains(NSEvent.mouseLocation) else { return }
+        if settingsOpen || keyOpened || pinnedAgentId != nil {
+            settingsOpen = false
+            settingsDisclosureExpanded = false
+            pinnedAgentId = nil
+            setMode(restingMode)
+        }
     }
 
     func setMode(_ new: NotchMode) {
         guard new != mode else { return }
-        if new != .expanded { keyOpened = false }
+        if new != .expanded {
+            keyOpened = false
+            hoveredAgentId = nil
+            settingsOpen = false
+            settingsDisclosureExpanded = false
+            if panel.isKeyWindow {
+                panel.resignKey()
+            }
+        }
         withAnimation(Motion.standard) { mode = new }
         if layoutPending && new != .expanded { layoutPanel() }
         if case .alert = new {
             panel.ignoresMouseEvents = false
+            panel.orderFrontRegardless()
+        } else if new == .expanded {
+            panel.ignoresMouseEvents = false
+            panel.orderFrontRegardless()
         } else {
-            panel.ignoresMouseEvents = (new != .expanded)
+            panel.ignoresMouseEvents = true
         }
     }
 
     // MARK: Actions
 
-    /// Runs a `vibe-rpc notch toggle|jump` action.
     func perform(_ action: NotchAction) -> NotchControlReply {
         switch action {
         case .toggle:
             if mode == .expanded {
                 collapseWork?.cancel()
                 collapseWork = nil
+                pinnedAgentId = nil
+                settingsOpen = false
                 setMode(restingMode)
                 return NotchControlReply(ok: true, message: "Closed the VibeNotch panel.")
             }
             dismissAllLimitAlerts()
             setMode(.expanded)
-            keyOpened = !expandedRect().contains(NSEvent.mouseLocation)
+            keyOpened = !expandedScreenRect().contains(NSEvent.mouseLocation)
+            panel.makeKey()
             return NotchControlReply(ok: true, message: "Opened the VibeNotch panel.")
         case .jump:
             guard let a = Waiting.oldest(attention: feed.feed?.attention ?? [], showing: alerts, dismissed: dismissed) else {
@@ -724,9 +1251,8 @@ final class NotchController: ObservableObject {
     func pauseToggle() {
         if feed.feed?.paused == true { feed.run(["pause", "off"]) } else { feed.run(["pause", "30m"]) }
     }
-    func open(_ page: String) { feed.run([page]) }  // serve | settings | wrapped
+    func open(_ page: String) { feed.run([page]) }
 
-    /// Persists notch.enabled = false (so the daemon won't relaunch it), then quits.
     func turnOff() {
         feed.run(["notch", "off"])
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.terminate(nil) }

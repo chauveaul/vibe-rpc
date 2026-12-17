@@ -72,6 +72,8 @@ final class NotchFeedFixtureTests: XCTestCase {
         XCTAssertEqual(f.source, "claude")
         XCTAssertEqual(f.model, "Opus 4.5")
         XCTAssertEqual(f.project, "demo-app")
+        XCTAssertEqual(f.hostApp, "/Applications/Ghostty.app")
+        XCTAssertEqual(f.hostAppPid, 4242)
         XCTAssertEqual(f.sessionStart, 1_780_321_680_000)
         XCTAssertEqual(f.gifPath, "/tmp/vibe-rpc-fixture/gifs/working.gif")
         XCTAssertEqual(f.gifUrl, "https://example.com/vibe-rpc/working.gif")
@@ -91,7 +93,8 @@ final class NotchFeedFixtureTests: XCTestCase {
             f.running[0],
             NotchFeed.Session(
                 source: "claude", project: "demo-app", status: "working", statusText: "Working",
-                doing: "Editing main.go", elapsed: "42m", onDiscord: true))
+                doing: "Editing main.go", elapsed: "42m", onDiscord: true,
+                hostApp: "/Applications/Ghostty.app", hostAppPid: 4242))
         XCTAssertNil(f.running[1].doing)
         XCTAssertFalse(f.running[1].onDiscord)
 
@@ -153,6 +156,10 @@ final class NotchFeedFixtureTests: XCTestCase {
             .init(
                 id: "copilot-month", agent: "copilot", window: "month", label: "Copilot mo",
                 pct: 0, resetsAt: 1_782_864_000_000, value: "37 req", noPct: true))
+        XCTAssertEqual(f.models?.map(\.id), ["gpt-5-3-codex", "sonnet-5-5", "gemini-4-neon"])
+        XCTAssertEqual(f.models?[1].todayCost ?? 0, 2.44, accuracy: 1e-6)
+        XCTAssertEqual(f.agents?.map(\.agent), ["claude", "antigravity", "copilot"])
+        XCTAssertEqual(f.agents?[1].windows.count, 4)
     }
 
     /// A v2.2.0 daemon: no theme, finished or limitResets keys at all.
@@ -169,6 +176,8 @@ final class NotchFeedFixtureTests: XCTestCase {
         // No limits list: rebuilt from usage.
         XCTAssertNil(f.limits)
         XCTAssertEqual(f.allLimits.map(\.id), ["claude-5h", "claude-7d"])
+        XCTAssertNil(f.hostApp)
+        XCTAssertNil(f.hostAppPid)
         XCTAssertEqual(f.sessionStart, 1_780_321_680_000)
         XCTAssertEqual(f.today.prompts, 42)
         XCTAssertNil(f.today.goalLabel)

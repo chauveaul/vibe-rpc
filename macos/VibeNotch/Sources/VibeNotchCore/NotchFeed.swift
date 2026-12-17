@@ -29,6 +29,8 @@ public struct NotchFeed: Decodable, Equatable {
     public var source: String = "antigravity"
     public var model: String = ""
     public var project: String = ""
+    public var hostApp: String?
+    public var hostAppPid: Int32?
     public var sessionStart: Int64?
     public var gifPath: String?
     public var gifUrl: String?
@@ -42,6 +44,10 @@ public struct NotchFeed: Decodable, Equatable {
     /// Copilot, … as well as Claude and Antigravity). Optional: an older
     /// vibe-rpc only sends `usage`; read `allLimits`, which covers both.
     public var limits: [Limit]?
+    /// Per-model token usage and estimated spend across today, 7d and 30d.
+    public var models: [ModelUsage]?
+    /// Agents used this week (or active now) with all of their recorded limit windows.
+    public var agents: [AgentUsage]?
     public var attention: [Attention] = []
     /// Turns an agent just finished (optional so an older vibe-rpc still decodes).
     public var finished: [Finished]?
@@ -283,11 +289,14 @@ public struct NotchFeed: Decodable, Equatable {
         public var doing: String?
         public var elapsed: String?
         public var onDiscord: Bool
+        public var hostApp: String?
+        public var hostAppPid: Int32?
         public var id: String { source + "|" + project + "|" + (elapsed ?? "") }
 
         public init(
             source: String, project: String, status: String, statusText: String,
-            doing: String? = nil, elapsed: String? = nil, onDiscord: Bool
+            doing: String? = nil, elapsed: String? = nil, onDiscord: Bool,
+            hostApp: String? = nil, hostAppPid: Int32? = nil
         ) {
             self.source = source
             self.project = project
@@ -296,6 +305,102 @@ public struct NotchFeed: Decodable, Equatable {
             self.doing = doing
             self.elapsed = elapsed
             self.onDiscord = onDiscord
+            self.hostApp = hostApp
+            self.hostAppPid = hostAppPid
+        }
+    }
+
+    public struct ModelUsage: Decodable, Equatable, Identifiable {
+        public var id: String
+        public var name: String
+        public var provider: String  // openai | claude | gemini | copilot | other
+        public var todayTokens: Int64
+        public var todayCost: Double
+        public var week7dTokens: Int64
+        public var week7dCost: Double
+        public var month30dTokens: Int64
+        public var month30dCost: Double
+        public var inputRate: Double?
+        public var outputRate: Double?
+
+        public init(
+            id: String, name: String, provider: String,
+            todayTokens: Int64, todayCost: Double,
+            week7dTokens: Int64, week7dCost: Double,
+            month30dTokens: Int64, month30dCost: Double,
+            inputRate: Double? = nil, outputRate: Double? = nil
+        ) {
+            self.id = id
+            self.name = name
+            self.provider = provider
+            self.todayTokens = todayTokens
+            self.todayCost = todayCost
+            self.week7dTokens = week7dTokens
+            self.week7dCost = week7dCost
+            self.month30dTokens = month30dTokens
+            self.month30dCost = month30dCost
+            self.inputRate = inputRate
+            self.outputRate = outputRate
+        }
+    }
+
+    public struct AgentWindow: Decodable, Equatable, Identifiable, Sendable {
+        public var id: String
+        public var window: String  // "5h" | "week" | "month" | …
+        public var label: String
+        public var pool: String?  // Antigravity: "gemini" | "3p"
+        public var pct: Double  // 0–1
+        public var resetsAt: Int64  // unix ms, 0 when unknown
+        public var value: String?
+        public var noPct: Bool?
+
+        public init(
+            id: String, window: String, label: String, pool: String? = nil,
+            pct: Double, resetsAt: Int64, value: String? = nil, noPct: Bool? = nil
+        ) {
+            self.id = id
+            self.window = window
+            self.label = label
+            self.pool = pool
+            self.pct = pct
+            self.resetsAt = resetsAt
+            self.value = value
+            self.noPct = noPct
+        }
+
+        public var hasPct: Bool { noPct != true }
+        public var isLong: Bool { window == "week" || window == "month" || window.hasSuffix("d") }
+    }
+
+    public struct AgentUsage: Decodable, Equatable, Identifiable, Sendable {
+        public var agent: String
+        public var name: String
+        public var active: Bool
+        public var primaryPct: Double
+        public var activePool: String?
+        public var todayTokens: Int64
+        public var todayCost: Double
+        public var weekTokens: Int64
+        public var weekCost: Double
+        public var windows: [AgentWindow]
+
+        public var id: String { agent }
+
+        public init(
+            agent: String, name: String, active: Bool = false, primaryPct: Double = 0,
+            activePool: String? = nil, todayTokens: Int64 = 0, todayCost: Double = 0,
+            weekTokens: Int64 = 0, weekCost: Double = 0, windows: [AgentWindow] = []
+        ) {
+            self.agent = agent
+            self.name = name
+            self.active = active
+            self.primaryPct = primaryPct
+            self.activePool = activePool
+            self.todayTokens = todayTokens
+            self.todayCost = todayCost
+            self.weekTokens = weekTokens
+            self.weekCost = weekCost
+            self.windows = windows
         }
     }
 }

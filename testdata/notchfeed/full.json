@@ -18,6 +18,8 @@
   "source": "claude",
   "model": "Opus 4.5",
   "project": "demo-app",
+  "hostApp": "/Applications/Ghostty.app",
+  "hostAppPid": 4242,
   "sessionStart": 1780321680000,
   "gifPath": "/tmp/vibe-rpc-fixture/gifs/working.gif",
   "gifUrl": "https://example.com/vibe-rpc/working.gif",
@@ -42,7 +44,9 @@
       "statusText": "Working",
       "doing": "Editing main.go",
       "elapsed": "42m",
-      "onDiscord": true
+      "onDiscord": true,
+      "hostApp": "/Applications/Ghostty.app",
+      "hostAppPid": 4242
     },
     {
       "source": "antigravity",
@@ -50,7 +54,9 @@
       "status": "thinking",
       "statusText": "Thinking",
       "elapsed": "7m",
-      "onDiscord": false
+      "onDiscord": false,
+      "hostApp": "/Applications/Cursor.app",
+      "hostAppPid": 4300
     }
   ],
   "usage": {
@@ -143,6 +149,141 @@
       "resetsAt": 1782864000000,
       "value": "37 req",
       "noPct": true
+    }
+  ],
+  "models": [
+    {
+      "id": "gpt-5-3-codex",
+      "name": "GPT-5.3 Codex",
+      "provider": "openai",
+      "todayTokens": 185000,
+      "todayCost": 0.58,
+      "week7dTokens": 1120000,
+      "week7dCost": 3.45,
+      "month30dTokens": 4200000,
+      "month30dCost": 12.8,
+      "inputRate": 2,
+      "outputRate": 12
+    },
+    {
+      "id": "sonnet-5-5",
+      "name": "Claude Sonnet 5.5",
+      "provider": "claude",
+      "todayTokens": 640000,
+      "todayCost": 2.44,
+      "week7dTokens": 3480000,
+      "week7dCost": 13.9,
+      "month30dTokens": 11800000,
+      "month30dCost": 47.2,
+      "inputRate": 2,
+      "outputRate": 10
+    },
+    {
+      "id": "gemini-4-neon",
+      "name": "Gemini 4 Neon",
+      "provider": "gemini",
+      "todayTokens": 520000,
+      "todayCost": 2.6,
+      "week7dTokens": 2900000,
+      "week7dCost": 14.1,
+      "month30dTokens": 9600000,
+      "month30dCost": 42.5,
+      "inputRate": 2.5,
+      "outputRate": 15
+    }
+  ],
+  "agents": [
+    {
+      "agent": "claude",
+      "name": "Claude",
+      "active": true,
+      "primaryPct": 0.42,
+      "todayTokens": 640000,
+      "todayCost": 2.44,
+      "weekTokens": 3480000,
+      "weekCost": 13.9,
+      "windows": [
+        {
+          "id": "claude-5h",
+          "window": "5h",
+          "label": "5h",
+          "pct": 0.42,
+          "resetsAt": 1780331400000
+        },
+        {
+          "id": "claude-7d",
+          "window": "week",
+          "label": "Weekly",
+          "pct": 0.91,
+          "resetsAt": 1780583400000
+        }
+      ]
+    },
+    {
+      "agent": "antigravity",
+      "name": "Antigravity",
+      "active": true,
+      "primaryPct": 0.15,
+      "activePool": "gemini",
+      "todayTokens": 520000,
+      "todayCost": 2.6,
+      "weekTokens": 2900000,
+      "weekCost": 14.1,
+      "windows": [
+        {
+          "id": "agy-gemini-5h",
+          "window": "5h",
+          "label": "5h",
+          "pool": "gemini",
+          "pct": 0.15,
+          "resetsAt": 1780335000000
+        },
+        {
+          "id": "agy-gemini-7d",
+          "window": "week",
+          "label": "Weekly",
+          "pool": "gemini",
+          "pct": 0.33,
+          "resetsAt": 1780756200000
+        },
+        {
+          "id": "agy-3p-5h",
+          "window": "5h",
+          "label": "5h",
+          "pool": "3p",
+          "pct": 0.48,
+          "resetsAt": 1780329600000
+        },
+        {
+          "id": "agy-3p-7d",
+          "window": "week",
+          "label": "Weekly",
+          "pool": "3p",
+          "pct": 0.22,
+          "resetsAt": 1780756200000
+        }
+      ]
+    },
+    {
+      "agent": "copilot",
+      "name": "Copilot",
+      "active": false,
+      "primaryPct": 0,
+      "todayTokens": 12000,
+      "todayCost": 0.1,
+      "weekTokens": 84000,
+      "weekCost": 0.7,
+      "windows": [
+        {
+          "id": "copilot-month",
+          "window": "month",
+          "label": "Monthly",
+          "pct": 0,
+          "resetsAt": 1782864000000,
+          "value": "37 req",
+          "noPct": true
+        }
+      ]
     }
   ],
   "attention": [

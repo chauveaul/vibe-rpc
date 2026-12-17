@@ -279,6 +279,8 @@ type runningView struct {
 	LastSeen   string
 	OnDiscord  bool
 	Privacy    string // "" when public, else a short note
+	HostApp    string
+	HostAppPID int32
 }
 
 var runningStatusText = map[string]string{
@@ -321,9 +323,11 @@ func listRunning(cfg config.Config, discordID string) []runningView {
 		v := runningView{
 			SourceKey: "antigravity", Source: "Antigravity",
 			Status: status, StatusText: runningStatusText[status],
-			Model:     format.HumanModel(s.Model),
-			LastSeen:  fmtAgo(now - s.LastActivity),
-			OnDiscord: s.SessionID == discordID,
+			Model:      format.HumanModel(s.Model),
+			LastSeen:   fmtAgo(now - s.LastActivity),
+			OnDiscord:  s.SessionID == discordID,
+			HostApp:    s.HostApp,
+			HostAppPID: s.HostAppPID,
 		}
 		if v.StatusText == "" {
 			v.StatusText = "Working"

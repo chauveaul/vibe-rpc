@@ -56,6 +56,8 @@ type NotchFeed struct {
 	Source       string `json:"source"` // antigravity|claude
 	Model        string `json:"model"`
 	Project      string `json:"project"`
+	HostApp      string `json:"hostApp,omitempty"`
+	HostAppPID   int32  `json:"hostAppPid,omitempty"`
 	SessionStart int64  `json:"sessionStart,omitempty"` // unix ms
 	GifPath      string `json:"gifPath,omitempty"`      // local file for the status art
 	GifURL       string `json:"gifUrl,omitempty"`       // when the art is a remote URL
@@ -71,6 +73,13 @@ type NotchFeed struct {
 	// window, so clients can draw bars and raise alerts for an agent they
 	// have never heard of.
 	Limits []notchLimit `json:"limits"`
+	// Models is per-model token usage and estimated spend across today,
+	// 7-day and 30-day windows for the sidebar rings and Token costs view.
+	Models []notchModelUsage `json:"models,omitempty"`
+	// Agents lists each coding agent used this week (or currently active) with
+	// all of its recorded usage-limit windows (e.g. Claude 5h/weekly, Antigravity
+	// Gemini 5h/weekly + 3P 5h/weekly).
+	Agents []notchAgentUsage `json:"agents,omitempty"`
 	// Sessions waiting on a permission prompt or a question, newest first.
 	Attention   []notchAttention  `json:"attention"`
 	Finished    []notchFinished   `json:"finished"`
@@ -197,6 +206,51 @@ type notchSession struct {
 	Doing      string `json:"doing,omitempty"`
 	Elapsed    string `json:"elapsed,omitempty"`
 	OnDiscord  bool   `json:"onDiscord"`
+	HostApp    string `json:"hostApp,omitempty"`
+	HostAppPID int32  `json:"hostAppPid,omitempty"`
+}
+
+// notchModelUsage is one model's token usage and estimated cost across today,
+// the last 7 days and the last 30 days.
+type notchModelUsage struct {
+	ID             string  `json:"id"`
+	Name           string  `json:"name"`
+	Provider       string  `json:"provider"` // openai | claude | gemini | copilot | other
+	TodayTokens    int64   `json:"todayTokens"`
+	TodayCost      float64 `json:"todayCost"`
+	Week7dTokens   int64   `json:"week7dTokens"`
+	Week7dCost     float64 `json:"week7dCost"`
+	Month30dTokens int64   `json:"month30dTokens"`
+	Month30dCost   float64 `json:"month30dCost"`
+	InputRate      float64 `json:"inputRate,omitempty"`
+	OutputRate     float64 `json:"outputRate,omitempty"`
+}
+
+// notchAgentWindow is one usage-limit window belonging to an agent.
+type notchAgentWindow struct {
+	ID       string  `json:"id"`
+	Window   string  `json:"window"` // "5h" | "week" | "month" | …
+	Label    string  `json:"label"`
+	Pool     string  `json:"pool,omitempty"` // Antigravity: "gemini" | "3p"
+	Pct      float64 `json:"pct"`            // 0–1
+	ResetsAt int64   `json:"resetsAt"`       // unix ms, 0 when unknown
+	Value    string  `json:"value,omitempty"`
+	NoPct    bool    `json:"noPct,omitempty"`
+}
+
+// notchAgentUsage groups an agent's complete usage-limit windows and weekly
+// spend/tokens for agents used in the last 7 days or currently active.
+type notchAgentUsage struct {
+	Agent       string             `json:"agent"` // claude | antigravity | codex | copilot | opencode | jcode
+	Name        string             `json:"name"`
+	Active      bool               `json:"active"`
+	PrimaryPct  float64            `json:"primaryPct"`           // 0–1 headline ring percentage
+	ActivePool  string             `json:"activePool,omitempty"` // Antigravity: "gemini" | "3p"
+	TodayTokens int64              `json:"todayTokens"`
+	TodayCost   float64            `json:"todayCost"`
+	WeekTokens  int64              `json:"weekTokens"`
+	WeekCost    float64            `json:"weekCost"`
+	Windows     []notchAgentWindow `json:"windows"`
 }
 
 var gifExportOnce sync.Once
@@ -237,6 +291,7 @@ func BuildNotchFeed() NotchFeed {
 	if st.Cwd != "" {
 		f.Project = filepath.Base(st.Cwd)
 	}
+	f.HostApp, f.HostAppPID = st.HostApp, st.HostAppPID
 	if st.SessionStart > 0 {
 		f.SessionStart = st.SessionStart
 	}
@@ -294,13 +349,18 @@ func BuildNotchFeed() NotchFeed {
 		agyLim, install.AgyStatusLineState(""), agyModel,
 		now,
 	)
-	f.Limits = buildLimits(f.Usage, limits.LoadCodexFor(cfg), limits.LoadCopilotFor(cfg), now)
+	codexLim := limits.LoadCodexFor(cfg)
+	copilotLim := limits.LoadCopilotFor(cfg)
+	f.Limits = buildLimits(f.Usage, codexLim, copilotLim, now)
+	f.Models = buildModelUsage(agg, now)
 	for _, r := range listRunning(cfg, st.SessionID) {
 		f.Running = append(f.Running, notchSession{
 			Source: r.SourceKey, Project: r.Project, Status: r.Status, StatusText: r.StatusText,
 			Doing: r.Doing, Elapsed: r.Elapsed, OnDiscord: r.OnDiscord,
+			HostApp: r.HostApp, HostAppPID: r.HostAppPID,
 		})
 	}
+	f.Agents = buildAgentUsage(agg, f.Usage, ccLim, agyLim, codexLim, copilotLim, f.Running, f.Active, f.Source, now)
 	return f
 }
 
@@ -479,6 +539,348 @@ func buildLimits(u notchUsage, codex *limits.Codex, copilot *limits.Copilot, now
 			l.Value = fmtRequests(copilot.Used) + " req"
 		}
 		out = append(out, l)
+	}
+	return out
+}
+
+func modelProvider(id string) string {
+	low := strings.ToLower(id)
+	switch {
+	case strings.Contains(low, "claude") || strings.Contains(low, "opus") ||
+		strings.Contains(low, "sonnet") || strings.Contains(low, "haiku") ||
+		strings.Contains(low, "fable") || strings.Contains(low, "mythos"):
+		return "claude"
+	case strings.Contains(low, "gpt") || strings.Contains(low, "codex") ||
+		strings.Contains(low, "openai") || strings.HasPrefix(low, "o1") ||
+		strings.HasPrefix(low, "o3") || strings.HasPrefix(low, "o4"):
+		return "openai"
+	case strings.Contains(low, "gemini") || strings.Contains(low, "antigravity") ||
+		strings.Contains(low, "neon") || strings.Contains(low, "flash"):
+		return "gemini"
+	case strings.Contains(low, "copilot"):
+		return "copilot"
+	default:
+		return "other"
+	}
+}
+
+func modelDisplayName(id, provider string) string {
+	name := format.HumanModel(id)
+	if provider == "claude" && !strings.HasPrefix(strings.ToLower(name), "claude") {
+		return "Claude " + name
+	}
+	return name
+}
+
+// buildModelUsage aggregates per-model token counts and estimated costs across
+// today, the last 7 days, and the last 30 days.
+func buildModelUsage(agg *scanner.Aggregate, now time.Time) []notchModelUsage {
+	if agg == nil || len(agg.ByDay) == 0 {
+		return nil
+	}
+	todayKey := scanner.DayKey(now.UnixMilli())
+	weekCutoff := scanner.DayKey(now.AddDate(0, 0, -6).UnixMilli())
+	monthCutoff := scanner.DayKey(now.AddDate(0, 0, -29).UnixMilli())
+
+	byID := map[string]*notchModelUsage{}
+	for dayKey, bucket := range agg.ByDay {
+		if bucket == nil || dayKey < monthCutoff || dayKey > todayKey {
+			continue
+		}
+		isToday := dayKey == todayKey
+		isWeek := dayKey >= weekCutoff
+		for modelID, mb := range bucket.ByModel {
+			if mb == nil || (mb.Tokens == 0 && mb.Cost == 0) {
+				continue
+			}
+			entry, ok := byID[modelID]
+			if !ok {
+				prov := modelProvider(modelID)
+				rates := pricing.RatesFor(modelID)
+				entry = &notchModelUsage{
+					ID:         modelID,
+					Name:       modelDisplayName(modelID, prov),
+					Provider:   prov,
+					InputRate:  rates.Input,
+					OutputRate: rates.Output,
+				}
+				byID[modelID] = entry
+			}
+			entry.Month30dTokens += mb.Tokens
+			entry.Month30dCost += mb.Cost
+			if isWeek {
+				entry.Week7dTokens += mb.Tokens
+				entry.Week7dCost += mb.Cost
+			}
+			if isToday {
+				entry.TodayTokens += mb.Tokens
+				entry.TodayCost += mb.Cost
+			}
+		}
+	}
+	if len(byID) == 0 {
+		return nil
+	}
+	out := make([]notchModelUsage, 0, len(byID))
+	for _, m := range byID {
+		m.TodayCost = math.Round(m.TodayCost*10000) / 10000
+		m.Week7dCost = math.Round(m.Week7dCost*10000) / 10000
+		m.Month30dCost = math.Round(m.Month30dCost*10000) / 10000
+		out = append(out, *m)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].TodayCost != out[j].TodayCost {
+			return out[i].TodayCost > out[j].TodayCost
+		}
+		if out[i].Month30dCost != out[j].Month30dCost {
+			return out[i].Month30dCost > out[j].Month30dCost
+		}
+		if out[i].Month30dTokens != out[j].Month30dTokens {
+			return out[i].Month30dTokens > out[j].Month30dTokens
+		}
+		return out[i].ID < out[j].ID
+	})
+	if len(out) > 6 {
+		out = out[:6]
+	}
+	return out
+}
+
+func agentDisplayName(agent string) string {
+	switch agent {
+	case "claude":
+		return "Claude"
+	case "antigravity":
+		return "Antigravity"
+	case "codex":
+		return "Codex"
+	case "copilot":
+		return "Copilot"
+	case "opencode":
+		return "OpenCode"
+	case "jcode":
+		return "jcode"
+	default:
+		return agentLabel(agent)
+	}
+}
+
+// buildAgentUsage returns one entry per coding agent used in the last 7 days
+// (or currently active), carrying all of that agent's recorded usage-limit
+// windows — including both Gemini and Third-Party (3P) pools for Antigravity.
+func buildAgentUsage(
+	agg *scanner.Aggregate,
+	u notchUsage,
+	ccLim *limits.Claude,
+	agyLim *limits.Antigravity,
+	codexLim *limits.Codex,
+	copilotLim *limits.Copilot,
+	running []notchSession,
+	active bool,
+	activeSource string,
+	now time.Time,
+) []notchAgentUsage {
+	todayKey := scanner.DayKey(now.UnixMilli())
+	weekCutoff := scanner.DayKey(now.AddDate(0, 0, -6).UnixMilli())
+	weekCutoffMs := now.AddDate(0, 0, -7).UnixMilli()
+
+	type acc struct {
+		used        bool
+		active      bool
+		todayTokens int64
+		todayCost   float64
+		weekTokens  int64
+		weekCost    float64
+	}
+	seen := map[string]*acc{}
+	get := func(agent string) *acc {
+		k := scanner.SourceKey(agent)
+		if k == "" {
+			return nil
+		}
+		a := seen[k]
+		if a == nil {
+			a = &acc{}
+			seen[k] = a
+		}
+		return a
+	}
+
+	if agg != nil {
+		for rawSrc, days := range agg.SourceDays {
+			a := get(rawSrc)
+			if a == nil {
+				continue
+			}
+			for dayKey, sd := range days {
+				if sd == nil || dayKey < weekCutoff || dayKey > todayKey {
+					continue
+				}
+				if sd.Sessions > 0 || sd.Prompts > 0 || sd.Tokens > 0 || sd.ActiveMs > 0 {
+					a.used = true
+				}
+				a.weekTokens += sd.Tokens
+				a.weekCost += sd.Cost
+				if dayKey == todayKey {
+					a.todayTokens += sd.Tokens
+					a.todayCost += sd.Cost
+				}
+			}
+		}
+	}
+
+	if active && activeSource != "" {
+		if a := get(activeSource); a != nil {
+			a.used = true
+			a.active = true
+		}
+	}
+	for _, r := range running {
+		if a := get(r.Source); a != nil {
+			a.used = true
+			a.active = true
+		}
+	}
+
+	// Recent statusline / limit telemetry within 7 days also counts as used this week.
+	if ccLim != nil && ccLim.UpdatedAt >= weekCutoffMs && (ccLim.FiveHour != nil || ccLim.SevenDay != nil) {
+		get("claude").used = true
+	}
+	if agyLim != nil && agyLim.UpdatedAt >= weekCutoffMs &&
+		(agyLim.GeminiFiveHour != nil || agyLim.GeminiSevenDay != nil ||
+			agyLim.ThirdPartyFiveHour != nil || agyLim.ThirdPartySevenDay != nil) {
+		get("antigravity").used = true
+	}
+	if codexLim != nil && codexLim.UpdatedAt >= weekCutoffMs && len(codexLim.Windows()) > 0 {
+		get("codex").used = true
+	}
+	if copilotLim != nil && copilotLim.UpdatedAt >= weekCutoffMs && copilotLim.Used > 0 {
+		get("copilot").used = true
+	}
+
+	order := []string{"claude", "antigravity", "codex", "copilot", "opencode", "jcode"}
+	for k := range seen {
+		found := false
+		for _, o := range order {
+			if o == k {
+				found = true
+				break
+			}
+		}
+		if !found {
+			order = append(order, k)
+		}
+	}
+
+	addWin := func(wins *[]notchAgentWindow, id, winName, label, pool string, w *limits.Window) {
+		if w == nil {
+			return
+		}
+		cw := convertWindow(w, now)
+		if cw == nil {
+			return
+		}
+		*wins = append(*wins, notchAgentWindow{
+			ID: id, Window: winName, Label: label, Pool: pool,
+			Pct: cw.Pct, ResetsAt: cw.ResetsAt,
+		})
+	}
+
+	var out []notchAgentUsage
+	for _, agent := range order {
+		a := seen[agent]
+		if a == nil || !a.used {
+			continue
+		}
+		entry := notchAgentUsage{
+			Agent:       agent,
+			Name:        agentDisplayName(agent),
+			Active:      a.active,
+			TodayTokens: a.todayTokens,
+			TodayCost:   math.Round(a.todayCost*10000) / 10000,
+			WeekTokens:  a.weekTokens,
+			WeekCost:    math.Round(a.weekCost*10000) / 10000,
+			Windows:     []notchAgentWindow{},
+		}
+
+		switch agent {
+		case "claude":
+			if ccLim != nil {
+				addWin(&entry.Windows, "claude-5h", "5h", "5h", "", ccLim.FiveHour)
+				addWin(&entry.Windows, "claude-7d", "week", "Weekly", "", ccLim.SevenDay)
+			}
+		case "antigravity":
+			if agyLim != nil {
+				pool := agyLim.ActivePool
+				if pool != "3p" {
+					pool = "gemini"
+				}
+				entry.ActivePool = pool
+				addWin(&entry.Windows, "agy-gemini-5h", "5h", "5h", "gemini", agyLim.GeminiFiveHour)
+				addWin(&entry.Windows, "agy-gemini-7d", "week", "Weekly", "gemini", agyLim.GeminiSevenDay)
+				addWin(&entry.Windows, "agy-3p-5h", "5h", "5h", "3p", agyLim.ThirdPartyFiveHour)
+				addWin(&entry.Windows, "agy-3p-7d", "week", "Weekly", "3p", agyLim.ThirdPartySevenDay)
+			}
+			if len(entry.Windows) == 0 && u.Antigravity.WindowActiveMs > 0 {
+				entry.Windows = append(entry.Windows, notchAgentWindow{
+					ID: "agy-active-5h", Window: "5h", Label: "5h active", Pool: "gemini",
+					Pct: u.Antigravity.Pct, Value: u.Antigravity.WindowHours,
+				})
+			}
+		case "codex":
+			if codexLim != nil {
+				for _, w := range codexLim.Windows() {
+					wn := windowName(w.Minutes)
+					lbl := "5h"
+					if wn == "week" {
+						lbl = "Weekly"
+					} else if wn != "5h" {
+						lbl = wn
+					}
+					addWin(&entry.Windows, "codex-"+wn, wn, lbl, "", &w.Window)
+				}
+			}
+		case "copilot":
+			if copilotLim != nil {
+				w := notchAgentWindow{
+					ID: "copilot-month", Window: "month", Label: "Monthly",
+					ResetsAt: copilotLim.ResetsAt * 1000,
+				}
+				if pct := copilotLim.UsedPct(); pct >= 0 {
+					w.Pct = math.Max(0, math.Min(1, pct/100))
+					w.Value = fmtRequests(copilotLim.Used) + "/" + strconv.Itoa(copilotLim.Allowance)
+				} else {
+					w.NoPct = true
+					w.Value = fmtRequests(copilotLim.Used) + " req"
+				}
+				entry.Windows = append(entry.Windows, w)
+			}
+		}
+
+		// Pick the headline ring percentage: prefer the active pool's 5h window,
+		// else the first window with a percentage.
+		for _, w := range entry.Windows {
+			if w.NoPct {
+				continue
+			}
+			if entry.ActivePool != "" && w.Pool == entry.ActivePool && w.Window == "5h" {
+				entry.PrimaryPct = w.Pct
+				break
+			}
+			if w.Window == "5h" && entry.PrimaryPct == 0 {
+				entry.PrimaryPct = w.Pct
+			}
+		}
+		if entry.PrimaryPct == 0 {
+			for _, w := range entry.Windows {
+				if !w.NoPct {
+					entry.PrimaryPct = w.Pct
+					break
+				}
+			}
+		}
+
+		out = append(out, entry)
 	}
 	return out
 }

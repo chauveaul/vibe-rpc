@@ -128,11 +128,14 @@ public struct AlertModel {
     public mutating func update(
         feed: NotchFeed?, now: Date, mode: NotchMode, isUserAway: Bool,
         isQuiet: Bool = false,
+        minLimitThreshold: Int? = 90,
         isHostFrontmost: (NotchFeed.Finished) -> Bool
     ) -> Changes {
         let before = banners
         var changes = Changes()
-        checkUsageLimits(feed: feed, now: now, mode: mode, changes: &changes)
+        if let minLimitThreshold {
+            checkUsageLimits(feed: feed, now: now, mode: mode, minThreshold: minLimitThreshold, changes: &changes)
+        }
         checkLimitResets(feed: feed, now: now, mode: mode, isUserAway: isUserAway || isQuiet, changes: &changes)
         checkFinished(
             feed: feed, now: now, mode: mode, hold: isUserAway || isQuiet, quiet: isQuiet,
@@ -189,10 +192,12 @@ public struct AlertModel {
         changes.removed = before.map(\.id).filter { !afterIds.contains($0) }
     }
 
-    /// Checks every agent's usage-limit windows for 90%, 95%, and 100%
-    /// threshold crossings, raising a banner at most once per threshold per
-    /// reset cycle.
-    private mutating func checkUsageLimits(feed: NotchFeed?, now: Date, mode: NotchMode, changes: inout Changes) {
+    /// Checks every agent's usage-limit windows for threshold crossings
+    /// (80% when enabled, plus 90%, 95%, and 100%), raising a banner at most
+    /// once per threshold per reset cycle.
+    private mutating func checkUsageLimits(
+        feed: NotchFeed?, now: Date, mode: NotchMode, minThreshold: Int = 90, changes: inout Changes
+    ) {
         guard let feed else { return }
         let nowMs = Int64(now.timeIntervalSince1970 * 1000)
 
@@ -204,18 +209,30 @@ public struct AlertModel {
             }
         }
 
+        let resetDropFloor = max(0, minThreshold - 5)
         var newlyAdded: [LimitAlert] = []
         for c in feed.allLimits where c.hasPct {
             let pctInt = Int((c.pct * 100).rounded())
             let cycleKey = "\(c.id):\(c.resetsAt)"
             // A window with no known reset time never expires by date: once
-            // usage drops well below 90% treat it as a new cycle.
-            if pctInt < 85 && c.resetsAt == 0 && notifiedTiers[cycleKey] != nil {
+            // usage drops well below the minimum threshold treat it as a new cycle.
+            if pctInt < resetDropFloor && c.resetsAt == 0 && notifiedTiers[cycleKey] != nil {
                 notifiedTiers.removeValue(forKey: cycleKey)
                 changes.tiersChanged = true
             }
             let threshold: Int
-            if pctInt >= 100 { threshold = 100 } else if pctInt >= 95 { threshold = 95 } else if pctInt >= 90 { threshold = 90 } else { continue }
+            if pctInt >= 100 {
+                threshold = 100
+            } else if pctInt >= 95 {
+                threshold = 95
+            } else if pctInt >= 90 {
+                threshold = 90
+            } else if minThreshold <= 80 && pctInt >= 80 {
+                threshold = 80
+            } else {
+                continue
+            }
+            guard threshold >= minThreshold else { continue }
 
             let prev = notifiedTiers[cycleKey] ?? 0
             guard threshold > prev else { continue }

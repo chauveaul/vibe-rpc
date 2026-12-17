@@ -2,17 +2,24 @@ import AppKit
 import SwiftUI
 import VibeNotchCore
 
-// VibeNotch's look: a black silhouette that grows out of the hardware notch
-// (it has to stay black to melt into it), holding islands drawn like noren's:
-// a veil fill, a 1 pt edge, 12 pt continuous corners, mono numbers. Every
-// color comes from NotchTheme, so noren's palette recolors the notch.
+// VibeNotch: lives natively in the MacBook hardware notch with pure-black
+// obsidian bezel morphing, per-agent usage-limit rings for the agents used this
+// week (e.g. Claude 5h/Weekly, Antigravity Gemini 5h/Weekly + 3rd Party 5h/Weekly),
+// AppKit-tracked instant hover + pin inspector, detached circular gear button,
+// and an in-notch 2-tab Settings / Token costs drawer.
 
-// MARK: - Shape
+// MARK: - Ring Frame Reporting (Deterministic AppKit Hover)
 
-/// A notch silhouette: flat top flush with the screen edge, small concave
-/// flares at the top corners (so it melts into the menu bar like the hardware
-/// notch) and rounded bottom corners. Both radii animate.
-struct NotchShape: Shape {
+private struct RingFramesPreferenceKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
+// MARK: - Top Hardware Notch Shape
+
+struct TopNotchShape: Shape {
     var topRadius: CGFloat
     var bottomRadius: CGFloat
 
@@ -25,78 +32,93 @@ struct NotchShape: Shape {
     }
 
     func path(in r: CGRect) -> Path {
-        let t = min(topRadius, r.width / 4)
-        let b = min(bottomRadius, (r.width - 2 * t) / 2, r.height - t)
+        let t = min(topRadius, r.width / 4, r.height)
+        let b = min(bottomRadius, (r.width - 2 * t) / 2, max(0, r.height - t))
+        let k: CGFloat = 0.44771525
+
         var p = Path()
         p.move(to: CGPoint(x: r.minX, y: r.minY))
-        p.addQuadCurve(to: CGPoint(x: r.minX + t, y: r.minY + t), control: CGPoint(x: r.minX + t, y: r.minY))
+        p.addCurve(
+            to: CGPoint(x: r.minX + t, y: r.minY + t),
+            control1: CGPoint(x: r.minX + t * (1 - k), y: r.minY),
+            control2: CGPoint(x: r.minX + t, y: r.minY + t * k)
+        )
         p.addLine(to: CGPoint(x: r.minX + t, y: r.maxY - b))
         p.addCurve(
             to: CGPoint(x: r.minX + t + b, y: r.maxY),
-            control1: CGPoint(x: r.minX + t, y: r.maxY - b * 0.45),
-            control2: CGPoint(x: r.minX + t + b * 0.45, y: r.maxY))
+            control1: CGPoint(x: r.minX + t, y: r.maxY - b * k),
+            control2: CGPoint(x: r.minX + t + b * k, y: r.maxY)
+        )
         p.addLine(to: CGPoint(x: r.maxX - t - b, y: r.maxY))
         p.addCurve(
             to: CGPoint(x: r.maxX - t, y: r.maxY - b),
-            control1: CGPoint(x: r.maxX - t - b * 0.45, y: r.maxY),
-            control2: CGPoint(x: r.maxX - t, y: r.maxY - b * 0.45))
+            control1: CGPoint(x: r.maxX - t - b * k, y: r.maxY),
+            control2: CGPoint(x: r.maxX - t, y: r.maxY - b * k)
+        )
         p.addLine(to: CGPoint(x: r.maxX - t, y: r.minY + t))
-        p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY), control: CGPoint(x: r.maxX - t, y: r.minY))
+        p.addCurve(
+            to: CGPoint(x: r.maxX, y: r.minY),
+            control1: CGPoint(x: r.maxX - t, y: r.minY + t * k),
+            control2: CGPoint(x: r.maxX - t * (1 - k), y: r.minY)
+        )
         p.closeSubpath()
         return p
     }
 }
 
-// MARK: - Root
+// MARK: - Actions & State
 
-/// What the notch's buttons and rows do. The app wires them to
-/// NotchController; `--snapshot` renders with the no-op defaults.
 struct NotchActions {
+    var hoverAgent: @MainActor (_ id: String) -> Void = { _ in }
+    var togglePin: @MainActor (_ id: String) -> Void = { _ in }
+    var selectPool: @MainActor (_ agentId: String, _ pool: String) -> Void = { _, _ in }
+    var updateRingFrames: @MainActor (_ frames: [String: CGRect]) -> Void = { _ in }
+    var toggleSettings: @MainActor () -> Void = {}
+    var closeSettings: @MainActor () -> Void = {}
+    var selectTab: @MainActor (_ tab: SettingsTab) -> Void = { _ in }
+    var updateDraft: @MainActor (_ mutate: @escaping (inout SidebarSettings) -> Void) -> Void = { _ in }
+    var saveSettings: @MainActor () -> Void = {}
+    var setDisclosureExpanded: @MainActor (_ expanded: Bool) -> Void = { _ in }
+
     var open: @MainActor (_ page: String) -> Void = { _ in }
     var pauseToggle: @MainActor () -> Void = {}
+    var focusActiveSession: @MainActor () -> Void = {}
+    var focusSession: @MainActor (NotchFeed.Session) -> Void = { _ in }
     var focus: @MainActor (NotchFeed.Attention) -> Void = { _ in }
     var dismiss: @MainActor (NotchFeed.Attention) -> Void = { _ in }
     var decide: @MainActor (NotchFeed.Attention, _ allow: Bool, _ done: @escaping @MainActor (Bool) -> Void) -> Void = { _, _, done in done(false) }
 }
 
-/// Everything a shape draws, as plain values: the controller's state in the
-/// app, a fixed demo in `--snapshot`.
 struct NotchState {
     var mode: NotchMode
     var geometry: NotchGeometry
+    var agents: [AgentRingItem]
+    var models: [ModelRingItem] = []
+    var inspectedAgentId: String?
+    var pinnedAgentId: String?
+    var selectedPools: [String: String] = [:]
+    var settingsOpen: Bool = false
+    var settingsTab: SettingsTab = .sidebar
+    var settingsDisclosureExpanded: Bool = false
+    var settings: SidebarSettings = SidebarSettings()
+    var hasUnsavedSettings: Bool = false
     var feed: NotchFeed?
     var problem: String?
     var alerts: [NotchFeed.Attention] = []
     var limitAlerts: [LimitAlert] = []
-}
 
-struct NotchRootView: View {
-    @ObservedObject var controller: NotchController
-    @ObservedObject var feed: FeedClient
-    @ObservedObject var noren: NorenBridge
+    var inspectedAgent: AgentRingItem? {
+        if let id = inspectedAgentId, let found = agents.first(where: { $0.id == id }) { return found }
+        return agents.first
+    }
 
-    var body: some View {
-        let t = noren.theme
-        let mode = controller.mode
-        let expanded = mode == .expanded
-        VStack(spacing: 0) {
-            NotchSilhouette(state: controller.state, actions: controller.actions)
-                .shadow(color: .black.opacity(expanded ? 0.55 : (mode.isAlert ? 0.4 : 0)), radius: expanded ? 24 : 16, y: expanded ? 10 : 6)
-                .contextMenu {
-                    Button("Settings…") { controller.open("settings") }
-                    Divider()
-                    Button("Turn Off VibeNotch") { controller.turnOff() }
-                }
-            Spacer(minLength: 0)
-        }
-        .frame(width: NotchMode.panelSize.width, height: NotchMode.panelSize.height, alignment: .top)
-        .environment(\.notchTheme, t)
-        .animation(Motion.standard, value: t)
+    func pool(for agent: AgentRingItem) -> String? {
+        if let chosen = selectedPools[agent.id] { return chosen }
+        return agent.activePool
     }
 }
 
 extension NotchMode {
-    /// A row stack hangs below the notch (attention alerts or banners).
     var isAlert: Bool {
         switch self {
         case .alert, .limitAlert: return true
@@ -105,8 +127,34 @@ extension NotchMode {
     }
 }
 
-/// The black shape and what it holds, sized to the mode: the panel draws it
-/// with a shadow, `--snapshot` renders it to a PNG.
+// MARK: - Root
+
+struct NotchRootView: View {
+    @ObservedObject var controller: NotchController
+    @ObservedObject var feed: FeedClient
+    @ObservedObject var noren: NorenBridge
+
+    var body: some View {
+        let t = noren.theme
+        NotchSilhouette(state: controller.state, actions: controller.actions)
+            .contextMenu {
+                Button(controller.settingsOpen ? "Close Notch Settings" : "Notch Settings…") {
+                    if controller.mode != .expanded { controller.setMode(.expanded) }
+                    controller.toggleSettings()
+                }
+                Button("Web Settings…") { controller.open("settings") }
+                Button("Dashboard") { controller.open("serve") }
+                Divider()
+                Button("Turn Off VibeNotch") { controller.turnOff() }
+            }
+            .frame(width: TopNotchMetrics.panelSize.width, height: TopNotchMetrics.panelSize.height, alignment: .top)
+            .environment(\.notchTheme, t)
+            .animation(Motion.standard, value: t)
+    }
+}
+
+// MARK: - Silhouette
+
 struct NotchSilhouette: View {
     let state: NotchState
     var actions = NotchActions()
@@ -116,46 +164,98 @@ struct NotchSilhouette: View {
     var body: some View {
         let g = state.geometry
         let mode = state.mode
-        let size = mode.size(for: g)
+        let size = TopNotchMetrics.silhouetteSize(
+            mode: mode,
+            settingsOpen: state.settingsOpen,
+            disclosureExpanded: state.settingsDisclosureExpanded,
+            geometry: g
+        )
         let expanded = mode == .expanded
         let isAlert = mode.isAlert
-        let shape = NotchShape(
-            topRadius: expanded ? NotchMode.expandedFlare : (isAlert ? NotchMode.alertFlare : NotchMode.liveFlare),
-            bottomRadius: expanded ? NotchMode.expandedRadius : (isAlert ? NotchMode.alertRadius : NotchMode.liveRadius))
+        let shape = TopNotchShape(
+            topRadius: expanded ? TopNotchMetrics.expandedFlare : (isAlert ? TopNotchMetrics.alertFlare : TopNotchMetrics.liveFlare),
+            bottomRadius: expanded ? TopNotchMetrics.expandedRadius : (isAlert ? TopNotchMetrics.alertRadius : TopNotchMetrics.liveRadius)
+        )
+        let pWidth = TopNotchMetrics.panelSize.width
+        let xCenter = pWidth / 2
 
-        ZStack(alignment: .top) {
-            shape.fill(Color.black)
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .top) {
+                shape.fill(Color.black)
 
-            // An island edge around the grown silhouette, fading in below
-            // the menu bar so the top still melts into the hardware notch.
-            if expanded || isAlert {
-                shape
-                    .stroke(t.edge, lineWidth: 2)
-                    .mask(
-                        LinearGradient(
-                            stops: [
-                                .init(color: .clear, location: 0),
-                                .init(color: .white, location: min(0.9, (g.notchHeight + 6) / max(size.height, 1))),
-                            ], startPoint: .top, endPoint: .bottom)
-                    )
-                    .transition(.opacity)
-            }
-
-            Group {
-                switch mode {
-                case .hidden: EmptyView()
-                case .live: LiveEars(feed: state.feed, notchWidth: g.notchWidth, earWidth: g.earWidth, height: g.notchHeight)
-                case .expanded:
-                    ExpandedPanel(
-                        feed: state.feed, problem: state.problem, actions: actions, notchHeight: g.notchHeight, notchWidth: g.notchWidth)
-                case .alert: AlertStack(alerts: state.alerts, actions: actions, notchHeight: g.notchHeight)
-                case .limitAlert: LimitAlertStack(alerts: state.limitAlerts, notchHeight: g.notchHeight)
+                Group {
+                    switch mode {
+                    case .hidden:
+                        if !g.hasPhysicalNotch && !g.yieldsToBar {
+                            DotIndicator(active: state.feed?.active == true && state.feed?.paused != true)
+                                .frame(width: size.width, height: size.height)
+                        }
+                    case .live:
+                        LiveEars(
+                            feed: state.feed,
+                            agents: state.agents,
+                            selectedPools: state.selectedPools,
+                            ringDisplay: state.settings.ringDisplay,
+                            notchWidth: g.notchWidth,
+                            earWidth: g.earWidth,
+                            height: g.notchHeight
+                        )
+                    case .expanded:
+                        if state.settingsOpen {
+                            InNotchSettingsView(
+                                state: state,
+                                actions: actions,
+                                notchHeight: g.notchHeight
+                            )
+                        } else {
+                            ExpandedNotchPanel(
+                                state: state,
+                                actions: actions,
+                                notchHeight: g.notchHeight,
+                                notchWidth: g.notchWidth
+                            )
+                        }
+                    case .alert:
+                        TopAlertStack(alerts: state.alerts, actions: actions, notchHeight: g.notchHeight)
+                    case .limitAlert:
+                        TopBannerStack(alerts: state.limitAlerts, notchHeight: g.notchHeight)
+                    }
                 }
+                .transition(contentTransition)
             }
-            .transition(contentTransition)
+            .frame(width: size.width, height: size.height)
+            .clipShape(shape)
+            .shadow(
+                color: .black.opacity(expanded ? 0.58 : (isAlert ? 0.45 : 0)),
+                radius: expanded ? 24 : 16,
+                y: expanded ? 10 : 6
+            )
+            .position(x: xCenter, y: size.height / 2)
+
+            if expanded {
+                FloatingGearButton(
+                    isOpen: state.settingsOpen,
+                    action: actions.toggleSettings
+                )
+                .position(
+                    x: xCenter + size.width / 2 + TopNotchMetrics.gearGap + TopNotchMetrics.gearSize / 2,
+                    y: size.height - TopNotchMetrics.gearSize / 2
+                )
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .scale(scale: 0.65, anchor: .leading).combined(with: .opacity)
+                )
+            }
         }
-        .frame(width: size.width, height: size.height)
-        .clipShape(shape)
+        .coordinateSpace(name: "notchPanel")
+        .onPreferenceChange(RingFramesPreferenceKey.self) { frames in
+            actions.updateRingFrames(frames)
+        }
+        .frame(width: pWidth, height: TopNotchMetrics.panelSize.height, alignment: .top)
+        .animation(Motion.standard, value: mode)
+        .animation(Motion.standard, value: state.settingsOpen)
+        .animation(Motion.standard, value: state.settingsDisclosureExpanded)
     }
 
     private var contentTransition: AnyTransition {
@@ -165,52 +265,150 @@ struct NotchSilhouette: View {
     }
 }
 
-// MARK: - Live activity ears
+// MARK: - Idle White Dot (Notch-less Displays)
 
-/// The resting live activity: status art on the left of the notch; activity
-/// bars and the session timer on the right.
+struct DotIndicator: View {
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.notchStill) private var still
+
+    var body: some View {
+        let shouldPulse = active && !reduceMotion && !still
+        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !shouldPulse)) { ctx in
+            let pulse = shouldPulse ? (0.8 + 0.2 * sin(ctx.date.timeIntervalSinceReferenceDate * 2.4)) : 1.0
+            Circle()
+                .fill(Color.white.opacity(pulse))
+                .frame(width: 3.6, height: 3.6)
+                .shadow(color: .white.opacity(active ? 0.6 : 0.25), radius: active ? 2.5 : 1)
+        }
+        .accessibilityLabel("VibeNotch")
+    }
+}
+
+// MARK: - Live Activity Ears (Around Hardware Notch)
+
 struct LiveEars: View {
     let feed: NotchFeed?
+    let agents: [AgentRingItem]
+    let selectedPools: [String: String]
+    var ringDisplay: RingDisplayMode = .percent
     let notchWidth: CGFloat
     let earWidth: CGFloat
     let height: CGFloat
-    @Environment(\.notchTheme) private var t
+
+    private var isActive: Bool {
+        feed?.active == true && feed?.paused != true
+    }
+
+    private var headlineAgent: AgentRingItem? {
+        if isActive, let src = feed?.source, !src.isEmpty {
+            if let match = agents.first(where: { $0.id == src || $0.provider == ModelProvider(raw: src) }) {
+                return match
+            }
+        }
+        return agents.max { a, b in
+            a.maxFraction(selectedPool: selectedPools[a.id]) < b.maxFraction(selectedPool: selectedPools[b.id])
+        } ?? agents.first
+    }
+
+    private var activeSource: String {
+        if isActive, let src = feed?.source, !src.isEmpty { return src }
+        return headlineAgent?.id ?? "claude"
+    }
+
+    private var activeProvider: ModelProvider {
+        ModelProvider(raw: activeSource)
+    }
+
+    private var activeFraction: Double {
+        if let match = headlineAgent {
+            return match.primaryFraction(selectedPool: selectedPools[match.id])
+        }
+        if let lim = feed?.allLimits.first(where: { $0.hasPct && $0.agent == activeSource }) {
+            return min(1, max(0, lim.pct))
+        }
+        return 0.35
+    }
+
+    private var maxFraction: Double {
+        if let match = headlineAgent {
+            return match.maxFraction(selectedPool: selectedPools[match.id])
+        }
+        return activeFraction
+    }
+
+    private var ringColor: Color {
+        if maxFraction >= 0.95 { return Color(red: 0.98, green: 0.36, blue: 0.42) }
+        if maxFraction >= 0.80 { return Color(red: 0.98, green: 0.78, blue: 0.36) }
+        return activeProvider.ringColor
+    }
+
+    private var ringStrokeStyle: AnyShapeStyle {
+        if maxFraction >= 0.80 { return AnyShapeStyle(ringColor) }
+        return AnyShapeStyle(activeProvider.ringGradient)
+    }
 
     var body: some View {
         let status = feed?.status ?? ""
-        let others = activeCount(feed) - 1
+        let accent = ringColor
+        let others = isActive ? (activeCount(feed) - 1) : 0
+        let ringSize = max(18, min(25, height - 10))
+        let pctText: String = {
+            let pct = Int((activeFraction * 100).rounded())
+            return ringDisplay == .remaining ? "\(max(0, 100 - pct))%" : "\(pct)%"
+        }()
+
         HStack(spacing: 0) {
             HStack(spacing: 0) {
-                StatusArt(feed: feed, size: height - 2 * NotchMode.liveInset, corner: NotchMode.artRadius)
-                    .overlay(alignment: .bottomTrailing) {
-                        if others > 0 {
-                            Text("×\(others + 1)")
-                                .font(t.mono(8, .bold))
-                                .foregroundStyle(t.onAccent)
-                                .padding(.horizontal, 3)
-                                .frame(height: 11)
-                                .background(Capsule().fill(t.accent))
-                                .overlay(Capsule().stroke(Color.black, lineWidth: 1.5))
-                                .offset(x: 9, y: 3)
-                        }
+                ZStack {
+                    Circle()
+                        .stroke(Color.white.opacity(isActive ? 0.18 : 0.12), lineWidth: 2.4)
+                    Circle()
+                        .trim(from: 0, to: max(0.05, activeFraction))
+                        .stroke(ringStrokeStyle, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .shadow(color: accent.opacity(isActive ? 0.5 : 0.25), radius: isActive ? 2.5 : 1.5)
+                    ProviderMark(provider: activeProvider, color: .white.opacity(isActive ? 1.0 : 0.78))
+                        .frame(width: ringSize * 0.52, height: ringSize * 0.52)
+                }
+                .frame(width: ringSize, height: ringSize)
+                .overlay(alignment: .bottomTrailing) {
+                    if others > 0 {
+                        Text("×\(others + 1)")
+                            .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 3)
+                            .frame(height: 11)
+                            .background(Capsule().fill(.white))
+                            .overlay(Capsule().stroke(Color.black, lineWidth: 1.5))
+                            .offset(x: 9, y: 2)
                     }
+                }
                 Spacer(minLength: 0)
             }
-            .padding(.leading, NotchMode.liveFlare + NotchMode.liveInset)
+            .padding(.leading, TopNotchMetrics.liveFlare + 6)
             .frame(width: earWidth)
 
             Spacer().frame(width: notchWidth)
 
             HStack(spacing: 4) {
                 Spacer(minLength: 0)
-                ActivityBars(color: t.statusColor(status), style: ActivityBars.Style(status: status), height: 10)
-                ElapsedText(start: feed?.sessionStart, fallback: feed?.today.hours ?? "", compact: true)
-                    .font(t.mono(10.5, .semibold))
-                    .foregroundStyle(t.fg)
-                    .lineLimit(1)
-                    .fixedSize()
+                if isActive {
+                    ActivityBars(color: accent, style: ActivityBars.Style(status: status), height: 10)
+                    ElapsedText(start: feed?.sessionStart, fallback: feed?.today.hours ?? "", compact: true)
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .fixedSize()
+                } else {
+                    Text(pctText)
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(maxFraction >= 0.80 ? 0.92 : 0.65))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
             }
-            .padding(.trailing, NotchMode.liveFlare + NotchMode.liveInset)
+            .padding(.trailing, TopNotchMetrics.liveFlare + 6)
             .frame(width: earWidth)
         }
         .frame(height: height)
@@ -220,22 +418,18 @@ struct LiveEars: View {
 
     private var liveLabel: String {
         guard let f = feed else { return "vibe-rpc" }
-        var s = "\(AgentLogo.name(for: f.source)): \(f.statusLabel.isEmpty ? f.status : f.statusLabel)"
+        var s = "\(Agents.name(for: f.source)): \(f.statusLabel.isEmpty ? f.status : f.statusLabel)"
         if !f.project.isEmpty { s += " in \(f.project)" }
         return s
     }
 }
 
-/// Sessions doing something right now (the badge's count).
 func activeCount(_ f: NotchFeed?) -> Int {
     guard let f else { return 0 }
     let live: Set<String> = ["working", "thinking", "compacting", "notification", "dual", "trigger"]
     return max(f.active ? 1 : 0, f.running.filter { live.contains($0.status) }.count)
 }
 
-/// Four little bars, like a now-playing indicator: lively while working,
-/// slower while thinking, breathing together while waiting on you, still
-/// with Reduce Motion.
 struct ActivityBars: View {
     enum Style {
         case busy, slow, breathe, still
@@ -251,7 +445,6 @@ struct ActivityBars: View {
 
     let color: Color
     let style: Style
-    /// Tallest bar; widths and gaps scale with it.
     var height: CGFloat = 12
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.notchStill) private var still
@@ -291,18 +484,18 @@ struct ActivityBars: View {
     }
 }
 
-/// Ticks every second from the session start; shows the fallback otherwise.
 struct ElapsedText: View {
     let start: Int64?
     let fallback: String
-    /// Past an hour, "1h23" instead of "1:23:45" (for the narrow live ear).
     var compact: Bool = false
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
             Text(label(now: ctx.date))
                 .monospacedDigit()
         }
     }
+
     private func label(now: Date) -> String {
         guard let start, start > 0 else { return fallback }
         let s = max(0, Int(now.timeIntervalSince1970) - Int(start / 1000))
@@ -316,354 +509,720 @@ struct ElapsedText: View {
     }
 }
 
-// MARK: - Status art (animated GIF)
+// MARK: - Expanded Top-Notch Panel (Agent Usage-Limit Rings + Hover Inspector)
 
-struct StatusArt: View {
-    let feed: NotchFeed?
-    let size: CGFloat
-    let corner: CGFloat
-    @Environment(\.notchTheme) private var t
-    @Environment(\.notchStill) private var still
-
-    var body: some View {
-        Group {
-            if still, let path = feed?.gifPath, let img = NSImage(contentsOfFile: path) {
-                // ImageRenderer can't draw an NSImageView: the GIF's first frame.
-                Image(nsImage: img).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-            } else if let path = feed?.gifPath {
-                AnimatedImage(url: URL(fileURLWithPath: path))
-            } else if let s = feed?.gifUrl, let u = URL(string: s) {
-                AnimatedImage(url: u)
-            } else {
-                Image(systemName: "sparkles").foregroundStyle(t.fgDim)
-            }
-        }
-        .frame(width: size, height: size)
-        .background(t.veil)
-        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-        .accessibilityHidden(true)
-    }
-}
-
-/// Set by `--snapshot`: draw still images, since ImageRenderer can't draw
-/// AppKit views.
-struct NotchStillKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
-extension EnvironmentValues {
-    var notchStill: Bool {
-        get { self[NotchStillKey.self] }
-        set { self[NotchStillKey.self] = newValue }
-    }
-}
-
-/// NSImageView animates GIFs natively.
-struct AnimatedImage: NSViewRepresentable {
-    let url: URL
-
-    func makeNSView(context: Context) -> NSImageView {
-        let v = NSImageView()
-        v.animates = true
-        v.imageScaling = .scaleProportionallyUpOrDown
-        v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        v.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
-        load(into: v)
-        return v
-    }
-
-    func updateNSView(_ v: NSImageView, context: Context) {
-        if (v.image?.name() ?? "") != url.absoluteString { load(into: v) }
-    }
-
-    private func load(into v: NSImageView) {
-        if url.isFileURL {
-            let img = NSImage(contentsOf: url)
-            img?.setName(url.absoluteString)
-            v.image = img
-        } else {
-            let u = url
-            Task.detached {
-                guard let data = try? Data(contentsOf: u), let img = NSImage(data: data) else { return }
-                await MainActor.run {
-                    img.setName(u.absoluteString)
-                    v.image = img
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Islands
-
-/// A noren-style island: veil fill, 1 pt edge, continuous 12 pt corners.
-struct Island<Content: View>: View {
-    var title: String?
-    var padding: CGFloat = 11
-    @ViewBuilder var content: Content
-    @Environment(\.notchTheme) private var t
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            if let title {
-                Text(title.uppercased())
-                    .font(t.mono(8.5, .bold))
-                    .tracking(1.1)
-                    .foregroundStyle(t.faint)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            content
-            Spacer(minLength: 0)
-        }
-        .padding(padding)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: NotchTheme.islandRadius, style: .continuous).fill(t.veil))
-        .overlay(RoundedRectangle(cornerRadius: NotchTheme.islandRadius, style: .continuous).strokeBorder(t.edge, lineWidth: 1))
-    }
-}
-
-/// A small rounded label: an icon and mono text on veil2.
-struct Chip<Label: View>: View {
-    var icon: String?
-    var tint: Color?
-    @ViewBuilder var label: Label
-    @Environment(\.notchTheme) private var t
-
-    var body: some View {
-        HStack(spacing: 4) {
-            if let icon {
-                Image(systemName: icon).font(.system(size: 8.5, weight: .semibold))
-            }
-            label.lineLimit(1)
-        }
-        .font(t.mono(9.5, .medium))
-        .foregroundStyle(tint ?? t.fgDim)
-        .padding(.horizontal, 6)
-        .frame(height: 18)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill((tint ?? t.fg).opacity(tint == nil ? 0.08 : 0.14)))
-    }
-}
-
-// MARK: - Expanded panel
-
-struct ExpandedPanel: View {
-    let feed: NotchFeed?
-    let problem: String?
+struct ExpandedNotchPanel: View {
+    let state: NotchState
     let actions: NotchActions
     let notchHeight: CGFloat
     let notchWidth: CGFloat
-    @Environment(\.notchTheme) private var t
+
+    private var headerPad: CGFloat { TopNotchMetrics.expandedFlare + 12 }
+    private var contentPad: CGFloat { TopNotchMetrics.expandedFlare + 10 }
 
     var body: some View {
-        let f = feed
-        VStack(spacing: 9) {
-            // The header shares the menu-bar strip with the notch: brand on
-            // the left of it, status on the right.
+        let f = state.feed
+        let activeProvider = ModelProvider(raw: f?.source ?? "claude")
+
+        VStack(spacing: 11) {
+            // Top strip flanking the hardware notch
             HStack(spacing: 0) {
                 HStack(spacing: 7) {
-                    BrandMark()
-                    Text("vibe-rpc").font(.system(size: 12, weight: .bold)).foregroundStyle(t.fg)
+                    ProviderMark(provider: activeProvider, color: f?.active == true ? activeProvider.ringColor : .white.opacity(0.6))
+                        .frame(width: 14, height: 14)
+                    Text(f?.appName ?? "vibe-rpc")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
                     if let v = f?.version, !v.isEmpty {
-                        Text("v\(v)").font(t.mono(9.5)).foregroundStyle(t.faint)
+                        Text("v\(v)")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(Color.white.opacity(0.36))
                     }
                     Spacer(minLength: 0)
                 }
+
                 Spacer().frame(width: notchWidth)
-                HStack {
+
+                HStack(spacing: 6) {
                     Spacer(minLength: 0)
-                    StatusPill(feed: f)
+                    NotchStatusPill(feed: f, accent: activeProvider.ringColor)
                 }
             }
-            .frame(height: NotchMode.headerHeight(notchHeight))
-            .padding(.horizontal, NotchMode.expandedPadding)
+            .frame(height: TopNotchMetrics.headerHeight(notchHeight))
+            .padding(.horizontal, headerPad)
 
-            if let problem, f == nil {
+            if let problem = state.problem, f == nil {
                 Text(problem)
                     .font(.system(size: 12))
-                    .foregroundStyle(t.fgDim)
+                    .foregroundStyle(Color.white.opacity(0.6))
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, contentPad)
             } else {
-                HStack(alignment: .top, spacing: 9) {
-                    NowIsland(feed: f).frame(width: 262)
-                    TodayIsland(feed: f).frame(width: 140)
-                    LimitsIsland(feed: f) { actions.open("settings") }
+                // Hero Row: Only the agents used this week (e.g. Claude & Antigravity)
+                // on the left, with their full usage-limit windows on the right!
+                HStack(alignment: .center, spacing: 14) {
+                    if state.agents.isEmpty {
+                        VStack(spacing: 6) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 18))
+                                .foregroundStyle(Color.white.opacity(0.4))
+                            Text("No agents used this week")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Color.white.opacity(0.5))
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        let compactGrid = state.agents.count > 3
+                        let ringDiameter: CGFloat = compactGrid ? 36 : (state.agents.count == 3 ? 46 : 54)
+                        Group {
+                            if compactGrid {
+                                LazyVGrid(
+                                    columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3),
+                                    spacing: 6
+                                ) {
+                                    ForEach(state.agents) { agent in
+                                        AgentRingTile(
+                                            agent: agent,
+                                            selectedPool: state.pool(for: agent),
+                                            display: state.settings.ringDisplay,
+                                            ringStyle: state.settings.ringStyle,
+                                            currency: state.settings.currency,
+                                            selected: state.inspectedAgent?.id == agent.id,
+                                            pinned: state.pinnedAgentId == agent.id,
+                                            ringDiameter: ringDiameter,
+                                            compact: true,
+                                            onHover: { actions.hoverAgent(agent.id) },
+                                            onTap: { actions.togglePin(agent.id) }
+                                        )
+                                    }
+                                }
+                            } else {
+                                HStack(spacing: state.agents.count <= 2 ? 22 : 10) {
+                                    ForEach(state.agents) { agent in
+                                        AgentRingTile(
+                                            agent: agent,
+                                            selectedPool: state.pool(for: agent),
+                                            display: state.settings.ringDisplay,
+                                            ringStyle: state.settings.ringStyle,
+                                            currency: state.settings.currency,
+                                            selected: state.inspectedAgent?.id == agent.id,
+                                            pinned: state.pinnedAgentId == agent.id,
+                                            ringDiameter: ringDiameter,
+                                            compact: false,
+                                            onHover: { actions.hoverAgent(agent.id) },
+                                            onTap: { actions.togglePin(agent.id) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+
+                        if let inspected = state.inspectedAgent {
+                            AgentLimitsInspectorCard(
+                                agent: inspected,
+                                selectedPool: state.pool(for: inspected),
+                                currency: state.settings.currency,
+                                isPinned: state.pinnedAgentId == inspected.id,
+                                onPin: { actions.togglePin(inspected.id) },
+                                onSelectPool: { pool in actions.selectPool(inspected.id, pool) },
+                                onOpenSettings: { actions.open("settings") }
+                            )
+                            .frame(width: 288)
+                        }
+                    }
                 }
                 .frame(height: 124)
-                .padding(.horizontal, NotchMode.expandedPadding)
+                .padding(.horizontal, contentPad)
 
-                ActionBar(actions: actions, paused: f?.paused ?? false, pausedUntil: f?.pausedUntil)
-                    .padding(.horizontal, NotchMode.expandedPadding)
+                LiveAndTodayStrip(feed: f, actions: actions)
+                    .padding(.horizontal, contentPad)
+
+                PillActionBar(
+                    actions: actions,
+                    paused: f?.paused ?? false,
+                    pausedUntil: f?.pausedUntil
+                )
+                .padding(.horizontal, contentPad)
             }
+
             Spacer(minLength: 0)
         }
-        .padding(.top, 2)
+        .padding(.bottom, 12)
     }
 }
 
-/// Native vector rendering of the vibe-rpc double-V + presence-dot icon.
-struct BrandMark: View {
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color(red: 0.11, green: 0.12, blue: 0.15), Color(red: 0.04, green: 0.05, blue: 0.06)],
-                        startPoint: .top, endPoint: .bottom
-                    )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.75)
-                )
-            Canvas { ctx, size in
-                let w = size.width
-                let h = size.height
-
-                // Inner echo V
-                var inner = Path()
-                inner.move(to: CGPoint(x: w * 0.398, y: h * 0.295))
-                inner.addLine(to: CGPoint(x: w * 0.500, y: h * 0.525))
-                inner.addLine(to: CGPoint(x: w * 0.602, y: h * 0.295))
-                ctx.stroke(
-                    inner,
-                    with: .color(Color.white.opacity(0.55)),
-                    style: StrokeStyle(lineWidth: w * 0.075, lineCap: .round, lineJoin: .round)
-                )
-
-                // Outer platinum V
-                var outer = Path()
-                outer.move(to: CGPoint(x: w * 0.265, y: h * 0.315))
-                outer.addLine(to: CGPoint(x: w * 0.500, y: h * 0.770))
-                outer.addLine(to: CGPoint(x: w * 0.735, y: h * 0.315))
-                ctx.stroke(
-                    outer,
-                    with: .linearGradient(
-                        Gradient(colors: [.white, Color(white: 0.74)]),
-                        startPoint: CGPoint(x: w * 0.3, y: h * 0.3),
-                        endPoint: CGPoint(x: w * 0.6, y: h * 0.8)
-                    ),
-                    style: StrokeStyle(lineWidth: w * 0.125, lineCap: .round, lineJoin: .round)
-                )
-
-                // Presence spark dot
-                let r = w * 0.072
-                let dot = CGRect(x: w * 0.500 - r, y: h * 0.215 - r, width: r * 2, height: r * 2)
-                ctx.fill(Path(ellipseIn: dot), with: .color(.white))
-            }
-        }
-        .frame(width: 18, height: 18)
-        .accessibilityHidden(true)
-    }
-}
-
-struct StatusPill: View {
+private struct NotchStatusPill: View {
     let feed: NotchFeed?
-    @Environment(\.notchTheme) private var t
+    let accent: Color
 
     var body: some View {
-        let status = feed?.status ?? "stale"
+        let active = feed?.active == true && feed?.paused != true
         let label: String = {
             guard let f = feed else { return "Starting…" }
             if f.paused { return "Paused" }
-            if !f.daemonUp { return "Daemon stopped" }
-            if status == "dual" { return "Dual wielding" }
-            return f.statusLabel.isEmpty ? status.capitalized : f.statusLabel
+            if !f.daemonUp { return "Offline" }
+            if f.status == "dual" { return "Dual" }
+            return f.statusLabel.isEmpty ? f.status.capitalized : f.statusLabel
         }()
-        let color = feed?.paused == true ? t.faint : t.statusColor(status)
+        let dotColor: Color = active ? accent : Color.white.opacity(0.35)
+
         HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 6, height: 6)
-                .shadow(color: color.opacity(feed?.active == true ? 0.8 : 0), radius: 3)
-            Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(t.fgDim).lineLimit(1)
+            Circle()
+                .fill(dotColor)
+                .frame(width: 6, height: 6)
+                .shadow(color: active ? dotColor.opacity(0.8) : .clear, radius: 3)
+            Text(label)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.82))
+                .lineLimit(1)
+            if active, let start = feed?.sessionStart {
+                Text("·")
+                    .foregroundStyle(Color.white.opacity(0.32))
+                ElapsedText(start: start, fallback: "", compact: true)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.65))
+            }
         }
         .padding(.horizontal, 9)
-        .frame(height: 20)
-        .background(Capsule().fill(t.veil))
-        .overlay(Capsule().strokeBorder(t.edge, lineWidth: 1))
-        .accessibilityElement(children: .combine)
+        .frame(height: 22)
+        .background(Capsule().fill(Color.white.opacity(0.08)))
     }
 }
 
-/// The live Discord card and the other running sessions.
-struct NowIsland: View {
+/// One circular usage-limit ring for an agent used this week.
+/// Supports concentric dual rings (outer = 5h, inner = Weekly), amber/crimson
+/// warning escalation at ≥80%/≥95%, a live active dot, first-click pinning, and
+/// panel-local frame reporting via `RingFramesPreferenceKey` for 120Hz hover.
+struct AgentRingTile: View {
+    let agent: AgentRingItem
+    let selectedPool: String?
+    let display: RingDisplayMode
+    var ringStyle: RingStyleMode = .dual
+    let currency: CurrencySymbol
+    let selected: Bool
+    let pinned: Bool
+    var ringDiameter: CGFloat = 54
+    var compact: Bool = false
+    let onHover: () -> Void
+    let onTap: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.notchStill) private var still
+
+    private static let warnAmber = Color(red: 0.98, green: 0.78, blue: 0.36)
+    private static let warnCrimson = Color(red: 0.98, green: 0.36, blue: 0.42)
+
+    private func strokeColor(for fraction: Double, fallback: Color) -> Color {
+        if fraction >= 0.95 { return Self.warnCrimson }
+        if fraction >= 0.80 { return Self.warnAmber }
+        return fallback
+    }
+
+    private func outerStrokeStyle(for fraction: Double) -> AnyShapeStyle {
+        if fraction >= 0.95 { return AnyShapeStyle(Self.warnCrimson) }
+        if fraction >= 0.80 { return AnyShapeStyle(Self.warnAmber) }
+        return AnyShapeStyle(agent.provider.ringGradient)
+    }
+
+    var body: some View {
+        let brandAccent = agent.provider.ringColor
+        let frac = agent.primaryFraction(selectedPool: selectedPool)
+        let secFrac = (ringStyle == .dual) ? agent.secondaryFraction(selectedPool: selectedPool) : nil
+        let maxFrac = agent.maxFraction(selectedPool: selectedPool)
+        let glowColor = strokeColor(for: maxFrac, fallback: brandAccent)
+        let strokeW: CGFloat = compact ? 3.0 : 3.8
+        let innerStrokeW: CGFloat = compact ? 1.9 : 2.3
+        let innerDiameter = max(14, ringDiameter - (strokeW + innerStrokeW + 4.0))
+        let hasDual = secFrac != nil
+        let markSize = ringDiameter * (hasDual ? (compact ? 0.34 : 0.36) : 0.45)
+
+        Button(action: onTap) {
+            VStack(spacing: compact ? 3 : 6) {
+                ZStack {
+                    // Outer ring: primary 5h window
+                    Circle()
+                        .stroke(Color.white.opacity(selected ? 0.22 : 0.14), lineWidth: strokeW)
+                    Circle()
+                        .trim(from: 0, to: max(0.02, frac))
+                        .stroke(outerStrokeStyle(for: frac), style: StrokeStyle(lineWidth: strokeW, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .shadow(
+                            color: glowColor.opacity(selected ? 0.65 : (maxFrac >= 0.80 ? 0.50 : 0.25)), radius: selected ? 5.5 : (maxFrac >= 0.80 ? 4.0 : 2.0)
+                        )
+                        .animation(.easeOut(duration: 0.4), value: frac)
+
+                    // Optional concentric inner ring: Weekly window
+                    if let sec = secFrac {
+                        let innerColor = strokeColor(for: sec, fallback: brandAccent)
+                        Circle()
+                            .stroke(Color.white.opacity(selected ? 0.13 : 0.08), lineWidth: innerStrokeW)
+                            .frame(width: innerDiameter, height: innerDiameter)
+                        Circle()
+                            .trim(from: 0, to: max(0.02, sec))
+                            .stroke(innerColor.opacity(sec >= 0.80 ? 0.95 : 0.78), style: StrokeStyle(lineWidth: innerStrokeW, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .frame(width: innerDiameter, height: innerDiameter)
+                            .animation(.easeOut(duration: 0.4), value: sec)
+                    }
+
+                    ProviderMark(provider: agent.provider, color: .white)
+                        .frame(width: markSize, height: markSize)
+                }
+                .frame(width: ringDiameter, height: ringDiameter)
+                .overlay(alignment: .topTrailing) {
+                    if agent.active {
+                        LiveRingDot(color: brandAccent, animate: !reduceMotion && !still)
+                            .offset(x: compact ? 1 : 2, y: compact ? -1 : -1)
+                    }
+                }
+                .scaleEffect(selected ? 1.05 : 1.0)
+                .animation(Motion.micro, value: selected)
+
+                VStack(spacing: 1) {
+                    HStack(spacing: 3) {
+                        Text(agent.ringCaption(display: display, currency: currency, selectedPool: selectedPool))
+                            .font(.system(size: compact ? 9.5 : 12, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(
+                                maxFrac >= 0.95 ? Self.warnCrimson : (maxFrac >= 0.80 ? Self.warnAmber : Color.white.opacity(selected ? 1.0 : 0.85))
+                            )
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                        if pinned {
+                            Circle()
+                                .fill(brandAccent)
+                                .frame(width: 4, height: 4)
+                        }
+                    }
+                    if !compact {
+                        Text(agent.shortName)
+                            .font(.system(size: 10))
+                            .foregroundStyle(Color.white.opacity(selected ? 0.65 : 0.42))
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .padding(.vertical, compact ? 4 : 9)
+            .padding(.horizontal, compact ? 6 : 10)
+            .background(
+                RoundedRectangle(cornerRadius: compact ? 11 : 16, style: .continuous)
+                    .fill(Color.white.opacity(selected ? 0.08 : 0.0))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: compact ? 11 : 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering { onHover() }
+        }
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: RingFramesPreferenceKey.self,
+                    value: [agent.id: geo.frame(in: .named("notchPanel"))]
+                )
+            }
+        )
+        .animation(Motion.micro, value: selected)
+        .accessibilityLabel("\(agent.name), \(agent.primaryPct(selectedPool: selectedPool)) percent used")
+    }
+}
+
+private struct LiveRingDot: View {
+    let color: Color
+    let animate: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !animate)) { ctx in
+            let pulse = animate ? (0.72 + 0.28 * sin(ctx.date.timeIntervalSinceReferenceDate * 3.0)) : 1.0
+            Circle()
+                .fill(color)
+                .frame(width: 7, height: 7)
+                .overlay(Circle().stroke(Color.black, lineWidth: 1.5))
+                .shadow(color: color.opacity(0.85 * pulse), radius: 3)
+                .opacity(pulse)
+        }
+    }
+}
+
+/// Shows all recorded usage limits for the hovered/pinned agent:
+/// - Claude: 5h and Weekly windows with progress bars & reset timers
+/// - Antigravity: Gemini (5h & Weekly) AND Third-Party 3P (5h & Weekly) with pool toggle pills
+/// - Codex / Copilot / others: all their recorded windows
+struct AgentLimitsInspectorCard: View {
+    let agent: AgentRingItem
+    let selectedPool: String?
+    let currency: CurrencySymbol
+    let isPinned: Bool
+    let onPin: () -> Void
+    let onSelectPool: (String) -> Void
+    let onOpenSettings: () -> Void
+    @State private var hoverPin = false
+
+    private var activePool: String {
+        selectedPool ?? agent.activePool ?? "gemini"
+    }
+
+    var body: some View {
+        let accent = agent.provider.ringColor
+
+        VStack(alignment: .leading, spacing: 7) {
+            // Header: Agent name + Antigravity Gemini/3P pills (when applicable) + Pin button
+            HStack(alignment: .center, spacing: 6) {
+                Text(agent.name)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+
+                if agent.hasThirdPartyPool {
+                    HStack(spacing: 3) {
+                        PoolChip(title: "Gemini", selected: activePool == "gemini", accent: accent) {
+                            onSelectPool("gemini")
+                        }
+                        PoolChip(title: "3P", selected: activePool == "3p", accent: accent) {
+                            onSelectPool("3p")
+                        }
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                Button(action: onPin) {
+                    Image(systemName: isPinned ? "pin.fill" : "pin")
+                        .font(.system(size: 11.5, weight: .regular))
+                        .foregroundStyle(isPinned ? accent : Color.white.opacity(hoverPin ? 0.9 : 0.45))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { h in withAnimation(Motion.micro) { hoverPin = h } }
+                .help(isPinned ? "Unpin \(agent.name)" : "Pin \(agent.name)")
+            }
+
+            if agent.windows.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("No live limit telemetry yet")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.5))
+                    Button(action: onOpenSettings) {
+                        Text("Enable \(agent.name) limits in Settings →")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            } else if agent.hasThirdPartyPool {
+                // Antigravity: show BOTH Gemini (5h, Weekly) and 3rd Party (5h, Weekly) directly on hover!
+                let gemWins = agent.windows(forPool: "gemini")
+                let tpWins = agent.windows(forPool: "3p")
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(gemWins) { w in
+                        LimitMetricRow(
+                            label: "Gemini \(w.label)",
+                            window: w,
+                            accent: accent,
+                            emphasized: activePool == "gemini"
+                        )
+                    }
+                    ForEach(tpWins) { w in
+                        LimitMetricRow(
+                            label: "3P \(w.label)",
+                            window: w,
+                            accent: ModelProvider.claude.ringColor,
+                            emphasized: activePool == "3p"
+                        )
+                    }
+                }
+            } else {
+                // Claude / Codex / Copilot: generous 5h + Weekly rows with clear remaining % & resets
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(agent.windows) { w in
+                        LimitMetricRow(
+                            label: w.label,
+                            window: w,
+                            accent: accent,
+                            emphasized: true,
+                            prominent: true
+                        )
+                    }
+                }
+                .padding(.top, 2)
+            }
+
+            Spacer(minLength: 0)
+
+            // Subtle weekly spend/token footer for this agent
+            if agent.weekTokens > 0 || agent.weekCost > 0 {
+                HStack(spacing: 6) {
+                    Text("7d:")
+                        .foregroundStyle(Color.white.opacity(0.35))
+                    Text(ModelRingItem.formatMoney(agent.weekCost, currency: currency))
+                        .foregroundStyle(Color.white.opacity(0.72))
+                    Text("·")
+                        .foregroundStyle(Color.white.opacity(0.28))
+                    Text("\(ModelRingItem.formatTokens(agent.weekTokens)) tok")
+                        .foregroundStyle(Color.white.opacity(0.55))
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: 10, design: .monospaced))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.white.opacity(0.06))
+        )
+        .id(agent.id)
+        .animation(.easeOut(duration: 0.14), value: agent.id)
+    }
+}
+
+private struct PoolChip: View {
+    let title: String
+    let selected: Bool
+    let accent: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 9.5, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Color.black : Color.white.opacity(0.62))
+                .padding(.horizontal, 7)
+                .frame(height: 17)
+                .background(
+                    Capsule().fill(selected ? accent : Color.white.opacity(0.10))
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct LimitMetricRow: View {
+    let label: String
+    let window: NotchFeed.AgentWindow
+    let accent: Color
+    var emphasized: Bool = true
+    var prominent: Bool = false
+
+    var body: some View {
+        let pctInt = Int((min(1, max(0, window.pct)) * 100).rounded())
+        let barHeight: CGFloat = prominent ? 5.5 : 4.5
+        let barColor: Color = {
+            if window.pct >= 0.95 { return Color(red: 0.98, green: 0.36, blue: 0.42) }
+            if window.pct >= 0.80 { return Color(red: 0.98, green: 0.78, blue: 0.36) }
+            return accent
+        }()
+
+        TimelineView(.periodic(from: .now, by: 30)) { ctx in
+            let pace = AgentLimitBuilder.paceFraction(window: window, now: ctx.date)
+            let pacePct = pace.map { Int(($0 * 100).rounded()) }
+            let aheadOfPace = pace.map { window.pct > $0 + 0.12 } ?? false
+
+            HStack(spacing: 7) {
+                Text(label)
+                    .font(.system(size: prominent ? 11 : 10, weight: emphasized ? .medium : .regular))
+                    .foregroundStyle(Color.white.opacity(emphasized ? 0.85 : 0.45))
+                    .frame(width: prominent ? 46 : 74, alignment: .leading)
+                    .lineLimit(1)
+
+                if window.hasPct {
+                    GeometryReader { g in
+                        let fillW = max(window.pct > 0 ? 3 : 0, g.size.width * min(1, max(0, window.pct)))
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.14))
+                                .frame(height: barHeight)
+                            Capsule()
+                                .fill(barColor.opacity(emphasized ? 1.0 : 0.45))
+                                .frame(width: fillW, height: barHeight)
+                                .animation(.easeOut(duration: 0.35), value: window.pct)
+
+                            // Subtle 1.5pt pace tick showing elapsed fraction of the reset window
+                            if let pace {
+                                let tickX = max(1, min(g.size.width - 1, g.size.width * pace))
+                                Capsule()
+                                    .fill(Color.black.opacity(0.75))
+                                    .frame(width: 3.0, height: barHeight + 4)
+                                    .position(x: tickX, y: g.size.height / 2)
+                                Capsule()
+                                    .fill(
+                                        (aheadOfPace ? Color(red: 0.98, green: 0.82, blue: 0.45) : Color.white)
+                                            .opacity(emphasized ? 0.92 : 0.45)
+                                    )
+                                    .frame(width: 1.5, height: barHeight + 3)
+                                    .position(x: tickX, y: g.size.height / 2)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    }
+                    .frame(height: barHeight + 5)
+                } else {
+                    Spacer(minLength: 0)
+                }
+
+                Text(window.value ?? "\(pctInt)%")
+                    .font(.system(size: prominent ? 11.5 : 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(emphasized ? 0.96 : 0.55))
+                    .frame(width: window.value != nil ? 46 : 32, alignment: .trailing)
+                    .lineLimit(1)
+
+                Text(AgentLimitBuilder.resetLabel(resetsAt: window.resetsAt, isLong: window.isLong, now: ctx.date))
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(emphasized ? 0.48 : 0.32))
+                    .frame(width: 42, alignment: .trailing)
+                    .lineLimit(1)
+            }
+            .frame(height: prominent ? 19 : 15)
+            .help(paceHelp(pct: pctInt, pacePct: pacePct))
+        }
+    }
+
+    private func paceHelp(pct: Int, pacePct: Int?) -> String {
+        guard let pacePct else { return "\(label): \(pct)% used" }
+        let delta = pct - pacePct
+        let verdict = delta > 12 ? "ahead of pace" : (delta < -12 ? "under pace" : "on pace")
+        return "\(label): \(pct)% used · \(pacePct)% of window elapsed (\(verdict))"
+    }
+}
+
+/// Compact borderless strip combining clickable live coding sessions (click to
+/// jump straight to that terminal/IDE window) and today's tokens / hours / cost
+/// / streak / goal progress.
+struct LiveAndTodayStrip: View {
     let feed: NotchFeed?
-    @Environment(\.notchTheme) private var t
+    var actions = NotchActions()
+    @State private var hoverPrimary = false
 
     var body: some View {
         let f = feed
+        let d = f?.today ?? NotchFeed.Today()
         let active = f?.active == true && f?.paused != true
-        let color = t.statusColor(f?.status ?? "")
-        Island(padding: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                StatusArt(feed: f, size: 52, corner: 11)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(color.opacity(active ? 0.9 : 0.2), lineWidth: 1.5)
-                    )
-                    .shadow(color: color.opacity(active ? 0.45 : 0), radius: 8)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Text(f?.appName ?? "vibe-rpc")
-                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(t.fg).lineLimit(1)
-                        Spacer(minLength: 0)
-                        if active {
-                            Image(systemName: "dot.radiowaves.left.and.right")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(t.faint)
-                                .help("Shown on Discord")
+
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Button {
+                    if active { actions.focusActiveSession() }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(active ? (f?.details.isEmpty == false ? f!.details : "Active session") : "Away — no active session")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(active ? 0.95 : 0.55))
+                                .lineLimit(1)
+                            if let model = f?.model, !model.isEmpty, active {
+                                Text(model)
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(Color.white.opacity(0.65))
+                                    .padding(.horizontal, 6)
+                                    .frame(height: 16)
+                                    .background(Capsule().fill(Color.white.opacity(0.10)))
+                                    .lineLimit(1)
+                            }
+                            if active && hoverPrimary {
+                                Image(systemName: "arrow.up.forward")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(Color.white.opacity(0.65))
+                                    .transition(.opacity)
+                            }
+                        }
+
+                        if let st = f?.state, !st.isEmpty {
+                            Text(st)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(Color.white.opacity(0.45))
+                                .lineLimit(1)
                         }
                     }
-                    Text(f?.details ?? "")
-                        .font(.system(size: 11.5)).foregroundStyle(t.fgDim).lineLimit(2)
-                    Text(f?.state ?? "")
-                        .font(t.mono(10)).foregroundStyle(t.faint).lineLimit(1)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.white.opacity(active && hoverPrimary ? 0.09 : 0))
+                    )
+                    .contentShape(Rectangle())
                 }
-            }
-            HStack(spacing: 5) {
-                if let f, active {
-                    if !f.model.isEmpty { Chip(icon: "cpu") { Text(f.model) } }
-                    if let start = f.sessionStart {
-                        Chip(icon: "timer", tint: color) { ElapsedText(start: start, fallback: "") }
+                .buttonStyle(.plain)
+                .disabled(!active)
+                .onHover { h in withAnimation(Motion.micro) { hoverPrimary = h } }
+                .help(active ? "Jump to active session" : "")
+
+                let others = otherSessions(f)
+                if !others.isEmpty {
+                    HStack(spacing: 5) {
+                        ForEach(others.prefix(2)) { s in
+                            SessionJumpChip(session: s) {
+                                actions.focusSession(s)
+                            }
+                        }
                     }
-                } else {
-                    Chip(icon: f?.paused == true ? "pause.fill" : "moon.zzz") { Text(f?.paused == true ? "paused" : "idle") }
+                    .padding(.leading, 4)
                 }
-                Spacer(minLength: 0)
             }
-            OtherSessions(feed: f)
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-/// "also: [logo] project 12m · [logo] other 3m" for the sessions not on the card.
-struct OtherSessions: View {
-    let feed: NotchFeed?
-    @Environment(\.notchTheme) private var t
+            Rectangle()
+                .fill(Color.white.opacity(0.10))
+                .frame(width: 0.5, height: 28)
 
-    var body: some View {
-        let others = otherSessions
-        if !others.isEmpty {
-            HStack(spacing: 8) {
-                ForEach(others.prefix(2)) { s in
-                    HStack(spacing: 4) {
-                        AgentLogo(source: s.source).frame(width: 12, height: 12)
-                        Text(s.project.isEmpty ? AgentLogo.name(for: s.source) : s.project)
-                            .foregroundStyle(t.fgDim)
-                        if let e = s.elapsed, !e.isEmpty { Text(e).foregroundStyle(t.faint) }
+            VStack(alignment: .trailing, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("\(d.tokens) tok")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white)
+                    Text("·")
+                        .foregroundStyle(Color.white.opacity(0.3))
+                    Text("\(d.hours)")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.75))
+                    Text("·")
+                        .foregroundStyle(Color.white.opacity(0.3))
+                    Text(d.cost)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.75))
+                }
+                .lineLimit(1)
+
+                HStack(spacing: 8) {
+                    if d.streak > 0 {
+                        HStack(spacing: 3) {
+                            Image(systemName: "flame.fill")
+                                .font(.system(size: 8.5))
+                                .foregroundStyle(Color.orange)
+                            Text("\(d.streak)d")
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(Color.white.opacity(0.55))
+                        }
                     }
-                    .lineLimit(1)
+                    if d.goalPct > 0 || d.goalLabel != nil {
+                        GeometryReader { g in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.white.opacity(0.14))
+                                Capsule()
+                                    .fill(d.goalPct >= 1 ? ModelProvider.gemini.ringColor : Color.white.opacity(0.85))
+                                    .frame(width: max(3, g.size.width * min(1, d.goalPct)))
+                            }
+                        }
+                        .frame(width: 58, height: 3.5)
+                        .help(d.goalLabel ?? "Daily goal")
+                    }
                 }
-                if others.count > 2 {
-                    Text("+\(others.count - 2)").foregroundStyle(t.faint)
-                }
-                Spacer(minLength: 0)
             }
-            .font(t.mono(9.5))
         }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(0.055))
+        )
     }
 
-    private var otherSessions: [NotchFeed.Session] {
+    private func otherSessions(_ feed: NotchFeed?) -> [NotchFeed.Session] {
         guard let f = feed else { return [] }
         var list = f.running
         if let i = list.firstIndex(where: { $0.source == f.source && $0.project == f.project }) {
@@ -673,598 +1232,731 @@ struct OtherSessions: View {
     }
 }
 
-struct TodayIsland: View {
-    let feed: NotchFeed?
-    @Environment(\.notchTheme) private var t
+private struct SessionJumpChip: View {
+    let session: NotchFeed.Session
+    let action: () -> Void
+    @State private var hover = false
 
     var body: some View {
-        let d = feed?.today ?? NotchFeed.Today()
-        Island(title: "Today") {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(d.tokens)
-                    .font(t.mono(23, .bold))
-                    .foregroundStyle(t.fg)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                Text("tok").font(t.mono(9.5)).foregroundStyle(t.faint)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                StatLine(icon: "clock", text: "\(d.hours) · \(d.cost)")
-                StatLine(icon: "flame", text: "\(d.streak)-day streak", tint: d.streak > 0 ? t.orange : nil)
-            }
-            if d.goalPct > 0 || d.goalLabel != nil {
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(t.veil2)
-                        Capsule().fill(d.goalPct >= 1 ? t.green : t.accent)
-                            .frame(width: max(4, g.size.width * min(1, d.goalPct)))
-                    }
+        let color = ModelProvider(raw: session.source).ringColor
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(color)
+                    .frame(width: 5, height: 5)
+                Text(session.project.isEmpty ? Agents.name(for: session.source) : session.project)
+                    .foregroundStyle(Color.white.opacity(hover ? 0.92 : 0.60))
+                if hover {
+                    Image(systemName: "arrow.up.forward")
+                        .font(.system(size: 7.5, weight: .semibold))
+                        .foregroundStyle(color)
                 }
-                .frame(height: 4)
-                .help(d.goalLabel ?? "Daily goal")
             }
+            .font(.system(size: 9.5, design: .monospaced))
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .frame(height: 17)
+            .background(
+                Capsule().fill(Color.white.opacity(hover ? 0.14 : 0.07))
+            )
+            .contentShape(Capsule())
         }
-        .accessibilityElement(children: .combine)
+        .buttonStyle(.plain)
+        .onHover { h in withAnimation(Motion.micro) { hover = h } }
+        .help("Jump to \(Agents.name(for: session.source))\(session.project.isEmpty ? "" : " (\(session.project))")")
     }
 }
 
-struct StatLine: View {
-    let icon: String
-    let text: String
-    var tint: Color?
-    @Environment(\.notchTheme) private var t
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon)
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(tint ?? t.faint)
-                .frame(width: 11)
-            Text(text).font(t.mono(10)).foregroundStyle(t.fgDim).lineLimit(1).minimumScaleFactor(0.8)
-        }
-    }
-}
-
-struct ActionBar: View {
+struct PillActionBar: View {
     let actions: NotchActions
     let paused: Bool
     let pausedUntil: Int64?
-    @Environment(\.notchTheme) private var t
 
     var body: some View {
-        HStack(spacing: 6) {
-            ActionButton(
+        HStack(spacing: 7) {
+            NotchPillButton(
                 icon: paused ? "play.fill" : "pause.fill",
                 label: paused ? "Resume" : "Pause 30m",
                 prominent: paused
             ) { actions.pauseToggle() }
+
             if paused, let until = pausedUntil {
                 Text("until \(Date(timeIntervalSince1970: Double(until) / 1000).formatted(date: .omitted, time: .shortened))")
-                    .font(t.mono(9.5)).foregroundStyle(t.faint)
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.42))
             }
+
             Spacer()
-            ActionButton(icon: "square.grid.2x2", label: "Dashboard") { actions.open("serve") }
-            ActionButton(icon: "slider.horizontal.3", label: "Settings") { actions.open("settings") }
-            ActionButton(icon: "sparkles", label: "Wrapped") { actions.open("wrapped") }
+
+            NotchPillButton(icon: "square.grid.2x2", label: "Dashboard") { actions.open("serve") }
         }
     }
 }
 
-/// noren's module look: 8 pt corners, veil, veil2 on hover; accent when prominent.
-struct ActionButton: View {
+struct NotchPillButton: View {
     let icon: String
     let label: String
     var prominent = false
     let action: () -> Void
     @State private var hover = false
-    @Environment(\.notchTheme) private var t
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 9.5, weight: .bold))
-                Text(label).font(.system(size: 11, weight: .semibold))
+                Image(systemName: icon)
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text(label)
+                    .font(.system(size: 11, weight: .medium))
             }
-            .foregroundStyle(prominent ? t.onAccent : (hover ? t.fg : t.fgDim))
-            .padding(.horizontal, 10)
-            .frame(height: 26)
+            .foregroundStyle(prominent ? Color.black : Color.white.opacity(hover ? 0.96 : 0.72))
+            .padding(.horizontal, 11)
+            .frame(height: 27)
             .background(
-                RoundedRectangle(cornerRadius: NotchTheme.controlRadius, style: .continuous)
-                    .fill(prominent ? t.accent : (hover ? t.veil2 : t.veil))
+                Capsule()
+                    .fill(prominent ? Color.white : Color.white.opacity(hover ? 0.14 : 0.08))
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: NotchTheme.controlRadius, style: .continuous)
-                    .strokeBorder(prominent ? Color.clear : t.edge.opacity(hover ? 1 : 0.6), lineWidth: 1)
-            )
-            // The whole button is clickable, not just the glyphs.
-            .contentShape(RoundedRectangle(cornerRadius: NotchTheme.controlRadius, style: .continuous))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
+        .onHover { h in withAnimation(Motion.micro) { hover = h } }
         .help(label)
-        .accessibilityLabel(label)
     }
 }
 
-// MARK: - Limits
+// MARK: - Detached Floating Circular Gear Button
 
-/// Every agent's plan limits from the feed's limits list: Claude Code and
-/// Antigravity CLI (auto-switching between Gemini & 3P pools) first, then
-/// any other agent (Codex, Copilot, …) with no code of its own here. Claude
-/// and Antigravity keep their setup hints, and Antigravity falls back to
-/// rolling 5-hour active time until its status line is enabled.
-struct LimitsIsland: View {
-    let feed: NotchFeed?
-    let openSettings: () -> Void
-    @Environment(\.notchTheme) private var t
-    @Environment(\.notchStill) private var still
-
-    /// Rows that fit the island without scrolling at the roomier spacing.
-    private static let roomyRows = 4
+struct FloatingGearButton: View {
+    let isOpen: Bool
+    let action: () -> Void
+    @State private var hover = false
 
     var body: some View {
-        Island(title: "Limits") {
-            // ImageRenderer can't draw a ScrollView: plain rows when still.
-            if still {
-                list
-            } else {
-                ScrollView(.vertical, showsIndicators: false) { list }
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(Color.black)
+                    .shadow(color: .black.opacity(0.55), radius: 12, y: 4)
+                Image(systemName: "gearshape")
+                    .font(.system(size: 16.5, weight: .regular))
+                    .foregroundStyle(Color.white.opacity(isOpen || hover ? 1.0 : 0.88))
+                    .rotationEffect(.degrees(isOpen ? 45 : 0))
             }
-        }
-    }
-
-    private var list: some View {
-        let u = feed?.usage ?? NotchFeed.Usage()
-        let all = feed?.allLimits ?? []
-        let claude = all.filter { $0.agent == "claude" }
-        let agy = all.filter { $0.agent == "antigravity" }
-        let others = all.filter { $0.agent != "claude" && $0.agent != "antigravity" }
-        let agyRows = agy.isEmpty ? 2 : agy.count
-        let rows = max(1, claude.count) + agyRows + others.count
-        return VStack(alignment: .leading, spacing: rows > Self.roomyRows ? 3 : 5) {
-            if claude.isEmpty {
-                LimitHint(source: u.claude.source, agent: "Claude", openSettings: openSettings)
-            }
-            ForEach(claude) { LimitRow(limit: $0) }
-            if agy.isEmpty {
-                UsageRow(
-                    label: "Agy 5h", pct: u.antigravity.pct, resetsAt: 0, isLong: false,
-                    a11y: "Antigravity active time", value: u.antigravity.windowHours
-                )
-                .help("Active time in the last 5h")
-                LimitHint(source: u.antigravity.source, agent: "Agy", openSettings: openSettings)
-            }
-            ForEach(agy) { LimitRow(limit: $0) }
-            ForEach(others) { LimitRow(limit: $0) }
-        }
-    }
-}
-
-/// One limit from the feed's list as a usage row.
-struct LimitRow: View {
-    let limit: NotchFeed.Limit
-
-    var body: some View {
-        let pool = limit.pool.map { $0 == "3p" ? " 3P" : " Gemini" } ?? ""
-        UsageRow(
-            label: limit.label, pct: limit.hasPct ? limit.pct : nil, resetsAt: limit.resetsAt,
-            isLong: limit.isLong,
-            a11y: "\(AlertModel.limitAgentName(limit.agent))\(pool) \(AlertModel.windowWord(limit.window))",
-            value: limit.value)
-    }
-}
-
-struct UsageRow: View {
-    let label: String
-    /// 0–1, or nil for a count without a known limit (no bar).
-    let pct: Double?
-    let resetsAt: Int64  // unix ms, 0 when unknown
-    /// The window spans days: show the reset's day rather than a countdown.
-    let isLong: Bool
-    let a11y: String
-    var value: String?
-    @Environment(\.notchTheme) private var t
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Text(label)
-                .font(t.mono(9.5, .medium))
-                .foregroundStyle(t.fgDim)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(width: 56, alignment: .leading)
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(t.veil2)
-                    if let pct {
-                        Capsule()
-                            .fill(t.meterColor(pct))
-                            .frame(width: max(pct > 0 ? 4 : 0, g.size.width * min(1, pct)))
-                            .animation(.easeOut(duration: 0.4), value: pct)
-                    }
-                }
-            }
-            .frame(height: 5)
-            Text(value ?? pctText)
-                .font(t.mono(10, .semibold))
-                .foregroundStyle(t.fg)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .frame(width: 32, alignment: .trailing)
-            TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                Text(resetText(now: ctx.date))
-                    .font(t.mono(9))
-                    .foregroundStyle(t.faint)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .frame(width: 34, alignment: .trailing)
-        }
-        .frame(height: 14)
-        .help(resetHelp)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(a11y) limit")
-        .accessibilityValue(value ?? "\(pctText)\(resetHelp.isEmpty ? "" : ", " + resetHelp)")
-    }
-
-    private var pctText: String {
-        guard let pct else { return "—" }
-        return "\(Int((pct * 100).rounded()))%"
-    }
-
-    /// "2h14m", "38m", the weekday a weekly window resets, or the date of a
-    /// monthly one.
-    private func resetText(now: Date) -> String {
-        guard resetsAt > 0 else { return "" }
-        let d = Date(timeIntervalSince1970: Double(resetsAt) / 1000)
-        let ahead = d.timeIntervalSince(now)
-        if isLong, ahead > 86_400 {
-            let f = DateFormatter()
-            f.dateFormat = ahead > 6 * 86_400 ? "MMM d" : "EEE"
-            return f.string(from: d)
-        }
-        let s = max(0, Int(ahead))
-        let h = s / 3600
-        let m = (s % 3600) / 60
-        return h > 0 ? "\(h)h\(m)m" : "\(m)m"
-    }
-
-    private var resetHelp: String {
-        guard resetsAt > 0 else { return "" }
-        let d = Date(timeIntervalSince1970: Double(resetsAt) / 1000)
-        return "resets " + d.formatted(.dateTime.month(.abbreviated).day().weekday(.abbreviated).hour().minute())
-    }
-}
-
-/// Stands in for an agent's bars until its limits can be read.
-struct LimitHint: View {
-    let source: String
-    let agent: String
-    let openSettings: () -> Void
-    @Environment(\.notchTheme) private var t
-
-    var body: some View {
-        let text: String = {
-            switch source {
-            case "waiting": return "\(agent) limits after its next reply"
-            case "other": return "Custom \(agent) status line in use"
-            default: return "Turn on \(agent) limits in Settings"
-            }
-        }()
-        Button(action: openSettings) {
-            HStack(spacing: 5) {
-                Image(systemName: source == "waiting" ? "hourglass" : "gauge.with.dots.needle.33percent")
-                    .font(.system(size: 9))
-                Text(text).font(.system(size: 10)).lineLimit(1)
-            }
-            .foregroundStyle(t.faint)
-            .frame(maxWidth: .infinity, minHeight: 14, maxHeight: 14, alignment: .leading)
-            .contentShape(Rectangle())
+            .frame(width: TopNotchMetrics.gearSize, height: TopNotchMetrics.gearSize)
+            .scaleEffect(hover ? 1.06 : 1.0)
+            .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .disabled(source == "waiting")
+        .onHover { h in withAnimation(Motion.micro) { hover = h } }
+        .animation(Motion.standard, value: isOpen)
+        .help(isOpen ? "Back to limits" : "Notch & token cost settings")
+        .accessibilityLabel("Settings")
     }
 }
 
-// MARK: - Banners (usage limits, resets, finished turns)
+// MARK: - In-Notch Two-Tab Settings View ("Notch" & "Token costs")
 
-/// Transient banners that drop below the notch: a 5-hour or weekly quota
-/// crossing 90 / 95 / 100 %, a used window resetting, or an agent finishing a
-/// turn. They retract by themselves, or at once when hovered.
-struct LimitAlertStack: View {
-    let alerts: [LimitAlert]
+struct InNotchSettingsView: View {
+    let state: NotchState
+    let actions: NotchActions
     let notchHeight: CGFloat
 
-    var body: some View {
-        VStack(spacing: 0) {
-            Spacer().frame(height: notchHeight + 6)
-            ForEach(alerts) { item in
-                LimitAlertRow(alert: item)
-                    .frame(height: NotchMode.alertRowHeight)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, NotchMode.alertPadding)
-    }
-}
-
-/// A banner island: accent bar, agent logo, title + mono subtitle, a badge,
-/// and the remaining lifetime as a thin accent line along the bottom.
-struct LimitAlertRow: View {
-    let alert: LimitAlert
-    @State private var remaining: CGFloat = 1
-    @Environment(\.notchTheme) private var t
+    private var padX: CGFloat { TopNotchMetrics.expandedFlare + 12 }
 
     var body: some View {
-        let accent: Color = {
-            switch alert.kind {
-            case .finished, .limitReset: return t.green
-            case .limit: return t.limitColor(alert.threshold)
-            }
-        }()
-        HStack(spacing: 10) {
-            AccentBar(color: accent)
-            AgentLogo(source: alert.source)
-                .frame(width: 26, height: 26)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(alert.title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(t.fg)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Text(alert.subtitle)
-                    .font(t.mono(9.5))
-                    .foregroundStyle(t.fgDim)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            HStack(spacing: 4) {
-                if alert.kind == .finished {
-                    Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy))
-                } else if alert.kind == .limitReset {
-                    Image(systemName: "arrow.counterclockwise").font(.system(size: 9, weight: .heavy))
+        VStack(alignment: .leading, spacing: 12) {
+            Spacer()
+                .frame(height: TopNotchMetrics.headerHeight(notchHeight) - 6)
+
+            HStack(alignment: .center, spacing: 16) {
+                ForEach(SettingsTab.allCases, id: \.self) { tab in
+                    Button {
+                        actions.selectTab(tab)
+                    } label: {
+                        Text(tab.rawValue)
+                            .font(.system(size: 14.5, weight: state.settingsTab == tab ? .semibold : .medium))
+                            .foregroundStyle(Color.white.opacity(state.settingsTab == tab ? 0.96 : 0.42))
+                    }
+                    .buttonStyle(.plain)
                 }
-                Text(alert.kind == .limit ? "\(alert.pct)%" : alert.badge)
+                Spacer()
+                Button(action: actions.closeSettings) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.85))
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(Color.white.opacity(0.14)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Close")
+                .accessibilityLabel("Close settings")
             }
-            .font(t.mono(10.5, .bold))
-            .foregroundStyle(accent)
-            .padding(.horizontal, 8)
-            .frame(height: 20)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(accent.opacity(0.14)))
-            .padding(.trailing, 10)
-        }
-        .frame(maxHeight: .infinity)
-        .background(alignment: .bottomLeading) {
-            GeometryReader { g in
-                accent.opacity(0.7)
-                    .frame(width: max(0, g.size.width * remaining), height: 2)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
+
+            if state.settingsTab == .sidebar {
+                NotchSettingsTab(settings: state.settings, actions: actions)
+                    .transition(.opacity)
+            } else {
+                TokenCostsTab(items: state.models, settings: state.settings, actions: actions)
+                    .transition(.opacity)
             }
+
+            Spacer(minLength: 0)
+
+            Button(action: actions.saveSettings) {
+                Text("Save changes")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.black)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 36)
+                    .background(
+                        Capsule()
+                            .fill(Color.white.opacity(state.hasUnsavedSettings ? 1.0 : 0.90))
+                    )
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
         }
-        .background(t.veil)
-        .clipShape(RoundedRectangle(cornerRadius: NotchTheme.islandRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: NotchTheme.islandRadius, style: .continuous).strokeBorder(t.edge, lineWidth: 1))
-        .padding(.vertical, NotchMode.alertRowGap)
-        .accessibilityElement(children: .combine)
-        .onAppear {
-            guard !alert.isPreview else { return }
-            withAnimation(.linear(duration: alert.lifetime)) { remaining = 0 }
-        }
+        .padding(.horizontal, padX)
+        .padding(.bottom, 16)
     }
 }
 
-/// The colored bar on a banner's or alert's leading edge.
-struct AccentBar: View {
-    let color: Color
+struct NotchSettingsTab: View {
+    let settings: SidebarSettings
+    let actions: NotchActions
+
     var body: some View {
-        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-            .fill(color)
-            .frame(width: 3)
-            .padding(.vertical, 9)
-            .padding(.leading, 6)
-            .shadow(color: color.opacity(0.6), radius: 3)
+        VStack(alignment: .leading, spacing: 9) {
+            SettingsGroup(label: "Ring label") {
+                SegmentedPillControl(
+                    options: RingDisplayMode.notchOptions,
+                    selection: RingDisplayMode.notchOptions.contains(settings.ringDisplay) ? settings.ringDisplay : .percent,
+                    title: { $0.notchTitle(currency: settings.currency) },
+                    onSelect: { mode in actions.updateDraft { $0.ringDisplay = mode } }
+                )
+            }
+
+            SettingsGroup(label: "Ring style") {
+                SegmentedPillControl(
+                    options: RingStyleMode.allCases,
+                    selection: settings.ringStyle,
+                    title: { $0.title },
+                    onSelect: { style in actions.updateDraft { $0.ringStyle = style } }
+                )
+            }
+
+            SettingsGroup(label: "Limit alerts") {
+                SegmentedPillControl(
+                    options: LimitAlertThreshold.allCases,
+                    selection: settings.limitAlertThreshold,
+                    title: { $0.title },
+                    onSelect: { threshold in actions.updateDraft { $0.limitAlertThreshold = threshold } }
+                )
+            }
+
+            SettingsGroup(label: "When idle") {
+                SegmentedPillControl(
+                    options: IdleNotchMode.allCases,
+                    selection: settings.idleMode,
+                    title: { $0.title },
+                    onSelect: { idle in actions.updateDraft { $0.idleMode = idle } }
+                )
+            }
+
+            Text("⌃⌥N toggle · ← → agents · Space pin · Esc close")
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(Color.white.opacity(0.40))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .padding(.top, 2)
+        }
     }
 }
 
-// MARK: - Attention alerts
+struct SettingsGroup<Content: View>: View {
+    let label: String
+    @ViewBuilder var content: Content
 
-/// Rows that drop below the notch when an agent needs a permission or an
-/// answer. Clicking a row jumps to the agent's window (through makiwm when it
-/// runs); × dismisses it. A prompt the agent's hook is holding for the notch
-/// (opt-in) gets Allow once / Deny instead, with exactly what it asked for.
-struct AlertStack: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(Color.white.opacity(0.55))
+            content
+        }
+    }
+}
+
+struct SegmentedPillControl<Option: Hashable>: View {
+    let options: [Option]
+    let selection: Option
+    let title: (Option) -> String
+    let onSelect: (Option) -> Void
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(options, id: \.self) { opt in
+                let selected = opt == selection
+                Button {
+                    onSelect(opt)
+                } label: {
+                    Text(title(opt))
+                        .font(.system(size: 11.5, weight: selected ? .medium : .regular))
+                        .foregroundStyle(Color.white.opacity(selected ? 0.96 : 0.62))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 27)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(selected ? Color.white.opacity(0.22) : Color.clear)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                .fill(Color.white.opacity(0.07))
+        )
+    }
+}
+
+struct TokenCostsTab: View {
+    let items: [ModelRingItem]
+    let settings: SidebarSettings
+    let actions: NotchActions
+
+    @State private var showUnitPrices = false
+    @State private var showEditRates = false
+
+    private var totals: SidebarTotals { SidebarTotals(items: items) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                Text("Model").frame(maxWidth: .infinity, alignment: .leading)
+                Text("Used").frame(width: 38, alignment: .trailing)
+                Text("Spent").frame(width: 52, alignment: .trailing)
+                Text("Left").frame(width: 52, alignment: .trailing)
+            }
+            .font(.system(size: 10.5))
+            .foregroundStyle(Color.white.opacity(0.44))
+
+            VStack(spacing: 8) {
+                ForEach(items) { item in
+                    HStack(spacing: 6) {
+                        HStack(spacing: 7) {
+                            ProviderMark(provider: item.provider, color: item.provider.ringColor)
+                                .frame(width: 14, height: 14)
+                            Text(item.name)
+                                .foregroundStyle(Color.white.opacity(0.92))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Text("\(item.usedPct)%")
+                            .foregroundStyle(Color.white.opacity(0.88))
+                            .frame(width: 38, alignment: .trailing)
+                        Text(item.formattedSpent(currency: settings.currency))
+                            .foregroundStyle(Color.white.opacity(0.92))
+                            .frame(width: 52, alignment: .trailing)
+                        Text(item.formattedLeft(currency: settings.currency))
+                            .foregroundStyle(Color.white.opacity(0.92))
+                            .frame(width: 52, alignment: .trailing)
+                    }
+                    .font(.system(size: 11.5))
+                    .monospacedDigit()
+                }
+            }
+
+            Rectangle()
+                .fill(Color.white.opacity(0.12))
+                .frame(height: 0.5)
+                .padding(.vertical, 1)
+
+            HStack(spacing: 6) {
+                Text("Total")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("\(totals.usedPct)%")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(width: 38, alignment: .trailing)
+                Text(ModelRingItem.formatMoney(totals.spent, currency: settings.currency))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 52, alignment: .trailing)
+                Text(ModelRingItem.formatMoney(totals.left, currency: settings.currency))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 52, alignment: .trailing)
+            }
+            .monospacedDigit()
+
+            Text(
+                settings.dataSource == .demo
+                    ? "Demo estimates use sample rates by default."
+                    : "Estimated from local transcripts · \(settings.period.title.lowercased())."
+            )
+            .font(.system(size: 10))
+            .foregroundStyle(Color.white.opacity(0.42))
+
+            Rectangle()
+                .fill(Color.white.opacity(0.10))
+                .frame(height: 0.5)
+
+            DisclosureRow(
+                title: "Token usage and unit prices",
+                isExpanded: $showUnitPrices,
+                onToggle: { syncExpansion(unit: $0, edit: showEditRates) }
+            ) {
+                VStack(spacing: 5) {
+                    ForEach(items) { item in
+                        HStack {
+                            Text(item.name)
+                                .lineLimit(1)
+                                .foregroundStyle(Color.white.opacity(0.75))
+                            Spacer()
+                            Text(ModelRingItem.formatTokens(item.tokens) + " tok")
+                                .foregroundStyle(Color.white.opacity(0.60))
+                            if item.inputRate > 0 || item.outputRate > 0 {
+                                Text(
+                                    String(
+                                        format: "%@%.2f/%@%.0f",
+                                        settings.currency.symbol, item.inputRate,
+                                        settings.currency.symbol, item.outputRate)
+                                )
+                                .foregroundStyle(Color.white.opacity(0.45))
+                            }
+                        }
+                        .font(.system(size: 10.5))
+                        .monospacedDigit()
+                    }
+                }
+                .padding(.top, 4)
+            }
+
+            Rectangle()
+                .fill(Color.white.opacity(0.10))
+                .frame(height: 0.5)
+
+            DisclosureRow(
+                title: "Edit rates and token mix",
+                isExpanded: $showEditRates,
+                onToggle: { syncExpansion(unit: showUnitPrices, edit: $0) }
+            ) {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack {
+                        Text("Currency")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Color.white.opacity(0.55))
+                        Spacer()
+                        HStack(spacing: 4) {
+                            ForEach(CurrencySymbol.allCases, id: \.self) { cur in
+                                Button {
+                                    actions.updateDraft { $0.currency = cur }
+                                } label: {
+                                    Text(cur.label)
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(settings.currency == cur ? .white : .white.opacity(0.55))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(
+                                            Capsule().fill(
+                                                settings.currency == cur
+                                                    ? Color.white.opacity(0.22) : Color.white.opacity(0.07))
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    ForEach(items) { item in
+                        HStack(spacing: 6) {
+                            Text(item.name)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Color.white.opacity(0.75))
+                                .lineLimit(1)
+                            Spacer()
+                            let daily = settings.dailyBudget(for: item.id)
+                            Text("\(ModelRingItem.formatMoney(daily, currency: settings.currency))/d")
+                                .font(.system(size: 10.5))
+                                .monospacedDigit()
+                                .foregroundStyle(Color.white.opacity(0.85))
+                            Button {
+                                actions.updateDraft { d in d.dailyBudgets[item.id] = max(1, daily - 1) }
+                            } label: {
+                                Image(systemName: "minus")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .frame(width: 18, height: 18)
+                                    .background(Circle().fill(Color.white.opacity(0.12)))
+                            }
+                            .buttonStyle(.plain)
+                            Button {
+                                actions.updateDraft { d in d.dailyBudgets[item.id] = daily + 1 }
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .frame(width: 18, height: 18)
+                                    .background(Circle().fill(Color.white.opacity(0.12)))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .foregroundStyle(.white)
+                    }
+                }
+                .padding(.top, 4)
+            }
+        }
+    }
+
+    private func syncExpansion(unit: Bool, edit: Bool) {
+        if unit && edit {
+            if !showUnitPrices { showEditRates = false } else { showUnitPrices = false }
+        }
+        actions.setDisclosureExpanded(unit || edit)
+    }
+}
+
+struct DisclosureRow<Content: View>: View {
+    let title: String
+    @Binding var isExpanded: Bool
+    let onToggle: (Bool) -> Void
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Button {
+                let next = !isExpanded
+                withAnimation(Motion.standard) { isExpanded = next }
+                onToggle(next)
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "arrowtriangle.right.fill")
+                        .font(.system(size: 7.5))
+                        .foregroundStyle(Color.white.opacity(0.8))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    Text(title)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.white.opacity(0.88))
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                content
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+}
+
+// MARK: - Top-Notch Attention Alerts & Banners
+
+struct TopAlertStack: View {
     let alerts: [NotchFeed.Attention]
     let actions: NotchActions
     let notchHeight: CGFloat
 
     var body: some View {
-        VStack(spacing: 0) {
-            Spacer().frame(height: notchHeight + 6)
+        VStack(spacing: 7) {
+            Spacer().frame(height: notchHeight + 4)
             ForEach(alerts) { a in
-                Group {
-                    if a.canDecide {
-                        DecisionRow(
-                            alert: a, focus: { actions.focus(a) }, dismiss: { actions.dismiss(a) },
-                            decide: { allow, done in actions.decide(a, allow, done) })
-                    } else {
-                        AlertRow(alert: a, focus: { actions.focus(a) }, dismiss: { actions.dismiss(a) })
-                    }
+                if a.canDecide {
+                    CompactDecisionRow(
+                        alert: a,
+                        focus: { actions.focus(a) },
+                        dismiss: { actions.dismiss(a) },
+                        decide: { allow, done in actions.decide(a, allow, done) }
+                    )
+                } else {
+                    CompactAlertRow(
+                        alert: a,
+                        focus: { actions.focus(a) },
+                        dismiss: { actions.dismiss(a) }
+                    )
                 }
-                .frame(height: CGFloat(a.slots) * NotchMode.alertRowHeight)
-                .transition(.move(edge: .top).combined(with: .opacity))
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, NotchMode.alertPadding)
+        .padding(.horizontal, TopNotchMetrics.alertFlare + 10)
+        .padding(.bottom, 10)
     }
 }
 
-struct AlertRow: View {
+struct TopBannerStack: View {
+    let alerts: [LimitAlert]
+    let notchHeight: CGFloat
+
+    var body: some View {
+        VStack(spacing: 7) {
+            Spacer().frame(height: notchHeight + 4)
+            ForEach(alerts) { item in
+                CompactLimitBanner(alert: item)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, TopNotchMetrics.alertFlare + 10)
+        .padding(.bottom, 10)
+    }
+}
+
+private struct CompactAlertRow: View {
     let alert: NotchFeed.Attention
     let focus: () -> Void
     let dismiss: () -> Void
     @State private var hover = false
-    @Environment(\.notchTheme) private var t
 
     var body: some View {
-        HStack(spacing: 8) {
+        let accent = ModelProvider(raw: alert.source).ringColor
+        HStack(spacing: 10) {
+            ProviderMark(provider: ModelProvider(raw: alert.source), color: accent)
+                .frame(width: 17, height: 17)
             Button(action: focus) {
-                HStack(spacing: 10) {
-                    AccentBar(color: t.yellow)
-                    AgentLogo(source: alert.source)
-                        .frame(width: 26, height: 26)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(alert.text)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(t.fg)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        HStack(spacing: 4) {
-                            Text(AgentLogo.name(for: alert.source))
-                            if !alert.project.isEmpty {
-                                Text("·")
-                                Text(alert.project)
-                            }
-                            Text("·")
-                            SinceText(ms: alert.since)
-                        }
-                        .font(t.mono(9.5))
-                        .foregroundStyle(t.fgDim)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(alert.text)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
                         .lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text(Agents.name(for: alert.source))
+                        if !alert.project.isEmpty {
+                            Text("·")
+                            Text(alert.project)
+                        }
+                        Text("·")
+                        SinceText(ms: alert.since)
                     }
-                    Spacer(minLength: 0)
-                    Text(alert.kind == "question" ? "Question" : "Permission")
-                        .font(t.mono(9, .bold))
-                        .foregroundStyle(t.yellow)
-                        .padding(.horizontal, 6)
-                        .frame(height: 18)
-                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(t.yellow.opacity(0.14)))
-                    if alert.hostApp != nil || (alert.hostAppPid ?? 0) > 0 {
-                        Image(systemName: "arrow.up.forward")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(hover ? t.fg : t.faint)
-                    }
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.5))
+                    .lineLimit(1)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
-            .help(alert.hostApp.map { "Switch to " + URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? alert.text)
-            .accessibilityLabel("\(AgentLogo.name(for: alert.source)) \(alert.kind == "question" ? "asks" : "wants permission"): \(alert.text)")
-            .accessibilityHint("Switches to the agent's window")
+
+            Text(alert.kind == "question" ? "Question" : "Permission")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(accent)
+                .padding(.horizontal, 8)
+                .frame(height: 20)
+                .background(Capsule().fill(accent.opacity(0.15)))
 
             Button(action: dismiss) {
                 Image(systemName: "xmark")
                     .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(t.fgDim)
+                    .foregroundStyle(Color.white.opacity(0.75))
                     .frame(width: 20, height: 20)
-                    .background(Circle().fill(t.veil2))
-                    .contentShape(Circle())
+                    .background(Circle().fill(Color.white.opacity(0.12)))
             }
             .buttonStyle(.plain)
-            .help("Dismiss")
-            .accessibilityLabel("Dismiss")
-            .padding(.trailing, 8)
         }
-        .frame(maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: NotchTheme.islandRadius, style: .continuous).fill(hover ? t.veil2 : t.veil))
-        .overlay(RoundedRectangle(cornerRadius: NotchTheme.islandRadius, style: .continuous).strokeBorder(t.edge, lineWidth: 1))
-        .padding(.vertical, NotchMode.alertRowGap)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(hover ? 0.11 : 0.07))
+        )
+        .onHover { h in withAnimation(Motion.micro) { hover = h } }
     }
 }
 
-/// A permission prompt the notch can answer: who asks, the exact tool and
-/// command or file, and Allow once / Deny. Clicking the title still jumps to
-/// the agent; × only hides the row (the agent's own prompt follows when the
-/// wait ends).
-struct DecisionRow: View {
+private struct CompactDecisionRow: View {
     let alert: NotchFeed.Attention
     let focus: () -> Void
     let dismiss: () -> Void
     let decide: (_ allow: Bool, _ done: @escaping @MainActor (Bool) -> Void) -> Void
     @State private var busy = false
     @State private var missed = false
-    @Environment(\.notchTheme) private var t
-
-    private var agent: String { AgentLogo.name(for: alert.source) }
-    private var tool: String { alert.tool ?? "a tool" }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            AccentBar(color: t.yellow)
-            AgentLogo(source: alert.source)
-                .frame(width: 26, height: 26)
-                .padding(.top, 9)
-            VStack(alignment: .leading, spacing: 3) {
+        let accent = ModelProvider(raw: alert.source).ringColor
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                ProviderMark(provider: ModelProvider(raw: alert.source), color: accent)
+                    .frame(width: 15, height: 15)
                 Button(action: focus) {
-                    Text("\(agent) wants to use \(tool)")
+                    Text("\(Agents.name(for: alert.source)) wants to use \(alert.tool ?? "a tool")")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(t.fg)
+                        .foregroundStyle(.white)
                         .lineLimit(1)
-                        .truncationMode(.middle)
                 }
                 .buttonStyle(.plain)
-                .help("Switch to the agent")
-                HStack(spacing: 4) {
-                    if missed {
-                        Text("No longer waiting. Answer in the agent.").foregroundStyle(t.yellow)
-                    } else {
-                        if !alert.project.isEmpty {
-                            Text(alert.project)
-                            Text("·")
-                        }
-                        SinceText(ms: alert.since)
-                        if let by = alert.decideBy {
-                            Text("·")
-                            LeftText(ms: by)
-                        }
+                Spacer()
+                if let by = alert.decideBy, !missed {
+                    LeftText(ms: by)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.45))
+                }
+                Button(action: dismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(Color.white.opacity(0.75))
+                        .frame(width: 18, height: 18)
+                        .background(Circle().fill(Color.white.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+            }
+            if let detail = alert.detail, !detail.isEmpty {
+                Text(detail)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.9))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(Color.white.opacity(0.08))
+                    )
+            }
+            if missed {
+                Text("No longer waiting. Answer in the agent.")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.yellow)
+            } else {
+                HStack(spacing: 8) {
+                    Button {
+                        answer(true)
+                    } label: {
+                        Text("Allow once")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity, minHeight: 26)
+                            .background(Capsule().fill(Color.white))
                     }
-                }
-                .font(t.mono(9.5))
-                .foregroundStyle(t.fgDim)
-                .lineLimit(1)
-                if let detail = alert.detail, !detail.isEmpty {
-                    // In full, never truncated: canDecide only allows text that fits.
-                    Text(detail)
-                        .font(t.mono(9.5))
-                        .foregroundStyle(t.fg)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: NotchTheme.controlRadius, style: .continuous).fill(t.veil2))
-                        .accessibilityLabel("\(tool): \(detail)")
+                    .buttonStyle(.plain)
+                    .disabled(busy)
+
+                    Button {
+                        answer(false)
+                    } label: {
+                        Text("Deny")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .frame(maxWidth: .infinity, minHeight: 26)
+                            .background(Capsule().fill(Color.white.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy)
                 }
             }
-            .padding(.vertical, 8)
-            VStack(spacing: 5) {
-                DecisionButton(label: "Allow once", color: t.green, disabled: busy || missed) { answer(true) }
-                DecisionButton(label: "Deny", color: t.red, disabled: busy || missed) { answer(false) }
-                Spacer(minLength: 0)
-            }
-            .padding(.top, 8)
-            Button(action: dismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(t.fgDim)
-                    .frame(width: 20, height: 20)
-                    .background(Circle().fill(t.veil2))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help("Hide (the agent will ask again in its own window)")
-            .accessibilityLabel("Hide")
-            .padding(.top, 8)
-            .padding(.trailing, 8)
         }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(RoundedRectangle(cornerRadius: NotchTheme.islandRadius, style: .continuous).fill(t.veil))
-        .overlay(RoundedRectangle(cornerRadius: NotchTheme.islandRadius, style: .continuous).strokeBorder(t.edge, lineWidth: 1))
-        .padding(.vertical, NotchMode.alertRowGap)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(agent) wants permission to use \(tool)")
+        .padding(11)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(0.07))
+        )
     }
 
     private func answer(_ allow: Bool) {
@@ -1276,37 +1968,293 @@ struct DecisionRow: View {
     }
 }
 
-/// Allow once / Deny: tinted with the answer's color, filled on hover.
-struct DecisionButton: View {
-    let label: String
-    let color: Color
-    let disabled: Bool
-    let action: () -> Void
-    @State private var hover = false
+private struct CompactLimitBanner: View {
+    let alert: LimitAlert
+    @State private var remaining: CGFloat = 1
     @Environment(\.notchTheme) private var t
 
     var body: some View {
-        Button(action: action) {
-            Text(label)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(hover && !disabled ? t.onAccent : color)
-                .frame(width: 76, height: 22)
-                .background(
-                    RoundedRectangle(cornerRadius: NotchTheme.controlRadius, style: .continuous)
-                        .fill(hover && !disabled ? color : color.opacity(0.14))
-                )
-                .contentShape(RoundedRectangle(cornerRadius: NotchTheme.controlRadius, style: .continuous))
+        let accent: Color = {
+            switch alert.kind {
+            case .finished, .limitReset: return ModelProvider.gemini.ringColor
+            case .limit: return t.limitColor(alert.threshold)
+            }
+        }()
+        HStack(spacing: 10) {
+            ProviderMark(provider: ModelProvider(raw: alert.source), color: accent)
+                .frame(width: 18, height: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(alert.title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(alert.subtitle)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.5))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Text(alert.kind == .limit ? "\(alert.pct)%" : alert.badge)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(accent)
+                .padding(.horizontal, 9)
+                .frame(height: 22)
+                .background(Capsule().fill(accent.opacity(0.16)))
         }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .opacity(disabled ? 0.5 : 1)
-        .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
-        .help(label)
-        .accessibilityLabel(label)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(alignment: .bottomLeading) {
+            GeometryReader { g in
+                accent.opacity(0.75)
+                    .frame(width: max(0, g.size.width * remaining), height: 2)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+        }
+        .background(Color.white.opacity(0.07))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onAppear {
+            guard !alert.isPreview else { return }
+            withAnimation(.linear(duration: alert.lifetime)) { remaining = 0 }
+        }
     }
 }
 
-/// "25s left" until a held prompt goes back to the agent, ticking.
+// MARK: - Crisp Vector Coding Tool Logos
+
+struct ProviderMark: View {
+    let provider: ModelProvider
+    var color: Color = .white
+
+    var body: some View {
+        switch provider {
+        case .openai:
+            OpenAIMark(color: color)
+        case .claude:
+            ClaudeStarburstMark(color: color)
+        case .gemini:
+            AntigravityArchMark(color: color)
+        case .copilot:
+            CopilotVisorMark(color: color)
+        case .opencode:
+            OpenCodeSquareMark(color: color)
+        case .jcode:
+            JcodeBoltMark(color: color)
+        case .other:
+            Image(systemName: "sparkles")
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .foregroundStyle(color)
+                .padding(2)
+        }
+    }
+}
+
+private struct OpenAIMark: View {
+    let color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            let cx = size.width / 2
+            let cy = size.height / 2
+            let r = min(size.width, size.height) * 0.44
+            let lw = max(1.1, min(size.width, size.height) * 0.085)
+            let petalR = r * 0.48
+            let offset = r * 0.40
+            for i in 0..<6 {
+                let angle = Double(i) * (.pi / 3.0) - .pi / 2.0
+                var sub = ctx
+                sub.translateBy(x: cx, y: cy)
+                sub.rotate(by: .radians(angle))
+                var path = Path()
+                let arcCenter = CGPoint(x: 0, y: -offset)
+                path.addArc(
+                    center: arcCenter, radius: petalR,
+                    startAngle: .degrees(-150), endAngle: .degrees(35), clockwise: false)
+                path.addLine(to: CGPoint(x: -petalR * 0.15, y: offset * 0.48))
+                sub.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Anthropic Claude 12-spoke organic starburst mark.
+private struct ClaudeStarburstMark: View {
+    let color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            let cx = size.width / 2
+            let cy = size.height / 2
+            let rOuter = min(size.width, size.height) * 0.47
+            let rInner = rOuter * 0.14
+            let rays = 12
+            let lw = max(1.2, min(size.width, size.height) * 0.095)
+            for i in 0..<rays {
+                let angle = (Double(i) / Double(rays)) * 2.0 * .pi - .pi / 2.0
+                let len = (i % 2 == 0) ? rOuter : rOuter * 0.80
+                var ray = Path()
+                ray.move(to: CGPoint(x: cx + CGFloat(cos(angle)) * rInner, y: cy + CGFloat(sin(angle)) * rInner))
+                ray.addLine(to: CGPoint(x: cx + CGFloat(cos(angle)) * len, y: cy + CGFloat(sin(angle)) * len))
+                ctx.stroke(ray, with: .color(color), style: StrokeStyle(lineWidth: lw, lineCap: .round))
+            }
+            let core = CGRect(x: cx - rInner * 1.2, y: cy - rInner * 1.2, width: rInner * 2.4, height: rInner * 2.4)
+            ctx.fill(Path(ellipseIn: core), with: .color(color))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Google Antigravity's sculpted floating A-arch mark.
+private struct AntigravityArchMark: View {
+    let color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width
+            let h = size.height
+
+            // Sculpted rounded A-arch ribbon sweeping up to a smooth apex and flaring outward
+            var arch = Path()
+            arch.move(to: CGPoint(x: w * 0.14, y: h * 0.86))
+            arch.addCurve(
+                to: CGPoint(x: w * 0.50, y: h * 0.12),
+                control1: CGPoint(x: w * 0.24, y: h * 0.58),
+                control2: CGPoint(x: w * 0.37, y: h * 0.12)
+            )
+            arch.addCurve(
+                to: CGPoint(x: w * 0.86, y: h * 0.86),
+                control1: CGPoint(x: w * 0.63, y: h * 0.12),
+                control2: CGPoint(x: w * 0.76, y: h * 0.58)
+            )
+            arch.addCurve(
+                to: CGPoint(x: w * 0.71, y: h * 0.86),
+                control1: CGPoint(x: w * 0.83, y: h * 0.90),
+                control2: CGPoint(x: w * 0.74, y: h * 0.90)
+            )
+            arch.addCurve(
+                to: CGPoint(x: w * 0.50, y: h * 0.44),
+                control1: CGPoint(x: w * 0.64, y: h * 0.66),
+                control2: CGPoint(x: w * 0.58, y: h * 0.44)
+            )
+            arch.addCurve(
+                to: CGPoint(x: w * 0.29, y: h * 0.86),
+                control1: CGPoint(x: w * 0.42, y: h * 0.44),
+                control2: CGPoint(x: w * 0.36, y: h * 0.66)
+            )
+            arch.addCurve(
+                to: CGPoint(x: w * 0.14, y: h * 0.86),
+                control1: CGPoint(x: w * 0.26, y: h * 0.90),
+                control2: CGPoint(x: w * 0.17, y: h * 0.90)
+            )
+            arch.closeSubpath()
+
+            ctx.fill(arch, with: .color(color))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// GitHub Copilot aviator visor silhouette with twin vertical eyes.
+private struct CopilotVisorMark: View {
+    let color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width
+            let h = size.height
+            let lw = max(1.2, min(w, h) * 0.095)
+
+            // Upper brow arc (aviator helmet brim)
+            var brow = Path()
+            brow.move(to: CGPoint(x: w * 0.14, y: h * 0.48))
+            brow.addCurve(
+                to: CGPoint(x: w * 0.50, y: h * 0.20),
+                control1: CGPoint(x: w * 0.18, y: h * 0.26),
+                control2: CGPoint(x: w * 0.34, y: h * 0.20)
+            )
+            brow.addCurve(
+                to: CGPoint(x: w * 0.86, y: h * 0.48),
+                control1: CGPoint(x: w * 0.66, y: h * 0.20),
+                control2: CGPoint(x: w * 0.82, y: h * 0.26)
+            )
+            ctx.stroke(brow, with: .color(color), style: StrokeStyle(lineWidth: lw, lineCap: .round))
+
+            // Rounded visor frame
+            let visorRect = CGRect(x: w * 0.12, y: h * 0.38, width: w * 0.76, height: h * 0.44)
+            let visor = Path(roundedRect: visorRect, cornerRadius: h * 0.19)
+            ctx.stroke(visor, with: .color(color), style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
+
+            // Twin vertical pill eyes
+            let eyeW = w * 0.105
+            let eyeH = h * 0.20
+            let eyeY = h * 0.50
+            let leftEye = Path(roundedRect: CGRect(x: w * 0.35 - eyeW / 2, y: eyeY, width: eyeW, height: eyeH), cornerRadius: eyeW / 2)
+            let rightEye = Path(roundedRect: CGRect(x: w * 0.65 - eyeW / 2, y: eyeY, width: eyeW, height: eyeH), cornerRadius: eyeW / 2)
+            ctx.fill(leftEye, with: .color(color))
+            ctx.fill(rightEye, with: .color(color))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// OpenCode's nested geometric square monogram.
+private struct OpenCodeSquareMark: View {
+    let color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width
+            let h = size.height
+            let lw = max(1.4, min(w, h) * 0.13)
+            let outer = CGRect(x: w * 0.16, y: h * 0.16, width: w * 0.68, height: h * 0.68)
+            ctx.stroke(
+                Path(roundedRect: outer, cornerRadius: w * 0.12),
+                with: .color(color),
+                style: StrokeStyle(lineWidth: lw, lineJoin: .round)
+            )
+            let inner = CGRect(x: w * 0.36, y: h * 0.40, width: w * 0.28, height: h * 0.28)
+            ctx.fill(Path(roundedRect: inner, cornerRadius: w * 0.05), with: .color(color.opacity(0.65)))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// jcode's crisp lightning bolt mark.
+private struct JcodeBoltMark: View {
+    let color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width
+            let h = size.height
+            var bolt = Path()
+            bolt.move(to: CGPoint(x: w * 0.58, y: h * 0.10))
+            bolt.addLine(to: CGPoint(x: w * 0.22, y: h * 0.54))
+            bolt.addLine(to: CGPoint(x: w * 0.49, y: h * 0.54))
+            bolt.addLine(to: CGPoint(x: w * 0.40, y: h * 0.90))
+            bolt.addLine(to: CGPoint(x: w * 0.78, y: h * 0.44))
+            bolt.addLine(to: CGPoint(x: w * 0.51, y: h * 0.44))
+            bolt.closeSubpath()
+            ctx.fill(bolt, with: .color(color))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Helpers & Environment Keys
+
+struct NotchStillKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var notchStill: Bool {
+        get { self[NotchStillKey.self] }
+        set { self[NotchStillKey.self] = newValue }
+    }
+}
+
 struct LeftText: View {
     let ms: Int64
     var body: some View {
@@ -1317,7 +2265,6 @@ struct LeftText: View {
     }
 }
 
-/// "12s ago", ticking.
 struct SinceText: View {
     let ms: Int64
     var body: some View {
@@ -1325,141 +2272,6 @@ struct SinceText: View {
             let s = max(0, Int(ctx.date.timeIntervalSince1970) - Int(ms / 1000))
             Text(s < 60 ? "\(s)s ago" : s < 3600 ? "\(s / 60)m ago" : "\(s / 3600)h ago")
                 .monospacedDigit()
-        }
-    }
-}
-
-// MARK: - Agent logos
-
-/// The agent's real logo: the icon of the installed Claude / Antigravity app,
-/// falling back to vibe-rpc's own art for that agent.
-struct AgentLogo: View {
-    let source: String
-
-    var body: some View {
-        Image(nsImage: AgentLogo.image(for: source))
-            .resizable()
-            .interpolation(.high)
-            .aspectRatio(contentMode: .fit)
-    }
-
-    private static var cache: [String: NSImage] = [:]
-
-    static func name(for source: String) -> String { Agents.name(for: source) }
-
-    static func image(for source: String) -> NSImage {
-        if let img = cache[source] { return img }
-        if source == "codex" {
-            let result = codexImage()
-            cache[source] = result
-            return result
-        }
-        if source == "copilot" {
-            let result = copilotImage()
-            cache[source] = result
-            return result
-        }
-        if source == "jcode" {
-            let result = jcodeImage()
-            cache[source] = result
-            return result
-        }
-        if source == "opencode" {
-            let result = openCodeImage()
-            cache[source] = result
-            return result
-        }
-        let bundleID = source == "claude" ? "com.anthropic.claudefordesktop" : "com.google.antigravity"
-        var img: NSImage?
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            img = NSWorkspace.shared.icon(forFile: url.path)
-        }
-        if img == nil {
-            let gif = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".vibe-rpc/gifs/\(source == "claude" ? "claude" : "agy")-idle.gif")
-            img = NSImage(contentsOf: gif)
-        }
-        let result = img ?? NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil) ?? NSImage()
-        cache[source] = result
-        return result
-    }
-}
-
-extension AgentLogo {
-    /// OpenCode is a CLI: use its desktop app's icon if installed, otherwise a
-    /// neutral code tile.
-    static func openCodeImage() -> NSImage {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "ai.opencode.desktop") {
-            return NSWorkspace.shared.icon(forFile: url.path)
-        }
-        let size = NSSize(width: 64, height: 64)
-        return NSImage(size: size, flipped: false) { rect in
-            NSColor(white: 0.16, alpha: 1).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14).fill()
-            if let sym = NSImage(systemSymbolName: "chevron.left.forwardslash.chevron.right", accessibilityDescription: "OpenCode"),
-                let tinted = sym.withSymbolConfiguration(.init(pointSize: 26, weight: .bold).applying(.init(paletteColors: [.white])))
-            {
-                let s = tinted.size
-                tinted.draw(in: NSRect(x: (rect.width - s.width) / 2, y: (rect.height - s.height) / 2, width: s.width, height: s.height))
-            }
-            return true
-        }
-    }
-}
-
-extension AgentLogo {
-    /// jcode runs in a terminal: a warm rust-slate tile with a lightning bolt.
-    static func jcodeImage() -> NSImage {
-        let size = NSSize(width: 64, height: 64)
-        return NSImage(size: size, flipped: false) { rect in
-            NSColor(red: 0.21, green: 0.13, blue: 0.10, alpha: 1).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14).fill()
-            if let sym = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "jcode"),
-                let tinted = sym.withSymbolConfiguration(
-                    .init(pointSize: 28, weight: .bold).applying(.init(paletteColors: [NSColor(red: 0.98, green: 0.75, blue: 0.14, alpha: 1)])))
-            {
-                let sz = tinted.size
-                tinted.draw(in: NSRect(x: (rect.width - sz.width) / 2, y: (rect.height - sz.height) / 2, width: sz.width, height: sz.height))
-            }
-            return true
-        }
-    }
-
-    /// Copilot CLI runs in a terminal, so there's no app icon: a slate tile
-    /// with an airplane (original art, not GitHub's mark).
-    static func copilotImage() -> NSImage {
-        let size = NSSize(width: 64, height: 64)
-        return NSImage(size: size, flipped: false) { rect in
-            NSColor(red: 0.13, green: 0.16, blue: 0.21, alpha: 1).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14).fill()
-            if let sym = NSImage(systemSymbolName: "airplane", accessibilityDescription: "Copilot"),
-                let tinted = sym.withSymbolConfiguration(.init(pointSize: 26, weight: .bold).applying(.init(paletteColors: [.white])))
-            {
-                let sz = tinted.size
-                tinted.draw(in: NSRect(x: (rect.width - sz.width) / 2, y: (rect.height - sz.height) / 2, width: sz.width, height: sz.height))
-            }
-            return true
-        }
-    }
-
-    /// Codex: the desktop app's icon if installed, otherwise a "{ }" tile.
-    static func codexImage() -> NSImage {
-        for id in ["com.openai.codex", "com.openai.chatgpt.codex"] {
-            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-                return NSWorkspace.shared.icon(forFile: url.path)
-            }
-        }
-        let size = NSSize(width: 64, height: 64)
-        return NSImage(size: size, flipped: false) { rect in
-            NSColor(red: 0.16, green: 0.13, blue: 0.24, alpha: 1).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14).fill()
-            if let sym = NSImage(systemSymbolName: "curlybraces", accessibilityDescription: "Codex"),
-                let tinted = sym.withSymbolConfiguration(.init(pointSize: 28, weight: .bold).applying(.init(paletteColors: [.white])))
-            {
-                let sz = tinted.size
-                tinted.draw(in: NSRect(x: (rect.width - sz.width) / 2, y: (rect.height - sz.height) / 2, width: sz.width, height: sz.height))
-            }
-            return true
         }
     }
 }

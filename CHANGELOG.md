@@ -3,6 +3,12 @@
 vibe-rpc's releases, newest first. Generated with [git-cliff](https://git-cliff.org) from the
 commit history (`git cliff -o CHANGELOG.md`).
 
+## 2.12.1 (2026-12-17)
+
+### VibeNotch
+
+- VibeNotch: add Claude Duet sign-in, dollar usage rows, and live notifications
+
 ## 2.12.0 (2026-12-17)
 
 ### Features
@@ -61,6 +67,7 @@ commit history (`git cliff -o CHANGELOG.md`).
   - EnsurePrivateDir refuses symlinks and folders owned by another user.
   - WriteFileAtomic writes through os.CreateTemp (random name, O_EXCL).
 - Notify: pass Windows toast text through the environment, not the script
+- Paths: expect per-uid state dir on shared /tmp in TestDefaults
 
 ### Fixes
 

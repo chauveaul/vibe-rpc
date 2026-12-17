@@ -3,6 +3,12 @@
 vibe-rpc's releases, newest first. Generated with [git-cliff](https://git-cliff.org) from the
 commit history (`git cliff -o CHANGELOG.md`).
 
+## 2.13.0 (2026-12-17)
+
+### VibeNotch
+
+- Scanner & VibeNotch: count Claude Duet spend and estimated tokens in totals
+
 ## 2.12.2 (2026-12-17)
 
 ### VibeNotch

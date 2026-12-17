@@ -79,6 +79,12 @@ struct NotchActions {
     var updateDraft: @MainActor (_ mutate: @escaping (inout SidebarSettings) -> Void) -> Void = { _ in }
     var saveSettings: @MainActor () -> Void = {}
     var setDisclosureExpanded: @MainActor (_ expanded: Bool) -> Void = { _ in }
+    var connectDuet: @MainActor () -> Void = {}
+    var refreshDuet: @MainActor () -> Void = {}
+    var signOutDuet: @MainActor () -> Void = {}
+    var openDuet: @MainActor () -> Void = {}
+    var openBanner: @MainActor (LimitAlert) -> Void = { _ in }
+    var dismissBanner: @MainActor (_ id: String) -> Void = { _ in }
 
     var open: @MainActor (_ page: String) -> Void = { _ in }
     var pauseToggle: @MainActor () -> Void = {}
@@ -106,6 +112,9 @@ struct NotchState {
     var problem: String?
     var alerts: [NotchFeed.Attention] = []
     var limitAlerts: [LimitAlert] = []
+    var duetConnected: Bool = false
+    var duetStatusLabel: String = "Not connected"
+    var duetLastUpdated: Date?
 
     var inspectedAgent: AgentRingItem? {
         if let id = inspectedAgentId, let found = agents.first(where: { $0.id == id }) { return found }
@@ -141,6 +150,12 @@ struct NotchRootView: View {
                 Button(controller.settingsOpen ? "Close Notch Settings" : "Notch Settings…") {
                     if controller.mode != .expanded { controller.setMode(.expanded) }
                     controller.toggleSettings()
+                }
+                if controller.claudeDuet.status.isConnected {
+                    Button("Open Claude Duet") { controller.claudeDuet.openInBrowser() }
+                    Button("Refresh Claude Duet") { controller.claudeDuet.refreshNow() }
+                } else {
+                    Button("Connect Claude Duet…") { controller.claudeDuet.openSignInWindow() }
                 }
                 Button("Web Settings…") { controller.open("settings") }
                 Button("Dashboard") { controller.open("serve") }
@@ -218,7 +233,7 @@ struct NotchSilhouette: View {
                     case .alert:
                         TopAlertStack(alerts: state.alerts, actions: actions, notchHeight: g.notchHeight)
                     case .limitAlert:
-                        TopBannerStack(alerts: state.limitAlerts, notchHeight: g.notchHeight)
+                        TopBannerStack(alerts: state.limitAlerts, actions: actions, notchHeight: g.notchHeight)
                     }
                 }
                 .transition(contentTransition)
@@ -626,8 +641,12 @@ struct ExpandedNotchPanel: View {
                                 selectedPool: state.pool(for: inspected),
                                 currency: state.settings.currency,
                                 isPinned: state.pinnedAgentId == inspected.id,
+                                duetConnected: state.duetConnected,
+                                duetLastUpdated: state.duetLastUpdated,
                                 onPin: { actions.togglePin(inspected.id) },
                                 onSelectPool: { pool in actions.selectPool(inspected.id, pool) },
+                                onConnectDuet: actions.connectDuet,
+                                onRefreshDuet: actions.refreshDuet,
                                 onOpenSettings: { actions.open("settings") }
                             )
                             .frame(width: 288)
@@ -856,10 +875,15 @@ struct AgentLimitsInspectorCard: View {
     let selectedPool: String?
     let currency: CurrencySymbol
     let isPinned: Bool
+    var duetConnected: Bool = false
+    var duetLastUpdated: Date?
     let onPin: () -> Void
     let onSelectPool: (String) -> Void
+    var onConnectDuet: () -> Void = {}
+    var onRefreshDuet: () -> Void = {}
     let onOpenSettings: () -> Void
     @State private var hoverPin = false
+    @State private var hoverConnect = false
 
     private var activePool: String {
         selectedPool ?? agent.activePool ?? "gemini"
@@ -937,35 +961,71 @@ struct AgentLimitsInspectorCard: View {
                     }
                 }
             } else {
-                // Claude / Codex / Copilot: generous 5h + Weekly rows with clear remaining % & resets
-                VStack(alignment: .leading, spacing: 8) {
+                // Claude (5h + Weekly + optional Duet/Extra $ rows) / Codex / Copilot
+                let dense = agent.windows.count > 2
+                let anyDollarValue = agent.windows.contains { $0.value != nil }
+                VStack(alignment: .leading, spacing: dense ? 4 : 8) {
                     ForEach(agent.windows) { w in
                         LimitMetricRow(
                             label: w.label,
                             window: w,
                             accent: accent,
                             emphasized: true,
-                            prominent: true
+                            prominent: !dense,
+                            labelWidthOverride: dense ? 52 : nil,
+                            valueWidthOverride: anyDollarValue ? 62 : nil
                         )
                     }
                 }
-                .padding(.top, 2)
+                .padding(.top, dense ? 0 : 2)
             }
 
             Spacer(minLength: 0)
 
-            // Subtle weekly spend/token footer for this agent
-            if agent.weekTokens > 0 || agent.weekCost > 0 {
+            // Subtle weekly spend/token footer + live Duet sync pill or Connect CTA
+            let isClaude = agent.id == "claude"
+            if agent.weekTokens > 0 || agent.weekCost > 0 || isClaude {
                 HStack(spacing: 6) {
-                    Text("7d:")
-                        .foregroundStyle(Color.white.opacity(0.35))
-                    Text(ModelRingItem.formatMoney(agent.weekCost, currency: currency))
-                        .foregroundStyle(Color.white.opacity(0.72))
-                    Text("·")
-                        .foregroundStyle(Color.white.opacity(0.28))
-                    Text("\(ModelRingItem.formatTokens(agent.weekTokens)) tok")
-                        .foregroundStyle(Color.white.opacity(0.55))
-                    Spacer(minLength: 0)
+                    if agent.weekTokens > 0 || agent.weekCost > 0 {
+                        Text("7d:")
+                            .foregroundStyle(Color.white.opacity(0.35))
+                        Text(ModelRingItem.formatMoney(agent.weekCost, currency: currency))
+                            .foregroundStyle(Color.white.opacity(0.72))
+                        Text("·")
+                            .foregroundStyle(Color.white.opacity(0.28))
+                        Text("\(ModelRingItem.formatTokens(agent.weekTokens)) tok")
+                            .foregroundStyle(Color.white.opacity(0.55))
+                    }
+                    Spacer(minLength: 4)
+                    if isClaude {
+                        if duetConnected {
+                            TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                                Button(action: onRefreshDuet) {
+                                    HStack(spacing: 4) {
+                                        Circle()
+                                            .fill(Color.green)
+                                            .frame(width: 5, height: 5)
+                                        Text(duetSyncLabel(now: ctx.date))
+                                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(Color.white.opacity(hoverConnect ? 0.90 : 0.55))
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .onHover { h in withAnimation(Motion.micro) { hoverConnect = h } }
+                                .help("Claude Duet connected — click to refresh now")
+                            }
+                        } else {
+                            Button(action: onConnectDuet) {
+                                Text("Connect Duet →")
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(accent.opacity(hoverConnect ? 1.0 : 0.85))
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { h in withAnimation(Motion.micro) { hoverConnect = h } }
+                            .help("Sign in to claude.ai for Duet dollar usage & notifications")
+                        }
+                    }
                 }
                 .font(.system(size: 10, design: .monospaced))
             }
@@ -979,6 +1039,15 @@ struct AgentLimitsInspectorCard: View {
         )
         .id(agent.id)
         .animation(.easeOut(duration: 0.14), value: agent.id)
+    }
+
+    private func duetSyncLabel(now: Date) -> String {
+        guard let updated = duetLastUpdated else { return "Duet" }
+        let sec = max(0, Int(now.timeIntervalSince(updated)))
+        if sec < 60 { return "Duet · now" }
+        let min = sec / 60
+        if min < 60 { return "Duet · \(min)m" }
+        return "Duet · \(min / 60)h"
     }
 }
 
@@ -1010,10 +1079,14 @@ private struct LimitMetricRow: View {
     let accent: Color
     var emphasized: Bool = true
     var prominent: Bool = false
+    var labelWidthOverride: CGFloat?
+    var valueWidthOverride: CGFloat?
 
     var body: some View {
         let pctInt = Int((min(1, max(0, window.pct)) * 100).rounded())
         let barHeight: CGFloat = prominent ? 5.5 : 4.5
+        let resolvedLabelWidth = labelWidthOverride ?? (prominent ? 46 : 74)
+        let resolvedValueWidth = valueWidthOverride ?? (window.value != nil ? 62 : 32)
         let barColor: Color = {
             if window.pct >= 0.95 { return Color(red: 0.98, green: 0.36, blue: 0.42) }
             if window.pct >= 0.80 { return Color(red: 0.98, green: 0.78, blue: 0.36) }
@@ -1029,7 +1102,7 @@ private struct LimitMetricRow: View {
                 Text(label)
                     .font(.system(size: prominent ? 11 : 10, weight: emphasized ? .medium : .regular))
                     .foregroundStyle(Color.white.opacity(emphasized ? 0.85 : 0.45))
-                    .frame(width: prominent ? 46 : 74, alignment: .leading)
+                    .frame(width: resolvedLabelWidth, alignment: .leading)
                     .lineLimit(1)
 
                 if window.hasPct {
@@ -1069,8 +1142,9 @@ private struct LimitMetricRow: View {
                 Text(window.value ?? "\(pctInt)%")
                     .font(.system(size: prominent ? 11.5 : 10.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(Color.white.opacity(emphasized ? 0.96 : 0.55))
-                    .frame(width: window.value != nil ? 46 : 32, alignment: .trailing)
+                    .frame(width: resolvedValueWidth, alignment: .trailing)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
 
                 Text(AgentLimitBuilder.resetLabel(resetsAt: window.resetsAt, isLong: window.isLong, now: ctx.date))
                     .font(.system(size: 9.5, design: .monospaced))
@@ -1393,8 +1467,13 @@ struct InNotchSettingsView: View {
             }
 
             if state.settingsTab == .sidebar {
-                NotchSettingsTab(settings: state.settings, actions: actions)
-                    .transition(.opacity)
+                NotchSettingsTab(
+                    settings: state.settings,
+                    duetConnected: state.duetConnected,
+                    duetStatusLabel: state.duetStatusLabel,
+                    actions: actions
+                )
+                .transition(.opacity)
             } else {
                 TokenCostsTab(items: state.models, settings: state.settings, actions: actions)
                     .transition(.opacity)
@@ -1423,10 +1502,12 @@ struct InNotchSettingsView: View {
 
 struct NotchSettingsTab: View {
     let settings: SidebarSettings
+    var duetConnected: Bool = false
+    var duetStatusLabel: String = "Not connected"
     let actions: NotchActions
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 8) {
             SettingsGroup(label: "Ring label") {
                 SegmentedPillControl(
                     options: RingDisplayMode.notchOptions,
@@ -1463,12 +1544,61 @@ struct NotchSettingsTab: View {
                 )
             }
 
+            SettingsGroup(label: "Claude Duet (dollar usage & alerts)") {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(duetConnected ? Color.green : ModelProvider.claude.ringColor.opacity(0.65))
+                        .frame(width: 6, height: 6)
+                    Text(duetStatusLabel)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(duetConnected ? 0.88 : 0.60))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if duetConnected {
+                        Button(action: actions.refreshDuet) {
+                            Text("Refresh")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.85))
+                                .padding(.horizontal, 8)
+                                .frame(height: 22)
+                                .background(Capsule().fill(Color.white.opacity(0.14)))
+                        }
+                        .buttonStyle(.plain)
+                        Button(action: actions.signOutDuet) {
+                            Text("Sign out")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.65))
+                                .padding(.horizontal, 8)
+                                .frame(height: 22)
+                                .background(Capsule().fill(Color.white.opacity(0.08)))
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        Button(action: actions.connectDuet) {
+                            Text("Sign in…")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 10)
+                                .frame(height: 22)
+                                .background(Capsule().fill(ModelProvider.claude.ringColor))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 32)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.white.opacity(0.07))
+                )
+            }
+
             Text("⌃⌥N toggle · ← → agents · Space pin · Esc close")
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(Color.white.opacity(0.40))
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
-                .padding(.top, 2)
+                .padding(.top, 1)
         }
     }
 }
@@ -1794,13 +1924,18 @@ struct TopAlertStack: View {
 
 struct TopBannerStack: View {
     let alerts: [LimitAlert]
+    var actions = NotchActions()
     let notchHeight: CGFloat
 
     var body: some View {
         VStack(spacing: 7) {
             Spacer().frame(height: notchHeight + 4)
             ForEach(alerts) { item in
-                CompactLimitBanner(alert: item)
+                CompactLimitBanner(
+                    alert: item,
+                    onOpen: item.actionURL != nil ? { actions.openBanner(item) } : nil,
+                    onDismiss: item.actionURL != nil ? { actions.dismissBanner(item.id) } : nil
+                )
             }
             Spacer(minLength: 0)
         }
@@ -1970,6 +2105,8 @@ private struct CompactDecisionRow: View {
 
 private struct CompactLimitBanner: View {
     let alert: LimitAlert
+    var onOpen: (() -> Void)?
+    var onDismiss: (() -> Void)?
     @State private var remaining: CGFloat = 1
     @Environment(\.notchTheme) private var t
 
@@ -1977,29 +2114,50 @@ private struct CompactLimitBanner: View {
         let accent: Color = {
             switch alert.kind {
             case .finished, .limitReset: return ModelProvider.gemini.ringColor
+            case .duet: return ModelProvider.claude.ringColor
             case .limit: return t.limitColor(alert.threshold)
             }
         }()
         HStack(spacing: 10) {
-            ProviderMark(provider: ModelProvider(raw: alert.source), color: accent)
-                .frame(width: 18, height: 18)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(alert.title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Text(alert.subtitle)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.5))
-                    .lineLimit(1)
+            Button {
+                onOpen?()
+            } label: {
+                HStack(spacing: 10) {
+                    ProviderMark(provider: ModelProvider(raw: alert.source), color: accent)
+                        .frame(width: 18, height: 18)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(alert.title)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(alert.subtitle)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(Color.white.opacity(0.5))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Text(alert.kind == .limit ? "\(alert.pct)%" : alert.badge)
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 9)
+                        .frame(height: 22)
+                        .background(Capsule().fill(accent.opacity(0.16)))
+                }
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: 4)
-            Text(alert.kind == .limit ? "\(alert.pct)%" : alert.badge)
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(accent)
-                .padding(.horizontal, 9)
-                .frame(height: 22)
-                .background(Capsule().fill(accent.opacity(0.16)))
+            .buttonStyle(.plain)
+            .disabled(onOpen == nil)
+
+            if let onDismiss {
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(Color.white.opacity(0.75))
+                        .frame(width: 18, height: 18)
+                        .background(Circle().fill(Color.white.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)

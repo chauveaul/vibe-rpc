@@ -201,13 +201,35 @@ private struct Demo {
                     windows: [NotchFeed.AgentWindow(id: "jc-5h", window: "5h", label: "5h", pct: 0.78, resetsAt: 0)]),
             ]
 
+        let claudeDuetSnap = ClaudeDuetSnapshot(
+            orgName: "Personal",
+            dollarWindows: [
+                DollarUsageWindow(
+                    id: "claude-duet-7d", kind: .duetWeekly, label: "Duet 7d", window: "week",
+                    usedDollars: 142.5, limitDollars: 500, resetsAt: resets(3 * 86_400 + 5 * 3600)),
+                DollarUsageWindow(
+                    id: "claude-duet-24h", kind: .duetDaily, label: "Duet 24h", window: "24h",
+                    usedDollars: 18.2, limitDollars: 75, resetsAt: resets(11 * 3600 + 20 * 60)),
+            ],
+            updatedAt: now
+        )
+        let agWithDuet = ClaudeDuetSnapshot.merge(into: ag, snapshot: claudeDuetSnap)
+        let duetBanner = ClaudeDuetNotification(
+            id: "demo-duet",
+            title: "Morning brief ready",
+            body: "3 PRs reviewed · 1 item needs your approval",
+            url: "https://claude.ai/duet",
+            receivedAt: now
+        ).toBanner()
+
         return [
             ("live", NotchState(mode: .live, geometry: g, agents: ag, models: mo, settings: s, feed: f)),
             (
                 "expanded-claude",
                 NotchState(
-                    mode: .expanded, geometry: g, agents: ag, models: mo,
-                    inspectedAgentId: "claude", pinnedAgentId: "claude", settings: s, feed: f)
+                    mode: .expanded, geometry: g, agents: agWithDuet, models: mo,
+                    inspectedAgentId: "claude", pinnedAgentId: "claude", settings: s, feed: f,
+                    duetConnected: true, duetStatusLabel: "Connected · Personal")
             ),
             (
                 "expanded-agy",
@@ -230,6 +252,7 @@ private struct Demo {
             ("alerts", NotchState(mode: .alert(NotchMode.alertSlots(alerts)), geometry: g, agents: ag, models: mo, settings: s, feed: f, alerts: alerts)),
             ("decide", NotchState(mode: .alert(NotchMode.alertSlots(decide)), geometry: g, agents: ag, models: mo, settings: s, feed: f, alerts: decide)),
             ("limit", NotchState(mode: .limitAlert(1), geometry: g, agents: ag, models: mo, settings: s, feed: f, limitAlerts: [limit])),
+            ("duet-notif", NotchState(mode: .limitAlert(1), geometry: g, agents: agWithDuet, models: mo, settings: s, feed: f, limitAlerts: [duetBanner])),
         ]
     }
 }

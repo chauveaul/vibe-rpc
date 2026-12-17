@@ -344,7 +344,7 @@ public struct NotchFeed: Decodable, Equatable {
         }
     }
 
-    public struct AgentWindow: Decodable, Equatable, Identifiable, Sendable {
+    public struct AgentWindow: Codable, Equatable, Identifiable, Sendable {
         public var id: String
         public var window: String  // "5h" | "week" | "month" | …
         public var label: String

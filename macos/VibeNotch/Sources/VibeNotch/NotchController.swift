@@ -63,7 +63,7 @@ enum TopNotchMetrics {
     static let expandedBodyHeight: CGFloat = 264
 
     static let settingsWidth: CGFloat = 356
-    static let settingsBaseBodyHeight: CGFloat = 356
+    static let settingsBaseBodyHeight: CGFloat = 408
     static let settingsExpandedExtra: CGFloat = 96
 
     static let alertWidth: CGFloat = 468
@@ -79,7 +79,7 @@ enum TopNotchMetrics {
     static let alertFlare: CGFloat = 14
     static let alertRadius: CGFloat = 20
 
-    static let panelSize = CGSize(width: expandedWidth + (gearGap + gearSize) * 2 + 56, height: 500)
+    static let panelSize = CGSize(width: expandedWidth + (gearGap + gearSize) * 2 + 56, height: 556)
 
     static func headerHeight(_ notchHeight: CGFloat) -> CGFloat {
         max(notchHeight, 26)
@@ -258,6 +258,7 @@ final class NotchController: ObservableObject {
     let maki: MakiClient
     let noren: NorenBridge
     let focusWatcher = FocusWatcher()
+    let claudeDuet = ClaudeDuetService()
 
     private var control: ControlServer?
     private var hotKey: GlobalHotKey?
@@ -325,9 +326,12 @@ final class NotchController: ObservableObject {
         settingsOpen ? draftSettings : settings
     }
 
-    /// Agent usage-limit rings for ONLY the agents used this week / active now.
+    /// Agent usage-limit rings for ONLY the agents used this week / active now,
+    /// enriched with Claude Duet / Extra Usage dollar limits when signed in.
     var agentItems: [AgentRingItem] {
-        AgentLimitBuilder.items(feed: feed.feed, settings: activeSettings)
+        let base = AgentLimitBuilder.items(feed: feed.feed, settings: activeSettings)
+        guard activeSettings.dataSource != .demo else { return base }
+        return ClaudeDuetSnapshot.merge(into: base, snapshot: claudeDuet.snapshot)
     }
 
     /// Per-model cost breakdown for the `Token costs` tab inside Settings.
@@ -497,7 +501,19 @@ final class NotchController: ObservableObject {
             focusWatcher.$isActive.removeDuplicates().sink { [weak self] _ in
                 Task { @MainActor in self?.refreshResting() }
             },
+            claudeDuet.$status.removeDuplicates().sink { [weak self] _ in
+                Task { @MainActor in self?.objectWillChange.send() }
+            },
+            claudeDuet.$snapshot.removeDuplicates().sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.objectWillChange.send()
+                    self?.refreshResting()
+                }
+            },
         ]
+        claudeDuet.onNotification = { [weak self] notif in
+            self?.receiveDuetNotification(notif)
+        }
         let control = ControlServer { [weak self] action in
             self?.perform(action) ?? .failure("VibeNotch is shutting down")
         }
@@ -507,6 +523,9 @@ final class NotchController: ObservableObject {
         maki.start()
         noren.start()
         feed.start()
+        if pinned == nil {
+            claudeDuet.start()
+        }
         if let pinned {
             setMode(pinned)
         }
@@ -598,7 +617,10 @@ final class NotchController: ObservableObject {
             feed: feed.feed,
             problem: feed.problem,
             alerts: alerts,
-            limitAlerts: limitAlerts
+            limitAlerts: limitAlerts,
+            duetConnected: claudeDuet.status.isConnected,
+            duetStatusLabel: claudeDuet.status.label,
+            duetLastUpdated: claudeDuet.lastUpdated
         )
     }
 
@@ -641,6 +663,19 @@ final class NotchController: ObservableObject {
             setDisclosureExpanded: { [weak self] expanded in
                 withAnimation(Motion.standard) { self?.settingsDisclosureExpanded = expanded }
             },
+            connectDuet: { [weak self] in
+                self?.closeSettings()
+                if self?.mode == .expanded {
+                    self?.pinnedAgentId = nil
+                    self?.setMode(self?.restingMode ?? .hidden)
+                }
+                self?.claudeDuet.openSignInWindow()
+            },
+            refreshDuet: { [weak self] in self?.claudeDuet.refreshNow() },
+            signOutDuet: { [weak self] in self?.claudeDuet.signOut() },
+            openDuet: { [weak self] in self?.claudeDuet.openInBrowser() },
+            openBanner: { [weak self] banner in self?.openBanner(banner) },
+            dismissBanner: { [weak self] id in self?.dismissLimitAlert(id: id) },
             open: { [weak self] in self?.open($0) },
             pauseToggle: { [weak self] in self?.pauseToggle() },
             focusActiveSession: { [weak self] in self?.focusActiveSession() },
@@ -685,6 +720,7 @@ final class NotchController: ObservableObject {
     }
 
     func cleanup() {
+        claudeDuet.stop()
         hotKey?.stop()
         hotKey = nil
         control?.stop()
@@ -747,6 +783,7 @@ final class NotchController: ObservableObject {
                 guard let self else { return }
                 self.wakeRefreshWork = nil
                 self.presence.screenLocked = Self.isScreenCurrentlyLocked()
+                self.claudeDuet.handleWake()
                 self.refreshResting()
             }
         }
@@ -766,14 +803,31 @@ final class NotchController: ObservableObject {
     private func updateBanners() {
         guard pinned == nil else { return }
         let front = NSWorkspace.shared.frontmostApplication
+        let mergedFeed = ClaudeDuetSnapshot.mergeLimits(into: feed.feed, snapshot: claudeDuet.snapshot)
         let changes = alertModel.update(
-            feed: feed.feed, now: Date(), mode: mode, isUserAway: presence.isAway,
+            feed: mergedFeed, now: Date(), mode: mode, isUserAway: presence.isAway,
             isQuiet: isQuiet,
             minLimitThreshold: settings.limitAlertThreshold.minThreshold
         ) { f in
             self.isFrontApp(pid: f.hostAppPid, app: f.hostApp, front: front)
         }
         apply(changes)
+    }
+
+    private func receiveDuetNotification(_ notif: ClaudeDuetNotification) {
+        guard pinned == nil else { return }
+        let changes = alertModel.pushExternal(notif.toBanner(), isQuiet: isQuiet)
+        apply(changes)
+        if mode != .expanded {
+            setMode(restingMode)
+        }
+    }
+
+    func openBanner(_ banner: LimitAlert) {
+        if let url = banner.actionURL {
+            claudeDuet.openInBrowser(urlString: url)
+        }
+        dismissLimitAlert(id: banner.id)
     }
 
     private func apply(_ changes: AlertModel.Changes) {
@@ -1172,8 +1226,11 @@ final class NotchController: ObservableObject {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: work)
             }
         } else if case .limitAlert = mode {
+            let hasClickable = limitAlerts.contains { $0.actionURL != nil }
             if limitBannerRect().contains(p) {
-                dismissAllLimitAlerts()
+                if !hasClickable {
+                    dismissAllLimitAlerts()
+                }
             } else if notchOnlyRect().contains(p) {
                 dismissAllLimitAlerts()
                 setMode(.expanded)
@@ -1210,6 +1267,9 @@ final class NotchController: ObservableObject {
         withAnimation(Motion.standard) { mode = new }
         if layoutPending && new != .expanded { layoutPanel() }
         if case .alert = new {
+            panel.ignoresMouseEvents = false
+            panel.orderFrontRegardless()
+        } else if case .limitAlert = new, limitAlerts.contains(where: { $0.actionURL != nil }) {
             panel.ignoresMouseEvents = false
             panel.orderFrontRegardless()
         } else if new == .expanded {

@@ -19,22 +19,24 @@ public enum Agents {
 /// window resets, or a short "finished" notice when an agent ends a turn.
 /// Auto-dismisses after `lifetime` seconds or on hover.
 public struct LimitAlert: Equatable, Identifiable {
-    public enum Kind: Equatable { case limit, finished, limitReset }
+    public enum Kind: Equatable { case limit, finished, limitReset, duet }
 
     public let id: String
     public let source: String  // "claude" | "antigravity" | "opencode" | "codex" | "copilot" | "jcode"
     public let title: String
     public let subtitle: String
-    public let threshold: Int  // 90 | 95 | 100 (limit only)
+    public let threshold: Int  // 80 | 90 | 95 | 100 (limit only)
     public let pct: Int
     public let isPreview: Bool
     public var kind: Kind = .limit
-    public var badge: String = ""  // finished: turn length; limitReset: "0%"
+    public var badge: String = ""  // finished: turn length; limitReset: "0%"; duet: "Duet"
     public var lifetime: Double = 10
+    public var actionURL: String?
 
     public init(
         id: String, source: String, title: String, subtitle: String, threshold: Int, pct: Int,
-        isPreview: Bool, kind: Kind = .limit, badge: String = "", lifetime: Double = 10
+        isPreview: Bool, kind: Kind = .limit, badge: String = "", lifetime: Double = 10,
+        actionURL: String? = nil
     ) {
         self.id = id
         self.source = source
@@ -46,6 +48,7 @@ public struct LimitAlert: Equatable, Identifiable {
         self.kind = kind
         self.badge = badge
         self.lifetime = lifetime
+        self.actionURL = actionURL
     }
 }
 
@@ -178,6 +181,23 @@ public struct AlertModel {
         banners = alerts
     }
 
+    /// Inserts an external notification banner (e.g. a live Claude Duet task or
+    /// approval notification), respecting `maxVisibleBanners` and returning the
+    /// exact `Changes` so `NotchController` schedules its auto-dismiss timer.
+    public mutating func pushExternal(_ alert: LimitAlert, isQuiet: Bool = false) -> Changes {
+        guard !isQuiet else { return Changes() }
+        let before = banners
+        var changes = Changes()
+        banners.removeAll { $0.id == alert.id }
+        banners.insert(alert, at: 0)
+        if banners.count > Self.maxVisibleBanners {
+            banners = Array(banners.prefix(Self.maxVisibleBanners))
+        }
+        changes.added.append(alert)
+        diffBanners(from: before, into: &changes)
+        return changes
+    }
+
     // MARK: Rules
 
     /// The rules collect every banner they insert in `changes.added`; this
@@ -244,11 +264,16 @@ public struct AlertModel {
             if mode == .expanded { continue }
 
             let agent = Self.limitAgentName(c.agent)
-            let winLabel = Self.windowWord(c.window)
-            let title =
-                threshold >= 100
-                ? "\(agent) \(winLabel) limit reached"
-                : "\(agent) \(winLabel) limit at \(pctInt)%"
+            let isDollarLimit = (c.value?.contains("$") == true || c.value?.contains("€") == true || c.value?.contains("£") == true)
+            let winLabel = isDollarLimit ? c.label : Self.windowWord(c.window)
+            let title: String = {
+                if isDollarLimit, let v = c.value {
+                    return threshold >= 100 ? "\(agent) \(winLabel) reached (\(v))" : "\(agent) \(winLabel) at \(v)"
+                }
+                return threshold >= 100
+                    ? "\(agent) \(winLabel) limit reached"
+                    : "\(agent) \(winLabel) limit at \(pctInt)%"
+            }()
             let subtitle = Self.limitSubtitle(pool: c.pool, window: c.window, resetsAt: c.resetsAt, now: now)
             newlyAdded.append(
                 LimitAlert(
@@ -258,7 +283,8 @@ public struct AlertModel {
                     subtitle: subtitle,
                     threshold: threshold,
                     pct: pctInt,
-                    isPreview: false
+                    isPreview: false,
+                    actionURL: isDollarLimit ? "https://claude.ai/settings/usage" : nil
                 ))
         }
 

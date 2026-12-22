@@ -73,4 +73,5 @@ A missing secret is a warning in the job log, not a failure. Read the logs.
 - [ ] VibeNotch on a **non-notched** display (external monitor or older Mac): it sits at the top
       centre and does the same.
 - [ ] Linux notch, if it changed: appears on the top edge, `vibe-rpc notch move left` works.
-- [ ] Android, if the feed changed: the paired app still connects and shows a prompt alert.
+- [ ] Android, if the feed or the connection changed: the paired app still connects and shows a
+      prompt alert.

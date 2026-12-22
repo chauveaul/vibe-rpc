@@ -1,10 +1,10 @@
 package dev.viberpc.android.data
 
 import android.content.Context
-import android.net.Uri
 import dev.viberpc.android.model.ConnectionConfig
 import dev.viberpc.android.model.MobileDashboard
 import dev.viberpc.android.model.NotchFeed
+import dev.viberpc.android.model.PairingLink
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,19 +50,13 @@ class VibeStore(context: Context) {
         _config.value = cfg
     }
 
-    fun applyPairingUri(rawUri: String): ConnectionConfig? {
-        val uri = runCatching { Uri.parse(rawUri.trim()) }.getOrNull() ?: return null
-        if (uri.scheme != "viberpc" || uri.host != "pair") return null
-        val host = uri.getQueryParameter("host")?.trim().orEmpty()
-        val token = uri.getQueryParameter("token")?.trim().orEmpty()
-        val port = uri.getQueryParameter("port")?.toIntOrNull() ?: 47476
-        val name = uri.getQueryParameter("name")?.trim().orEmpty()
-        if (host.isBlank() || token.isBlank() || port !in 1..65535) return null
+    fun applyPairing(link: PairingLink.Valid): ConnectionConfig {
         val updated = _config.value.copy(
-            host = host,
-            port = port,
-            token = token,
-            pcName = name.ifBlank { _config.value.pcName },
+            host = link.host,
+            port = link.port,
+            token = link.token,
+            certFingerprint = link.certFingerprint,
+            pcName = link.pcName.ifBlank { _config.value.pcName },
         )
         saveConfig(updated)
         return updated

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	stdlog "log"
 	"net"
 	"net/http"
 	"os"
@@ -26,6 +28,7 @@ import (
 	"github.com/chauveaul/vibe-rpc/internal/format"
 	"github.com/chauveaul/vibe-rpc/internal/gitinfo"
 	"github.com/chauveaul/vibe-rpc/internal/install"
+	"github.com/chauveaul/vibe-rpc/internal/mobiletls"
 	"github.com/chauveaul/vibe-rpc/internal/notch"
 	"github.com/chauveaul/vibe-rpc/internal/notify"
 	"github.com/chauveaul/vibe-rpc/internal/paths"
@@ -64,7 +67,7 @@ func (l *logger) Log(formatStr string, args ...any) {
 	}
 }
 
-// MobileHandlerFn builds the read-only HTTP handler for the Android companion
+// MobileHandlerFn builds the read-only HTTPS handler for the Android companion
 // server. Wired by cmd/vibe-rpc so internal/daemon stays decoupled from
 // internal/server.
 var MobileHandlerFn func(token string) http.Handler
@@ -102,6 +105,8 @@ type Runner struct {
 	mobileSrv   *http.Server
 	mobilePort  int
 	mobileToken string
+	mobileCert  string // fingerprint of the certificate being served
+	mobileErr   string // last reason the listener couldn't start, logged once
 
 	readmeSyncing atomic.Bool
 }
@@ -345,6 +350,11 @@ func (r *Runner) startWatcher() *fsnotify.Watcher {
 				}
 				if ev.Name == paths.ConfigPath() || ev.Name == paths.AggregatePath() {
 					r.reloadConfigAndAgg()
+				}
+				if ev.Name == mobiletls.Path() {
+					// Written after the config when pairing. Don't leave the
+					// phone waiting for the next poll.
+					r.ensureMobileServer()
 				}
 				r.triggerPush()
 			case _, ok := <-w.Errors:
@@ -949,8 +959,13 @@ func (r *Runner) keepNotchSigned(exe string) {
 	}
 }
 
-// ensureMobileServer keeps the opt-in read-only LAN HTTP/SSE server aligned
+// ensureMobileServer keeps the opt-in read-only LAN HTTPS/SSE server aligned
 // with cfg.Mobile (direct PC-to-Android communication, bearer-token protected).
+//
+// It only ever serves TLS. Without a certificate it doesn't listen at all: that
+// is a pairing from before connections were encrypted, whose token has crossed
+// the network in the clear, so only `vibe-rpc mobile pair` (which replaces both)
+// turns it back on.
 func (r *Runner) ensureMobileServer() {
 	if MobileHandlerFn == nil {
 		return
@@ -965,52 +980,78 @@ func (r *Runner) ensureMobileServer() {
 	r.mobileMu.Lock()
 	defer r.mobileMu.Unlock()
 
+	var id mobiletls.Identity
+	if wantOn {
+		var err error
+		if id, err = mobiletls.Load(); err != nil {
+			wantOn = false
+			r.logMobileErr("mobile companion server is off until you pair again with `vibe-rpc mobile pair`: " + err.Error())
+		}
+	}
+
 	if !wantOn {
 		if r.mobileSrv != nil {
 			srv := r.mobileSrv
 			r.mobileSrv = nil
 			r.mobilePort = 0
 			r.mobileToken = ""
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer cancel()
-				_ = srv.Shutdown(ctx)
-			}()
+			r.mobileCert = ""
+			_ = srv.Close()
 			r.log.Log("mobile companion server stopped")
 		}
 		return
 	}
 
-	if r.mobileSrv != nil && r.mobilePort == wantPort && r.mobileToken == mcfg.Token {
+	if r.mobileSrv != nil && r.mobilePort == wantPort && r.mobileToken == mcfg.Token && r.mobileCert == id.Fingerprint {
 		return
 	}
 	if r.mobileSrv != nil {
 		old := r.mobileSrv
 		r.mobileSrv = nil
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = old.Shutdown(ctx)
-		cancel()
+		// Close, not Shutdown: that leaves a phone's open stream running, so
+		// one whose token was just replaced would keep getting the feed.
+		_ = old.Close()
 	}
 
 	addr := fmt.Sprintf("0.0.0.0:%d", wantPort)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		r.log.Log("mobile companion listen %s failed: %v", addr, err)
+		r.logMobileErr(fmt.Sprintf("mobile companion listen %s failed: %v", addr, err))
 		return
 	}
+	// HTTP/1.1 only: the phone holds one long SSE request, and after a network
+	// change OkHttp would keep reusing a dead HTTP/2 connection for all of them.
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
 	srv := &http.Server{
 		Handler:           MobileHandlerFn(mcfg.Token),
-		ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig:         id.ServerConfig(),
+		Protocols:         &protocols,
+		ReadHeaderTimeout: 10 * time.Second, // also bounds the TLS handshake
+		// A phone that isn't paired any more retries every 30 seconds, and
+		// each failed handshake would be a line on stderr.
+		ErrorLog: stdlog.New(io.Discard, "", 0),
 	}
 	r.mobileSrv = srv
 	r.mobilePort = wantPort
 	r.mobileToken = mcfg.Token
-	r.log.Log("mobile companion server listening on %s", addr)
+	r.mobileCert = id.Fingerprint
+	r.mobileErr = ""
+	r.log.Log("mobile companion server listening on %s (TLS)", addr)
 	go func() {
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			r.log.Log("mobile companion server error: %v", err)
 		}
 	}()
+}
+
+// logMobileErr logs why the mobile server can't run, once per reason:
+// ensureMobileServer is called on every config poll.
+func (r *Runner) logMobileErr(msg string) {
+	if msg != r.mobileErr {
+		r.mobileErr = msg
+		r.log.Log("%s", msg)
+	}
 }
 
 func (r *Runner) stopMobileServer() {
@@ -1019,10 +1060,9 @@ func (r *Runner) stopMobileServer() {
 	r.mobileSrv = nil
 	r.mobilePort = 0
 	r.mobileToken = ""
+	r.mobileCert = ""
 	r.mobileMu.Unlock()
 	if srv != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(ctx)
+		_ = srv.Close()
 	}
 }

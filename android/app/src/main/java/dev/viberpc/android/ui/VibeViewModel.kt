@@ -5,6 +5,8 @@ import dev.viberpc.android.VibeApp
 import dev.viberpc.android.model.ConnectionConfig
 import dev.viberpc.android.model.MobileDashboard
 import dev.viberpc.android.model.NotchFeed
+import dev.viberpc.android.model.PairingLink
+import dev.viberpc.android.model.normalizeFingerprint
 import dev.viberpc.android.service.VibeMonitorService
 import dev.viberpc.android.widget.WidgetUpdater
 import kotlinx.coroutines.CoroutineScope
@@ -82,6 +84,7 @@ class VibeController(private val app: VibeApp) {
         host: String,
         portText: String,
         token: String,
+        certFingerprint: String,
         pcName: String,
     ) {
         val port = portText.trim().toIntOrNull()
@@ -89,10 +92,19 @@ class VibeController(private val app: VibeApp) {
             _banner.value = UiBanner("Enter a valid PC host/IP, port (1–65535), and token.", isError = true)
             return
         }
+        val fingerprint = normalizeFingerprint(certFingerprint)
+        if (fingerprint == null) {
+            _banner.value = UiBanner(
+                "Enter the certificate fingerprint that `vibe-rpc mobile pair` prints (64 letters and digits).",
+                isError = true,
+            )
+            return
+        }
         val updated = config.value.copy(
             host = host.trim(),
             port = port,
             token = token.trim(),
+            certFingerprint = fingerprint,
             pcName = pcName.trim(),
         )
         app.store.saveConfig(updated)
@@ -100,13 +112,21 @@ class VibeController(private val app: VibeApp) {
     }
 
     fun importPairingUri(rawUri: String): Boolean {
-        val updated = app.store.applyPairingUri(rawUri)
-        if (updated == null) {
-            _banner.value = UiBanner("Invalid pairing URI. Run `vibe-rpc mobile pair` on your PC.", isError = true)
-            return false
+        when (val link = PairingLink.parse(rawUri)) {
+            is PairingLink.Valid -> {
+                testAndSync(app.store.applyPairing(link))
+                return true
+            }
+
+            PairingLink.Unencrypted -> _banner.value = UiBanner(
+                "That link is from an older vibe-rpc without encryption. Update vibe-rpc on your PC, then run `vibe-rpc mobile pair` again.",
+                isError = true,
+            )
+
+            PairingLink.Invalid ->
+                _banner.value = UiBanner("Invalid pairing URI. Run `vibe-rpc mobile pair` on your PC.", isError = true)
         }
-        testAndSync(updated)
-        return true
+        return false
     }
 
     private fun testAndSync(cfg: ConnectionConfig) {

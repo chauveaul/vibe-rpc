@@ -182,7 +182,7 @@ folder to a list in the data dir instead. The order of precedence is in
 | --- | --- | --- |
 | `mobile.enabled` | `false` | Serve the read-only feed on the LAN (`vibe-rpc mobile pair` / `off`) |
 | `mobile.port` | `47476` | Its port |
-| `mobile.token` | generated | The bearer token the app sends. `vibe-rpc mobile rotate-token` replaces it |
+| `mobile.token` | generated | The bearer token the app sends. `vibe-rpc mobile rotate-token` replaces it, and the certificate in `~/.vibe-rpc/mobile-tls.pem` |
 
 ## README sync
 

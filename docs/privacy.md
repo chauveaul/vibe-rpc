@@ -97,10 +97,16 @@ Off by default. `vibe-rpc mobile pair` turns it on ([Android app](android.md)):
 - It only answers `GET` requests: a ping, the notch feed, dashboard data, an SSE stream of the feed
   and the built-in GIFs. Nothing on it can change settings.
 - Every request needs `Authorization: Bearer <token>`. The token is 256 random bits
-  (`mobile.token`), compared in constant time. `vibe-rpc mobile rotate-token` replaces it.
-- Traffic is plain HTTP. Anyone who can capture traffic between your phone and computer can read
-  the token and the feed. Use it on a network you trust, over Tailscale/WireGuard, or over USB
-  (`adb reverse`). `vibe-rpc mobile off` closes the port.
+  (`mobile.token`), compared in constant time.
+- Everything goes over TLS (1.2 or later). `vibe-rpc mobile pair` makes a self-signed certificate
+  and puts its SHA-256 fingerprint in the pairing URI. The app accepts that certificate and no
+  other, and checks it before it sends the token. Neither side falls back to plain HTTP
+  ([ADR 0008](adr/0008-mobile-pinned-tls.md)).
+- The certificate and its private key are in `~/.vibe-rpc/mobile-tls.pem`, readable only by you.
+  Without that file the listener stays off until you pair again.
+- `vibe-rpc mobile rotate-token` replaces the token and the certificate and disconnects paired
+  phones. `vibe-rpc mobile off` closes the port.
+- Someone watching the network can still see that your phone and computer talk, when and how much.
 
 ## Hooks
 

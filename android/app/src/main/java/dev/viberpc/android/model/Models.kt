@@ -18,6 +18,8 @@ data class ConnectionConfig(
     val host: String = "",
     val port: Int = 47476,
     val token: String = "",
+    /** SHA-256 of the PC's certificate, 64 lowercase hex digits (see PinnedTls). */
+    val certFingerprint: String = "",
     val pcName: String = "",
     val liveMonitoring: Boolean = true,
     val notifyAttention: Boolean = true,
@@ -26,12 +28,22 @@ data class ConnectionConfig(
     val dashboardRange: String = "30d",
 ) {
     val isConfigured: Boolean
+        get() = hasAddress && normalizeFingerprint(certFingerprint) == certFingerprint
+
+    /**
+     * Paired by a version that used plain HTTP. There's no certificate to check
+     * the PC against, so the app doesn't connect until it's paired again.
+     */
+    val needsNewPairing: Boolean
+        get() = hasAddress && !isConfigured
+
+    private val hasAddress: Boolean
         get() = host.isNotBlank() && token.isNotBlank() && port in 1..65535
 
     val baseUrl: String
         get() {
             val clean = host.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
-            return "http://$clean:$port"
+            return "https://$clean:$port"
         }
 }
 

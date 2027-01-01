@@ -159,7 +159,8 @@ final class NotchPanel: NSPanel {
 
 /// Delivers the very first click to SwiftUI, maintains an `.activeAlways`
 /// tracking area so SwiftUI hover states fire reliably even when another app
-/// is frontmost, and passes clicks outside the visible silhouette through.
+/// is frontmost, and ignores clicks outside the visible silhouette. Passing those
+/// to the app underneath is `NotchController.updateMouseCapture()`'s job.
 final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
     var activeRects: () -> [CGRect] = { [] }
     var onMouseActivity: (() -> Void)?
@@ -223,9 +224,9 @@ final class NotchController: ObservableObject {
     @Published var pinnedAgentId: String?
     /// Per-agent pool choice (e.g. Antigravity "gemini" vs "3p").
     @Published var selectedPools: [String: String] = [:]
-    @Published var settingsOpen = false
+    @Published var settingsOpen = false { didSet { updateMouseCapture() } }
     @Published var settingsTab: SettingsTab = .sidebar
-    @Published var settingsDisclosureExpanded = false
+    @Published var settingsDisclosureExpanded = false { didSet { updateMouseCapture() } }
 
     @Published private(set) var settings: SidebarSettings
     @Published var draftSettings: SidebarSettings
@@ -759,6 +760,7 @@ final class NotchController: ObservableObject {
             height: size.height
         )
         panel.setFrame(frame, display: true)
+        updateMouseCapture()
     }
 
     private var restingMode: NotchMode {
@@ -1187,8 +1189,7 @@ final class NotchController: ObservableObject {
     /// and updates `hoveredAgentId` immediately when the pointer is over any ring.
     private func updateRingHoverFromPointer(_ screenPoint: NSPoint) {
         guard mode == .expanded, !settingsOpen, !ringFrames.isEmpty else { return }
-        let f = panel.frame
-        let local = CGPoint(x: screenPoint.x - f.minX, y: f.maxY - screenPoint.y)
+        let local = panelPoint(screenPoint)
         for (agentId, rect) in ringFrames {
             if rect.insetBy(dx: -6, dy: -6).contains(local) {
                 if hoveredAgentId != agentId {
@@ -1204,6 +1205,7 @@ final class NotchController: ObservableObject {
     }
 
     private func mouseMoved() {
+        updateMouseCapture()
         let p = NSEvent.mouseLocation
         if mode == .expanded {
             updateRingHoverFromPointer(p)
@@ -1271,18 +1273,38 @@ final class NotchController: ObservableObject {
         }
         withAnimation(Motion.standard) { mode = new }
         if layoutPending && new != .expanded { layoutPanel() }
-        if case .alert = new {
-            panel.ignoresMouseEvents = false
-            panel.orderFrontRegardless()
-        } else if case .limitAlert = new, limitAlerts.contains(where: { $0.actionURL != nil }) {
-            panel.ignoresMouseEvents = false
-            panel.orderFrontRegardless()
-        } else if new == .expanded {
-            panel.ignoresMouseEvents = false
-            panel.orderFrontRegardless()
-        } else {
-            panel.ignoresMouseEvents = true
+        if acceptsClicks { panel.orderFrontRegardless() }
+        updateMouseCapture()
+    }
+
+    /// Whether the current shape has anything to click.
+    private var acceptsClicks: Bool {
+        switch mode {
+        case .alert, .expanded: return true
+        case .limitAlert: return limitAlerts.contains { $0.actionURL != nil }
+        case .hidden, .live: return false
         }
+    }
+
+    /// Lets the panel take mouse events only while the pointer is over the visible shape.
+    /// The panel is much larger than the shape, and a window that takes mouse events takes
+    /// them for its whole frame: a nil `hitTest` drops the click, it doesn't pass it to the
+    /// app underneath.
+    private func updateMouseCapture() {
+        guard acceptsClicks else {
+            panel.ignoresMouseEvents = true
+            return
+        }
+        // Don't switch windows mid-drag; the next move after the release catches up.
+        guard NSEvent.pressedMouseButtons == 0 else { return }
+        let p = panelPoint(NSEvent.mouseLocation)
+        let ignores = !interactiveSwiftUIRects().contains { $0.contains(p) }
+        if panel.ignoresMouseEvents != ignores { panel.ignoresMouseEvents = ignores }
+    }
+
+    /// An AppKit screen point in the panel's SwiftUI (top-left) coordinates.
+    private func panelPoint(_ screenPoint: NSPoint) -> CGPoint {
+        CGPoint(x: screenPoint.x - panel.frame.minX, y: panel.frame.maxY - screenPoint.y)
     }
 
     // MARK: Actions

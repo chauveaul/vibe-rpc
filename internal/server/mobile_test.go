@@ -137,9 +137,16 @@ func TestMobileStreamEmitsInitialSSEFeed(t *testing.T) {
 }
 
 func TestMobilePairingURI(t *testing.T) {
-	u := MobilePairingURI("192.168.1.42", 47476, "abc123", "My Mac")
-	if !strings.HasPrefix(u, "viberpc://pair?") || !strings.Contains(u, "host=192.168.1.42") || !strings.Contains(u, "port=47476") || !strings.Contains(u, "token=abc123") {
-		t.Fatalf("unexpected pairing URI: %s", u)
+	fp := strings.Repeat("0123456789abcdef", 4)
+	got := MobilePairingURI("192.168.1.42", 47476, "abc123", fp, "My Mac")
+	// The app parses this exact link in PairingLinkTest.kt. Change both.
+	want := "viberpc://pair?auth=abc123&fp=" + fp + "&host=192.168.1.42&name=My+Mac&port=47476&v=2"
+	if got != want {
+		t.Fatalf("pairing URI = %s\nwant %s", got, want)
+	}
+	// Apps from before TLS need "token" and would send it over plain HTTP.
+	if strings.Contains(got, "token=") {
+		t.Errorf("an app that only speaks plain HTTP could use this link: %s", got)
 	}
 }
 

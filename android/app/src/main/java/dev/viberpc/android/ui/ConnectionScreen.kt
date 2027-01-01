@@ -57,12 +57,14 @@ fun ConnectionScreen(controller: VibeController) {
     var host by remember { mutableStateOf(cfg.host) }
     var port by remember { mutableStateOf(cfg.port.toString()) }
     var token by remember { mutableStateOf(cfg.token) }
+    var fingerprint by remember { mutableStateOf(cfg.certFingerprint) }
     var pcName by remember { mutableStateOf(cfg.pcName) }
 
-    LaunchedEffect(cfg.host, cfg.port, cfg.token, cfg.pcName) {
+    LaunchedEffect(cfg.host, cfg.port, cfg.token, cfg.certFingerprint, cfg.pcName) {
         host = cfg.host
         port = cfg.port.toString()
         token = cfg.token
+        fingerprint = cfg.certFingerprint
         pcName = cfg.pcName
     }
 
@@ -92,7 +94,7 @@ fun ConnectionScreen(controller: VibeController) {
                     StatusDot(color = if (connected) VibeColors.Green else VibeColors.TextMute, size = 8.dp)
                     Text(
                         text = if (connected) {
-                            "Connected directly to ${cfg.pcName.ifBlank { cfg.host }}:${cfg.port}"
+                            "Connected directly to ${cfg.pcName.ifBlank { cfg.host }}:${cfg.port} · encrypted"
                         } else {
                             "Not connected · direct LAN / Tailscale / USB only"
                         },
@@ -118,6 +120,21 @@ fun ConnectionScreen(controller: VibeController) {
             }
         }
 
+        if (cfg.needsNewPairing) {
+            item {
+                GlassCard(padding = 12.dp, borderColor = VibeColors.Coral.copy(alpha = 0.5f)) {
+                    Text("Pair again to reconnect", color = VibeColors.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "The connection to your PC is now encrypted, and this phone was paired before that. " +
+                            "Update vibe-rpc on your PC, run `vibe-rpc mobile pair` and paste the new link below.",
+                        color = VibeColors.TextMute,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+        }
+
         // Quick Pair via URI
         item {
             GlassCard {
@@ -133,7 +150,7 @@ fun ConnectionScreen(controller: VibeController) {
                     value = pairingUri,
                     onValueChange = { pairingUri = it },
                     label = { Text("Pairing URI") },
-                    placeholder = { Text("viberpc://pair?host=192.168.1.42&port=47476&token=…") },
+                    placeholder = { Text("viberpc://pair?auth=…&fp=…&host=192.168.1.42") },
                     singleLine = true,
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
@@ -193,6 +210,15 @@ fun ConnectionScreen(controller: VibeController) {
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
+                    value = fingerprint,
+                    onValueChange = { fingerprint = it },
+                    label = { Text("Certificate fingerprint (SHA-256)") },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
                     value = pcName,
                     onValueChange = { pcName = it },
                     label = { Text("PC Label (optional)") },
@@ -202,7 +228,7 @@ fun ConnectionScreen(controller: VibeController) {
                 )
                 Spacer(Modifier.height(12.dp))
                 Button(
-                    onClick = { controller.saveAndTestConnection(host, port, token, pcName) },
+                    onClick = { controller.saveAndTestConnection(host, port, token, fingerprint, pcName) },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = VibeColors.Accent,
                         contentColor = VibeColors.OnAccent,

@@ -12,6 +12,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import dev.viberpc.android.VibeApp
 import dev.viberpc.android.network.AuthException
+import dev.viberpc.android.network.UntrustedPcException
 import dev.viberpc.android.widget.WidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -150,6 +151,11 @@ class VibeMonitorService : Service() {
                         },
                     )
                 } catch (e: AuthException) {
+                    app.store.setConnected(false)
+                    updateLiveNotif(connected = false)
+                    backoffMs = 30_000L
+                } catch (_: UntrustedPcException) {
+                    // Another network, or the PC has a new certificate. Neither fixes itself soon.
                     app.store.setConnected(false)
                     updateLiveNotif(connected = false)
                     backoffMs = 30_000L

@@ -56,10 +56,12 @@ command, file or URL (up to 300 characters) so the notch can show it in full. Th
 - Discord gets only the rendered card, over its local IPC socket, after your privacy rules.
 - The mobile listener is **off** by default. `vibe-rpc mobile pair` turns it on: it listens on
   all interfaces (default port `47476`), serves read-only `GET` endpoints, and requires a
-  256-bit random bearer token on every request, compared in constant time. Traffic is plain
-  HTTP: anyone who can see your network traffic can read the token and the feed. Use it on a
-  network you trust, over Tailscale/WireGuard, or over USB with `adb reverse`. `vibe-rpc mobile
-  rotate-token` invalidates paired devices; `vibe-rpc mobile off` closes the port.
+  256-bit random bearer token on every request, compared in constant time. Traffic is TLS only,
+  with a self-signed certificate whose fingerprint the app gets from the pairing link and pins, so
+  a device on the same network can't read the token or the feed or pose as your computer. The
+  private key is in `~/.vibe-rpc/mobile-tls.pem` (`0600`). `vibe-rpc mobile rotate-token`
+  invalidates paired devices; `vibe-rpc mobile off` closes the port. Versions up to 2.13 used
+  plain HTTP; pairing again after the update replaces the token they sent.
 - VibeNotch's hotkey socket (`notch.sock` in the state dir) is `0600`, and VibeNotch checks the
   caller's user id.
 - `vibe-rpc upgrade` and `vibe-rpc notch install` download from GitHub Releases and verify the
@@ -68,8 +70,8 @@ command, file or URL (up to 300 characters) so the notch can show it in full. Th
 ## Scope
 
 In scope: anything that leaks prompts, code, commands or private repository names off the
-machine against your settings; the mobile listener answering without a valid token or changing
-anything; hooks that block or alter an agent's tool calls; files written readable by other
+machine against your settings; the mobile listener answering without a valid token or over plain
+HTTP, or changing anything; the Android app talking to a computer it wasn't paired with; hooks that block or alter an agent's tool calls; files written readable by other
 users; an upgrade that installs an unverified binary; a permission prompt answered from VibeNotch
 without your click, or by another user.
 

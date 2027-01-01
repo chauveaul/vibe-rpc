@@ -158,8 +158,8 @@ class ModelsTest {
 
     @Test
     fun connectionConfigBaseUrl() {
-        assertEquals("http://192.168.1.42:47476", ConnectionConfig(host = "192.168.1.42").baseUrl)
-        assertEquals("http://studio.local:8080", ConnectionConfig(host = " https://studio.local/ ", port = 8080).baseUrl)
+        assertEquals("https://192.168.1.42:47476", ConnectionConfig(host = "192.168.1.42").baseUrl)
+        assertEquals("https://studio.local:8080", ConnectionConfig(host = " https://studio.local/ ", port = 8080).baseUrl)
     }
 
     @Test
@@ -167,6 +167,7 @@ class ModelsTest {
         assertFalse(ConnectionConfig().isConfigured)
         assertFalse(ConnectionConfig(host = "10.0.0.2").isConfigured)
         assertFalse(ConnectionConfig(host = "10.0.0.2", token = "t", port = 0).isConfigured)
-        assertTrue(ConnectionConfig(host = "10.0.0.2", token = "t").isConfigured)
+        assertFalse(ConnectionConfig(host = "10.0.0.2", token = "t").isConfigured)
+        assertTrue(ConnectionConfig(host = "10.0.0.2", token = "t", certFingerprint = "ab".repeat(32)).isConfigured)
     }
 }

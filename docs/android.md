@@ -29,8 +29,8 @@ yourself ([below](#build-it)) for those.
 
 The phone talks **directly to your computer**: over the same Wi-Fi, over Tailscale/WireGuard, or
 over USB with `adb reverse`. There is no cloud server, no Firebase/FCM and no push relay
-([ADR 0004](adr/0004-mobile-direct-lan.md)). The computer serves a read-only feed that needs a
-token on every request.
+([ADR 0004](adr/0004-mobile-direct-lan.md)). The connection is encrypted, and the computer serves a
+read-only feed that needs a token on every request.
 
 ## Pair
 
@@ -38,13 +38,27 @@ token on every request.
 vibe-rpc mobile pair
 ```
 
-This turns on the listener (`mobile.enabled`), creates a token if there is none, makes sure the
-daemon runs, and prints the host, port (`47476`), token and a `viberpc://pair?…` URI. If the
+This turns on the listener (`mobile.enabled`), creates a token and a certificate if there are none,
+makes sure the daemon runs, and prints the host, port (`47476`), token, the certificate's
+fingerprint and a `viberpc://pair?…` URI. If the
 printed address isn't the one your phone can reach (say, you use Tailscale), pass it:
 `vibe-rpc mobile pair --host 100.x.y.z`. `--port` picks another port.
 
-Then open **vibe-rpc** on your phone and paste the URI, or enter the host, port and token by hand,
-and pin any of the 5 widgets to your home screen.
+Then open **vibe-rpc** on your phone and paste the URI, or enter the host, port, token and
+fingerprint by hand, and pin any of the 5 widgets to your home screen. The URI holds the token, so
+treat it like a password.
+
+### Phones paired before the connection was encrypted
+
+Versions up to 2.13 used plain HTTP. After you update vibe-rpc on the computer, it stops answering
+those phones until you pair them again:
+
+1. Update the app on the phone. An older app can't read the new pairing URI.
+2. Run `vibe-rpc mobile pair` on the computer. It replaces the old token, which anyone on the
+   network could have read.
+3. Paste the new URI in the app.
+
+Update both sides: a new app doesn't connect to an old vibe-rpc either.
 
 Over USB without Wi-Fi:
 
@@ -57,17 +71,17 @@ and use host `127.0.0.1` in the app.
 ## Manage
 
 ```bash
-vibe-rpc mobile status         # on or off, the port, the daemon, your LAN/VPN addresses
-vibe-rpc mobile rotate-token   # new token; paired phones must pair again
+vibe-rpc mobile status         # on or off, the port, the fingerprint, the daemon, your LAN/VPN addresses
+vibe-rpc mobile rotate-token   # new token and certificate; paired phones must pair again
 vibe-rpc mobile off            # stop listening on the network
 ```
 
 ## Security
 
 The listener answers on every network interface, only to `GET` requests, and only with a valid
-bearer token. It can't change settings. Traffic is plain HTTP, so someone who can watch your
-network can read the token and the feed: use it at home, over a VPN, or over USB, not on public
-Wi-Fi. More in [Privacy and security](privacy.md#the-mobile-listener).
+bearer token. It can't change settings. Everything goes over TLS, and the app only talks to the
+computer whose certificate fingerprint was in the pairing URI: someone else on the network can
+neither read the token and the feed nor pose as your computer. More in [Privacy and security](privacy.md#the-mobile-listener).
 
 ## Build it
 

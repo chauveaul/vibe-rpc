@@ -1,6 +1,6 @@
 # ADR 0004: Direct-LAN mobile with a bearer token, no cloud relay
 
-- **Status:** Accepted
+- **Status:** Accepted; plain HTTP superseded by [ADR 0008](0008-mobile-pinned-tls.md)
 - **Date:** 2026-12-02
 
 ## Context

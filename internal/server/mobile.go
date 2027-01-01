@@ -498,7 +498,8 @@ func bearerAuth(token string, next http.HandlerFunc) http.HandlerFunc {
 }
 
 // NewMobileHandler returns a strictly read-only, bearer-token authenticated
-// HTTP handler for direct PC-to-Android communication over LAN / Tailscale / USB.
+// handler for direct PC-to-Android communication over LAN / Tailscale / USB.
+// The daemon serves it over TLS only (internal/mobiletls).
 func NewMobileHandler(token string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/mobile/ping", bearerAuth(token, handleAPIMobilePing))
@@ -653,12 +654,19 @@ func DetectLANAddresses() []string {
 }
 
 // MobilePairingURI builds the viberpc:// deep link scanned or pasted by the
-// Android companion app.
-func MobilePairingURI(host string, port int, token, name string) string {
+// Android companion app. fingerprint is the SHA-256 of the daemon's certificate
+// (mobiletls.Identity.Fingerprint), which the app pins.
+//
+// The token is under "auth", not the "token" of the first pairing links: an app
+// from before TLS would ignore the fingerprint and send the new token over
+// plain HTTP, so it must not be able to read this link.
+func MobilePairingURI(host string, port int, token, fingerprint, name string) string {
 	q := url.Values{}
+	q.Set("v", "2")
 	q.Set("host", host)
 	q.Set("port", fmt.Sprintf("%d", port))
-	q.Set("token", token)
+	q.Set("auth", token)
+	q.Set("fp", fingerprint)
 	if name != "" {
 		q.Set("name", name)
 	}
@@ -667,8 +675,8 @@ func MobilePairingURI(host string, port int, token, name string) string {
 
 // mobileNotchFeed is the notch feed as the phone gets it: without the
 // Allow/Deny offer. The phone can't answer a decision (that needs the
-// local socket), and the exact command an agent wants to run shouldn't
-// cross the LAN, which is plain HTTP.
+// local socket), so the exact command an agent wants to run has no reason
+// to leave the computer.
 func mobileNotchFeed() NotchFeed {
 	f := BuildNotchFeed()
 	stripDecisions(&f)

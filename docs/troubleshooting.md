@@ -122,6 +122,11 @@ agent's next status line refresh.
   `127.0.0.1`.
 - A firewall on the computer must allow incoming TCP on port 47476.
 - After `vibe-rpc mobile rotate-token`, pair again.
+- "Pair again to reconnect", or `mobile status` says it isn't listening: the phone was paired before
+  the connection was encrypted. Update the app and vibe-rpc, then
+  [pair again](android.md#phones-paired-before-the-connection-was-encrypted).
+- "This isn't the PC you paired with": another device answered at that address, or your computer has
+  a new certificate (`rotate-token`, or `~/.vibe-rpc` was deleted). In the second case, pair again.
 
 ## Starting over
 

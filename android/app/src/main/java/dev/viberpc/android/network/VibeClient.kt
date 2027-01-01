@@ -8,32 +8,58 @@ import dev.viberpc.android.model.VibeJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.IOException
+import java.security.cert.CertificateException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 
 /**
- * Direct PC-to-Android HTTP & Server-Sent Events (SSE) client.
+ * Direct PC-to-Android HTTPS & Server-Sent Events (SSE) client.
  * Every request goes straight to the user's configured PC over LAN, Tailscale,
- * or USB (`adb reverse`), authenticated with the Bearer pairing token.
+ * or USB (`adb reverse`), encrypted, only to the PC whose certificate was
+ * pinned at pairing (PinnedTls), and authenticated with the Bearer pairing token.
  */
 class VibeClient {
     private val json = VibeJson
 
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .writeTimeout(6, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
+    /** The clients for one pairing. Another certificate gets new ones. */
+    private class Clients(val fingerprint: String) {
+        val http: OkHttpClient = OkHttpClient.Builder()
+            .pinnedTo(fingerprint)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(6, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
 
-    // SSE stream keeps socket open indefinitely (PC sends keepalive every 25s)
-    private val streamClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
+        // SSE stream keeps socket open indefinitely (PC sends keepalive every 25s)
+        val stream: OkHttpClient = OkHttpClient.Builder()
+            .pinnedTo(fingerprint)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    private var clients: Clients? = null
+
+    @Synchronized
+    private fun clientsFor(cfg: ConnectionConfig): Clients = clients?.takeIf { it.fingerprint == cfg.certFingerprint }
+        ?: Clients(cfg.certFingerprint).also { clients = it }
+
+    /** TLS failures in words that say what to do about them. */
+    private fun Call.executeSecurely(): Response = try {
+        execute()
+    } catch (e: SSLException) {
+        if (generateSequence<Throwable>(e) { it.cause }.take(8).any { it is CertificateException }) {
+            throw UntrustedPcException(e)
+        }
+        throw IOException(NO_TLS_MESSAGE, e)
+    }
 
     private fun buildRequest(cfg: ConnectionConfig, path: String, accept: String = "application/json"): Request = Request.Builder()
         .url("${cfg.baseUrl}$path")
@@ -44,7 +70,7 @@ class VibeClient {
     suspend fun ping(cfg: ConnectionConfig): Result<PingResponse> = withContext(Dispatchers.IO) {
         if (!cfg.isConfigured) return@withContext Result.failure(IllegalStateException("PC not configured"))
         runCatching {
-            httpClient.newCall(buildRequest(cfg, "/api/mobile/ping")).execute().use { resp ->
+            clientsFor(cfg).http.newCall(buildRequest(cfg, "/api/mobile/ping")).executeSecurely().use { resp ->
                 checkHttpSuccess(resp.code, resp.message)
                 val body = resp.body?.string() ?: throw IOException("Empty response")
                 json.decodeFromString<PingResponse>(body)
@@ -55,7 +81,7 @@ class VibeClient {
     suspend fun fetchFeed(cfg: ConnectionConfig): Result<NotchFeed> = withContext(Dispatchers.IO) {
         if (!cfg.isConfigured) return@withContext Result.failure(IllegalStateException("PC not configured"))
         runCatching {
-            httpClient.newCall(buildRequest(cfg, "/api/mobile/feed")).execute().use { resp ->
+            clientsFor(cfg).http.newCall(buildRequest(cfg, "/api/mobile/feed")).executeSecurely().use { resp ->
                 checkHttpSuccess(resp.code, resp.message)
                 val body = resp.body?.string() ?: throw IOException("Empty response")
                 json.decodeFromString<NotchFeed>(body)
@@ -67,7 +93,7 @@ class VibeClient {
         if (!cfg.isConfigured) return@withContext Result.failure(IllegalStateException("PC not configured"))
         runCatching {
             val cleanRange = if (range in setOf("7d", "30d", "90d", "1y", "all")) range else "30d"
-            httpClient.newCall(buildRequest(cfg, "/api/mobile/dashboard?range=$cleanRange")).execute().use { resp ->
+            clientsFor(cfg).http.newCall(buildRequest(cfg, "/api/mobile/dashboard?range=$cleanRange")).executeSecurely().use { resp ->
                 checkHttpSuccess(resp.code, resp.message)
                 val body = resp.body?.string() ?: throw IOException("Empty response")
                 json.decodeFromString<MobileDashboard>(body)
@@ -85,9 +111,9 @@ class VibeClient {
         onFeed: (NotchFeed) -> Unit,
     ) = withContext(Dispatchers.IO) {
         if (!cfg.isConfigured) throw IllegalStateException("PC not configured")
-        val call = streamClient.newCall(buildRequest(cfg, "/api/mobile/stream", accept = "text/event-stream"))
+        val call = clientsFor(cfg).stream.newCall(buildRequest(cfg, "/api/mobile/stream", accept = "text/event-stream"))
         try {
-            call.execute().use { resp ->
+            call.executeSecurely().use { resp ->
                 checkHttpSuccess(resp.code, resp.message)
                 onConnected()
                 val source = resp.body?.source() ?: throw IOException("No stream body")
@@ -130,3 +156,13 @@ class VibeClient {
 }
 
 class AuthException(message: String) : IOException(message)
+
+/** Something else answered at the PC's address. The token was not sent to it. */
+class UntrustedPcException(cause: Throwable) :
+    IOException(
+        "This isn't the PC you paired with, so nothing was sent. If you reset it, run `vibe-rpc mobile pair` and pair again.",
+        cause,
+    )
+
+private const val NO_TLS_MESSAGE =
+    "Couldn't set up an encrypted connection to the PC. If its vibe-rpc is older than this app, update it and pair again."
